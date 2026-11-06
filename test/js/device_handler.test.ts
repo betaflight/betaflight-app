@@ -364,6 +364,7 @@ describe("DeviceHandler.selectActivePort — recognising a flight controller", (
         ["GD32", "Betaflight GDMicroelectronics", 0x28e9, 0x018a],
         ["X32", "Betaflight X-CORE LABS", 0x3997, 0x5740],
         ["RP2350", "Betaflight Raspberry Pi Pico", 0x2e8a, 0x0009],
+        ["i.MX RT", "Betaflight NXP Semiconductors", 0x1fc9, 0x8371],
     ])("selects the %s board found at start-up", (_mcu, displayName, vendorId, productId) => {
         DeviceHandler.currentSerialPorts = [{ path: "/dev/ttyACM0", displayName, vendorId, productId }];
 

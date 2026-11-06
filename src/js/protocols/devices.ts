@@ -131,6 +131,7 @@ const defaultSerialDevices: UsbDeviceId[] = [
     { vendorId: 6790, productId: 30084 }, // CH340S USB-to-Serial
     { vendorId: 14743, productId: 22336 }, // X32 VCP
     { vendorId: 14698, productId: 4096 }, // UM32 VCP
+    { vendorId: 8137, productId: 33649 }, // 1fc9:8371 Betaflight i.MX RT VCP
     { vendorId: 1027, productId: 24592 }, // FT2232H (also ESP-Prog)
     { vendorId: 1027, productId: 24593 }, // FT4232H
     { vendorId: 1027, productId: 24596 }, // FT232H
@@ -192,6 +193,7 @@ const flightControllerUsbIds: UsbIdPattern[] = [
     { vendorId: 0x2e8a }, // Raspberry Pi RP2350
     { vendorId: 0x3997 }, // X-CORE X32
     { vendorId: 0x396a }, // UnicMicro UM32
+    { vendorId: 0x1fc9, productId: 0x8371 }, // NXP i.MX RT VCP; NXP's vendor id also covers debug probes
     { vendorId: 0x1a86, productId: 0xe204 }, // WCH DFU bootloader
     { vendorId: 0x1a86, productId: 0xe205 }, // WCH VCP
     { vendorId: 0x10c4 }, // Silicon Labs CP210x
@@ -239,6 +241,7 @@ const defaultVendorIdNames: Record<string, string> = {
     14743: "X-CORE LABS",
     10473: "GDMicroelectronics",
     14698: "UnicMicro",
+    8137: "NXP Semiconductors",
 };
 
 // Updated in place by loadDeviceFilters, so every importer sees the build server's lists.
