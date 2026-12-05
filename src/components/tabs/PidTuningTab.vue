@@ -12,7 +12,7 @@
                             v-model="currentProfile"
                             :items="profileItems"
                             class="min-w-20"
-                            :disabled="hasEdits || isSaving || isLoading"
+                            :disabled="hasEdits || isSaving || isLoading || reloadFailed"
                             @update:model-value="onProfileChange"
                         />
                     </SettingRow>
@@ -25,7 +25,7 @@
                             v-model="currentRateProfile"
                             :items="rateProfileItems"
                             class="min-w-20"
-                            :disabled="hasEdits || isSaving || isLoading"
+                            :disabled="hasEdits || isSaving || isLoading || reloadFailed"
                             @update:model-value="onRateProfileChange"
                         />
                     </SettingRow>
@@ -38,7 +38,7 @@
                             v-model="currentPsasProfile"
                             :items="psasProfileItems"
                             class="min-w-20"
-                            :disabled="hasEdits || isSaving || isLoading"
+                            :disabled="hasEdits || isSaving || isLoading || reloadFailed"
                             :aria-label="$t('pidTuningPsasProfile')"
                             @update:model-value="onPsasProfileChange"
                         />
@@ -94,7 +94,7 @@
                         :label="$t('pidTuningResetPidProfile')"
                         color="neutral"
                         variant="outline"
-                        :disabled="hasEdits || isSaving || isLoading"
+                        :disabled="hasEdits || isSaving || isLoading || reloadFailed"
                         @click="resetProfile"
                     />
                     <UButton
@@ -116,7 +116,7 @@
                         :label="$t('pidTuningResetPsasProfile')"
                         color="neutral"
                         variant="outline"
-                        :disabled="hasEdits || isSaving || isLoading"
+                        :disabled="hasEdits || isSaving || isLoading || reloadFailed"
                         @click="resetPsasProfile"
                     />
                 </div>
@@ -130,7 +130,7 @@
                 <!-- Each save write encodes the live store when it is sent, so an edit made while
                      the writes are in flight (e.g. a filter slider switched ON) would partly reach
                      the FC. Lock the sub-tabs until the save is done. -->
-                <form name="pid-tuning" id="pid-tuning" :inert="isSaving || isLoading">
+                <form name="pid-tuning" id="pid-tuning" :inert="isSaving || isLoading || reloadFailed">
                     <PidSubTab
                         ref="pidSubTab"
                         v-if="activeSubtab === 'pid'"
@@ -150,7 +150,12 @@
             <!-- Save/Revert Buttons -->
             <div class="content_toolbar toolbar_fixed_bottom">
                 <UButton :label="$t('refresh')" :disabled="!hasChanges || isSaving" @click="refresh" variant="soft" />
-                <UButton :label="$t('save')" :disabled="!hasChanges" :loading="isSaving" @click="save" />
+                <UButton
+                    :label="$t('save')"
+                    :disabled="!hasChanges || reloadFailed"
+                    :loading="isSaving"
+                    @click="save"
+                />
             </div>
         </div>
     </BaseTab>
@@ -228,6 +233,10 @@ const pendingFcProfile = ref<{ profile?: number; rateProfile?: number; psasProfi
 // unit from before its MSP_SELECT_SETTING until its reload finishes, so a second selection
 // cannot have its busy state cleared by the first load's finally block.
 const loadDepth = ref(0);
+// Set when a profile reload fails after the selectors were already switched. While true, the
+// form and selectors must not be trusted: the displayed profile and the loaded values may not
+// match. Save and the selectors stay disabled until a successful load clears it.
+const reloadFailed = ref(false);
 const pidSubTab = ref<InstanceType<typeof PidSubTab> | null>(null);
 const filterSubTab = ref<InstanceType<typeof FilterSubTab> | null>(null);
 const ratesSubTab = ref(null);
@@ -466,6 +475,7 @@ async function loadData() {
                     currentRateProfile.value = readRateProfile;
                     currentPsasProfile.value = readPsasProfile;
                 }
+                reloadFailed.value = false;
                 return true;
             },
             (e) => {
@@ -719,7 +729,7 @@ const { isSaving, runSave } = useSaving();
 const { saveToEeprom } = useReboot();
 
 function save() {
-    if (!hasChanges.value) {
+    if (!hasChanges.value || reloadFailed.value) {
         return;
     }
 
@@ -852,16 +862,17 @@ async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
     }
 
     syncingFromFc = true;
+    // Remember what the tab was showing so a failed reload can restore a consistent state.
+    const prevProfile = currentProfile.value;
+    const prevRateProfile = currentRateProfile.value;
+    const prevPsasProfile = currentPsasProfile.value;
     try {
         currentProfile.value = fcStore.config.profile;
         currentRateProfile.value = fcStore.config.rateProfile;
         currentPsasProfile.value = fcStore.config.psasProfile;
-        // Only announce (and adopt) the profile once the reload actually succeeded. The FC picked
-        // this profile itself, so the tab is mirroring it rather than holding a pending switch —
-        // but a pending reset or copy is untouched by that, and stays unsaved.
         if (await loadData()) {
+            reloadFailed.value = false;
             pidTuningStore.markProfileSelectionClean();
-            // The deferred change, if any, has now been applied.
             pendingFcProfile.value = null;
             let text, value;
             switch (kind) {
@@ -878,6 +889,19 @@ async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
                     value = fcStore.config.profile;
             }
             gui_log(i18n.getMessage(text, [value + 1]));
+        } else {
+            // The selectors already point at the FC's profile but the form still holds the
+            // previous profile's values. Restore the selectors so a later edit + Save cannot
+            // write the old values into the new profile, then try to reload the previous
+            // profile. If that also fails, block the form and Save until a load succeeds.
+            currentProfile.value = prevProfile;
+            currentRateProfile.value = prevRateProfile;
+            currentPsasProfile.value = prevPsasProfile;
+            const restored = await loadData();
+            reloadFailed.value = !restored;
+            if (!restored) {
+                gui_log(t("pidTuningReloadFailed"));
+            }
         }
     } finally {
         syncingFromFc = false;

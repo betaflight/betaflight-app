@@ -9906,5 +9906,8 @@
     },
     "speedCurvesCurveMaxHelp": {
         "message": "The hyperbolic curves max value limit, *0.01"
+    },
+    "pidTuningReloadFailed": {
+        "message": "Failed to reload tuning data. The form is read-only until a successful reload."
     }
 }
