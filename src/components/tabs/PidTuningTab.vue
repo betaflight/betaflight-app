@@ -669,14 +669,17 @@ function save() {
         if (hasPSAS()) {
             psasProfileName.value = psasProfileName.value.trim();
             if (fcStore.config.psasProfileNames) {
-                fcStore.config.psasProfileNames[fcStore.config.psasProfile] = psasProfileName.value;
+                // Key by the displayed profile, matching what the form shows. If the FC switched
+                // profiles under us, writePidTuningConfig() will refuse before the name is sent.
+                fcStore.config.psasProfileNames[currentPsasProfile.value] = psasProfileName.value;
             }
         }
 
         const pending = pidTuningStore.takeEditsSnapshot();
 
-        // Save PIDs, advanced tuning, rates, filters, sliders, profile names and wing config
-        await writePidTuningConfig();
+        // Save PIDs, advanced tuning, rates, filters, sliders, profile names and wing config.
+        // The displayed PSAS profile is passed so the MSP layer can refuse a mismatched write.
+        await writePidTuningConfig(currentPsasProfile.value);
 
         // Persist to EEPROM (no reboot)
         await saveToEeprom();
@@ -735,7 +738,9 @@ watch(
     () => psasProfileName.value,
     (newValue) => {
         if (fcStore.config.psasProfileNames) {
-            fcStore.config.psasProfileNames[fcStore.config.psasProfile] = newValue;
+            // Mirror under the displayed profile, matching save() and the form. The MSP
+            // layer refuses the save if the FC's live profile diverged meanwhile.
+            fcStore.config.psasProfileNames[currentPsasProfile.value] = newValue;
         }
     },
 );
