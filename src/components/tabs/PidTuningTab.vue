@@ -386,21 +386,22 @@ async function loadData() {
                     filterSubTab.value.forceUpdateSliders();
                 }
 
-                // The loaded values are the clean baseline. The profile baseline is deliberately
-                // left alone: a switch made here is unsaved until it reaches EEPROM.
-                pidTuningStore.markEditsClean();
-
-                // The FC can change the active profile while loadData() is running (the status
-                // poller rewrites fcStore.config.psasProfile, but the watcher bails on isLoading).
-                // Re-sync the selectors afterwards so they match what the FC is actually running.
-                // Skip when the user has unsaved edits or a pending switch, so their choice wins.
-                // The tab now shows the data read for readProfile/readRateProfile/readPsasProfile.
+                // Declare the identity the loaded values belong to BEFORE baselining. serializeEdits
+                // indexes profile names by displayedProfiles, so the baseline must already see the
+                // new profile's name. Otherwise switching A→B with no value edits re-baselines on A's
+                // name, then setDisplayedProfiles flips to B, and the name change alone makes
+                // hasEdits true — disabling the selector until save/refresh.
                 pidTuningStore.setDisplayedProfiles({
                     profile: readProfile,
                     rateProfile: readRateProfile,
                     psasProfile: readPsasProfile,
                 });
 
+                // The loaded values are the clean baseline. The profile baseline is deliberately
+                // left alone: a switch made here is unsaved until it reaches EEPROM.
+                pidTuningStore.markEditsClean();
+
+                // The FC can change the active profile while loadData() is running ...
                 if (!pidTuningStore.hasEdits && !syncingFromFc) {
                     const fcProfile = fcStore.config.profile;
                     const fcRateProfile = fcStore.config.rateProfile;
