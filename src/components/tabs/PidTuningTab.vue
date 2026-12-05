@@ -600,6 +600,11 @@ function copyPsasProfile() {
             if (selected && typeof selected.profile === "number") {
                 const targetProfile = selected.profile;
 
+                if (targetProfile === fcStore.config.psasProfile) {
+                    console.warn("[PsasTuningTab] Target PSAS profile is now active; copy not sent");
+                    return;
+                }
+
                 try {
                     await sendCopyProfile(CopyProfileType.PSAS, sourceProfile, targetProfile);
                     // The copy landed in the destination profile in RAM only, and nothing on screen
