@@ -346,6 +346,13 @@ async function loadData() {
                     return false;
                 }
 
+                // Pin the profiles the upcoming read belongs to. initializeUI() below may adopt a
+                // different active profile if the FC switched mid-read; the reconciliation must
+                // compare against this pinned identity, not against the freshly overwritten selector.
+                const readProfile = fcStore.config.profile;
+                const readRateProfile = fcStore.config.rateProfile;
+                const readPsasProfile = fcStore.config.psasProfile;
+
                 // Load all PID tuning related MSP data
                 await loadPidTuningData();
 
@@ -387,20 +394,26 @@ async function loadData() {
                 // poller rewrites fcStore.config.psasProfile, but the watcher bails on isLoading).
                 // Re-sync the selectors afterwards so they match what the FC is actually running.
                 // Skip when the user has unsaved edits or a pending switch, so their choice wins.
+                // The tab now shows the data read for readProfile/readRateProfile/readPsasProfile.
+                pidTuningStore.setDisplayedProfiles({
+                    profile: readProfile,
+                    rateProfile: readRateProfile,
+                    psasProfile: readPsasProfile,
+                });
+
                 if (!pidTuningStore.hasEdits && !syncingFromFc) {
                     const fcProfile = fcStore.config.profile;
                     const fcRateProfile = fcStore.config.rateProfile;
                     const fcPsasProfile = fcStore.config.psasProfile;
 
+                    // Compare against the pinned read identity, not against the selectors (which may still
+                    // hold the previous profile until we adopt here).
                     const profileChanged =
-                        fcProfile !== currentProfile.value ||
-                        fcRateProfile !== currentRateProfile.value ||
-                        fcPsasProfile !== currentPsasProfile.value;
+                        fcProfile !== readProfile ||
+                        fcRateProfile !== readRateProfile ||
+                        fcPsasProfile !== readPsasProfile;
 
                     if (profileChanged) {
-                        // The settings we just loaded belong to the profile that was active at the
-                        // start of loadData(). If the FC switched profiles mid-load, those settings
-                        // are stale — reload so the form and the selector show the same profile.
                         currentProfile.value = fcProfile;
                         currentRateProfile.value = fcRateProfile;
                         currentPsasProfile.value = fcPsasProfile;
@@ -410,8 +423,6 @@ async function loadData() {
                             psasProfile: fcPsasProfile,
                         });
 
-                        // Re-read all tuning data for the now-active profiles. This is the same
-                        // sequence used on a normal load and keeps selector and form values aligned.
                         await loadPidTuningData();
 
                         // Re-init names for the active profiles.
@@ -432,9 +443,18 @@ async function loadData() {
                             filterSubTab.value.forceUpdateSliders();
                         }
                         pidTuningStore.markEditsClean();
+                    } else {
+                        // No mid-load switch: adopt the pinned read identity as the displayed one.
+                        currentProfile.value = readProfile;
+                        currentRateProfile.value = readRateProfile;
+                        currentPsasProfile.value = readPsasProfile;
                     }
+                } else {
+                    // Edits or a sync in flight: adopt the pinned read identity as what is displayed.
+                    currentProfile.value = readProfile;
+                    currentRateProfile.value = readRateProfile;
+                    currentPsasProfile.value = readPsasProfile;
                 }
-
                 return true;
             },
             (e) => {
@@ -447,19 +467,10 @@ async function loadData() {
 }
 
 function initializeUI() {
-    // Set current profiles
-    currentProfile.value = fcStore.config.profile;
-    currentRateProfile.value = fcStore.config.rateProfile;
-    currentPsasProfile.value = fcStore.config.psasProfile;
-
-    // The tab is now showing these profiles' data: baseline names against them.
-    pidTuningStore.setDisplayedProfiles({
-        profile: currentProfile.value,
-        rateProfile: currentRateProfile.value,
-        psasProfile: currentPsasProfile.value,
-    });
-
-    // Get expert mode from global checkbox (in header) and sync to global state
+    // Do NOT overwrite the selectors here: the reconciliation below compares the profiles the
+    // data was read for (pinned in loadData) against the FC's active profile. Adopting the
+    // active profile now would make that comparison see B on both sides and skip the reload.
+    // setDisplayedProfiles is called by the caller with the pinned identity instead.
     navigationStore.expertMode = isExpertModeEnabled();
 }
 
