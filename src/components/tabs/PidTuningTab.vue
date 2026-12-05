@@ -216,7 +216,7 @@ const currentRateProfile = ref(0);
 const currentPsasProfile = ref(0);
 const isMounted = useIsMounted();
 // Guards for the TX-driven profile sync (see watchers below).
-const isLoading = computed(() => loadDepth > 0);
+const isLoading = computed(() => loadDepth.value > 0);
 let syncingFromFc = false;
 // A profile change received from the FC while edits were pending. syncProfileFromFc() can't
 // adopt it without clobbering the user's edits, so remember it and reconcile once hasEdits
@@ -227,7 +227,7 @@ const pendingFcProfile = ref<{ profile?: number; rateProfile?: number; psasProfi
 // Depth counter for in-flight profile-select + reload sequences. Each selection holds one
 // unit from before its MSP_SELECT_SETTING until its reload finishes, so a second selection
 // cannot have its busy state cleared by the first load's finally block.
-let loadDepth = 0;
+const loadDepth = ref(0);
 const pidSubTab = ref<InstanceType<typeof PidSubTab> | null>(null);
 const filterSubTab = ref<InstanceType<typeof FilterSubTab> | null>(null);
 const ratesSubTab = ref(null);
@@ -338,7 +338,7 @@ const hasEdits = computed(() => pidTuningStore.hasEdits);
 
 // MSP Data Loading
 async function loadData() {
-    loadDepth++;
+    loadDepth.value++;
     try {
         return await runTabLoad(
             async () => {
@@ -462,7 +462,7 @@ async function loadData() {
             },
         );
     } finally {
-        loadDepth--;
+        loadDepth.value--;
     }
 }
 
@@ -478,7 +478,7 @@ function initializeUI() {
 async function onProfileChange() {
     pendingFcProfile.value = null;
     const previous = fcStore.config.profile;
-    loadDepth++;
+    loadDepth.value++;
     try {
         fcStore.config.profile = currentProfile.value;
         await selectPidProfile(currentProfile.value);
@@ -489,14 +489,14 @@ async function onProfileChange() {
         fcStore.config.profile = previous;
         console.error("[PidTuningTab] Failed to select PID profile:", error);
     } finally {
-        loadDepth--;
+        loadDepth.value--;
     }
 }
 
 async function onRateProfileChange() {
     pendingFcProfile.value = null;
     const previous = fcStore.config.rateProfile;
-    loadDepth++;
+    loadDepth.value++;
     try {
         fcStore.config.rateProfile = currentRateProfile.value;
         await selectRateProfile(currentRateProfile.value);
@@ -507,14 +507,14 @@ async function onRateProfileChange() {
         fcStore.config.rateProfile = previous;
         console.error("[PidTuningTab] Failed to select rate profile:", error);
     } finally {
-        loadDepth--;
+        loadDepth.value--;
     }
 }
 
 async function onPsasProfileChange() {
     pendingFcProfile.value = null;
     const previous = fcStore.config.psasProfile;
-    loadDepth++;
+    loadDepth.value++;
     try {
         fcStore.config.psasProfile = currentPsasProfile.value;
         await selectPsasProfile(currentPsasProfile.value);
@@ -525,7 +525,7 @@ async function onPsasProfileChange() {
         fcStore.config.psasProfile = previous;
         console.error("[PidTuningTab] Failed to select PSAS profile:", error);
     } finally {
-        loadDepth--;
+        loadDepth.value--;
     }
 }
 
@@ -661,7 +661,7 @@ async function resetProfile() {
     if (hasEdits.value || isSaving.value || isLoading.value) {
         return;
     }
-    loadDepth++;
+    loadDepth.value++;
     try {
         await resetPidProfile();
         // The reset rewrote the profile in RAM only, and the reload below adopts those defaults as
@@ -673,7 +673,7 @@ async function resetProfile() {
     } catch (error) {
         console.error("[PidTuningTab] Failed to reset profile:", error);
     } finally {
-        loadDepth--;
+        loadDepth.value--;
     }
 }
 
@@ -681,7 +681,7 @@ async function resetPsasProfile() {
     if (pidTuningStore.hasEdits || isSaving.value || isLoading.value) {
         return;
     }
-    loadDepth++;
+    loadDepth.value++;
     try {
         await sendResetPsasProfile();
         pidTuningStore.markProfileUnsaved();
@@ -690,7 +690,7 @@ async function resetPsasProfile() {
     } catch (error) {
         console.error("[PsasTuningTab] Failed to reset profile:", error);
     } finally {
-        loadDepth--;
+        loadDepth.value--;
     }
 }
 
