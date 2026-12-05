@@ -663,10 +663,11 @@ function save() {
 
         // Save profile names to fcStore.config (API 1.45+)
         if (fcStore.config.pidProfileNames) {
-            fcStore.config.pidProfileNames[fcStore.config.profile] = pidProfileName.value;
+            // Key by the displayed profile; writePidTuningConfig() refuses if it diverged.
+            fcStore.config.pidProfileNames[currentProfile.value] = pidProfileName.value;
         }
         if (fcStore.config.rateProfileNames) {
-            fcStore.config.rateProfileNames[fcStore.config.rateProfile] = rateProfileName.value;
+            fcStore.config.rateProfileNames[currentRateProfile.value] = rateProfileName.value;
         }
 
         // Pin what this save is about to write. The sub-tabs are inert while it runs, but the
@@ -686,7 +687,11 @@ function save() {
 
         // Save PIDs, advanced tuning, rates, filters, sliders, profile names and wing config.
         // The displayed PSAS profile is passed so the MSP layer can refuse a mismatched write.
-        await writePidTuningConfig(currentPsasProfile.value);
+        await writePidTuningConfig({
+            profile: currentProfile.value,
+            rateProfile: currentRateProfile.value,
+            psasProfile: currentPsasProfile.value,
+        });
 
         // Persist to EEPROM (no reboot)
         await saveToEeprom();
@@ -727,7 +732,7 @@ watch(
     () => pidProfileName.value,
     (newValue) => {
         if (fcStore.config.pidProfileNames) {
-            fcStore.config.pidProfileNames[fcStore.config.profile] = newValue;
+            fcStore.config.pidProfileNames[currentProfile.value] = newValue;
         }
     },
 );
@@ -736,7 +741,7 @@ watch(
     () => rateProfileName.value,
     (newValue) => {
         if (fcStore.config.rateProfileNames) {
-            fcStore.config.rateProfileNames[fcStore.config.rateProfile] = newValue;
+            fcStore.config.rateProfileNames[currentRateProfile.value] = newValue;
         }
     },
 );

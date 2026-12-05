@@ -107,7 +107,11 @@ export function usePidTuningMsp() {
      * Write the tab's config to the FC (RAM only; the caller persists to EEPROM). Profile names are
      * sent from fcStore.config, so the caller mirrors its inputs there first.
      */
-    const writePidTuningConfig = async (displayedPsasProfile?: number) => {
+    const writePidTuningConfig = async (displayed?: {
+        profile?: number;
+        rateProfile?: number;
+        psasProfile?: number;
+    }) => {
         // Save PIDs
         await MSP.promise(MSPCodes.MSP_SET_PID, mspHelper.crunch(MSPCodes.MSP_SET_PID));
 
@@ -125,13 +129,34 @@ export function usePidTuningMsp() {
 
         // Save profile names to firmware (API 1.45+)
         if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
+            // Same guard as PSAS: if the FC's live profile diverged from the one the tab
+            // displays (e.g. a TX switch while edits are pending), refuse rather than write the
+            // displayed name into the newly active profile. The text encoder reads the live key,
+            // so copy the displayed name there only after the check passes.
+            if (displayed?.profile !== undefined && fcStore.config.profile !== displayed.profile) {
+                throw new Error(
+                    `PID profile mismatch: FC is on ${fcStore.config.profile}, ` +
+                        `UI shows ${displayed.profile}. Save refused to avoid writing to the wrong profile.`,
+                );
+            }
+            if (displayed?.rateProfile !== undefined && fcStore.config.rateProfile !== displayed.rateProfile) {
+                throw new Error(
+                    `Rate profile mismatch: FC is on ${fcStore.config.rateProfile}, ` +
+                        `UI shows ${displayed.rateProfile}. Save refused to avoid writing to the wrong profile.`,
+                );
+            }
             if (fcStore.config.pidProfileNames) {
+                const pidKey = displayed?.profile ?? fcStore.config.profile;
+                fcStore.config.pidProfileNames[fcStore.config.profile] = fcStore.config.pidProfileNames[pidKey] ?? "";
                 await MSP.promise(
                     MSPCodes.MSP2_SET_TEXT,
                     mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.PID_PROFILE_NAME),
                 );
             }
             if (fcStore.config.rateProfileNames) {
+                const rateKey = displayed?.rateProfile ?? fcStore.config.rateProfile;
+                fcStore.config.rateProfileNames[fcStore.config.rateProfile] =
+                    fcStore.config.rateProfileNames[rateKey] ?? "";
                 await MSP.promise(
                     MSPCodes.MSP2_SET_TEXT,
                     mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.RATE_PROFILE_NAME),
@@ -150,10 +175,10 @@ export function usePidTuningMsp() {
             // old profile (syncProfileFromFc bails on hasEdits). Writing now would land the
             // displayed data in the newly active profile. Refuse unless the caller proves the
             // displayed profile still matches the FC's live one.
-            if (displayedPsasProfile !== undefined && fcStore.config.psasProfile !== displayedPsasProfile) {
+            if (displayed?.psasProfile !== undefined && fcStore.config.psasProfile !== displayed.psasProfile) {
                 throw new Error(
                     `PSAS profile mismatch: FC is on ${fcStore.config.psasProfile}, ` +
-                        `UI shows ${displayedPsasProfile}. Save refused to avoid writing to the wrong profile.`,
+                        `UI shows ${displayed.psasProfile}. Save refused to avoid writing to the wrong profile.`,
                 );
             }
             await MSP.promise(MSPCodes.MSP_SET_PSAS_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_PSAS_CONFIG));
@@ -161,7 +186,7 @@ export function usePidTuningMsp() {
                 // The text encoder reads the live key, so make sure it holds the displayed
                 // profile's name. The mismatch check above guarantees live === displayed here,
                 // making this a no-op in the normal path.
-                const nameKey = displayedPsasProfile ?? fcStore.config.psasProfile;
+                const nameKey = displayed?.psasProfile ?? fcStore.config.psasProfile;
                 fcStore.config.psasProfileNames[fcStore.config.psasProfile] =
                     fcStore.config.psasProfileNames[nameKey] ?? "";
                 await MSP.promise(
