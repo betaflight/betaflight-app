@@ -94,7 +94,7 @@
                         :label="$t('pidTuningResetPidProfile')"
                         color="neutral"
                         variant="outline"
-                        :disabled="isSaving || isLoading"
+                        :disabled="hasEdits || isSaving || isLoading"
                         @click="resetProfile"
                     />
                     <UButton
