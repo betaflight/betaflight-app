@@ -154,6 +154,13 @@ export function usePidTuningMsp() {
                 );
             }
             if (fcStore.config.rateProfileNames) {
+                // The FC can switch rate profiles while the PID-name request above is pending.
+                if (displayed?.rateProfile !== undefined && fcStore.config.rateProfile !== displayed.rateProfile) {
+                    throw new Error(
+                        `Rate profile mismatch: FC is on ${fcStore.config.rateProfile}, ` +
+                            `UI shows ${displayed.rateProfile}. Save refused to avoid writing to the wrong profile.`,
+                    );
+                }
                 const rateKey = displayed?.rateProfile ?? fcStore.config.rateProfile;
                 fcStore.config.rateProfileNames[fcStore.config.rateProfile] =
                     fcStore.config.rateProfileNames[rateKey] ?? "";
