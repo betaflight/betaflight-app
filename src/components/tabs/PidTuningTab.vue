@@ -81,6 +81,7 @@
                         color="neutral"
                         variant="outline"
                         @click="copyProfile"
+                        :disabled="isSaving || isLoading || reloadFailed || copyInFlight"
                     />
                     <UButton
                         v-if="activeSubtab === 'rates'"
@@ -88,6 +89,7 @@
                         color="neutral"
                         variant="outline"
                         @click="copyRateProfile"
+                        :disabled="isSaving || isLoading || reloadFailed || copyInFlight"
                     />
                     <UButton
                         v-if="activeSubtab === 'pid'"
@@ -110,6 +112,7 @@
                         color="neutral"
                         variant="outline"
                         @click="copyPsasProfile"
+                        :disabled="isSaving || isLoading || reloadFailed || copyInFlight"
                     />
                     <UButton
                         v-if="activeSubtab === 'psas'"
@@ -150,7 +153,12 @@
             <!-- Save/Revert Buttons -->
             <div class="content_toolbar toolbar_fixed_bottom">
                 <UButton :label="$t('refresh')" :disabled="!hasChanges || isSaving" @click="refresh" variant="soft" />
-                <UButton :label="$t('save')" :disabled="!hasChanges || isLoading" :loading="isSaving" @click="save" />
+                <UButton
+                    :label="$t('save')"
+                    :disabled="!hasChanges || isLoading || copyInFlight || reloadFailed"
+                    :loading="isSaving"
+                    @click="save"
+                />
             </div>
         </div>
     </BaseTab>
@@ -232,6 +240,9 @@ const loadDepth = ref(0);
 // form and selectors must not be trusted: the displayed profile and the loaded values may not
 // match. Save and the selectors stay disabled until a successful load clears it.
 const reloadFailed = ref(false);
+// True while a copy (MSP_COPY_PROFILE) is in flight. save() refuses to start while it is set,
+// so a completed RAM-only copy cannot be followed by markProfileClean() from an overlapping Save.
+const copyInFlight = ref(false);
 const pidSubTab = ref<InstanceType<typeof PidSubTab> | null>(null);
 const filterSubTab = ref<InstanceType<typeof FilterSubTab> | null>(null);
 const ratesSubTab = ref(null);
@@ -571,6 +582,14 @@ async function copyProfile() {
             if (selected && typeof selected.profile === "number") {
                 const targetProfile = selected.profile;
 
+                // Do not start a copy while Save/Load is in flight: a completed copy sets
+                // profileUnsaved, which save() could clear with markProfileClean().
+                if (isSaving.value || isLoading.value || reloadFailed.value || copyInFlight.value) {
+                    console.warn("[PidTuningTab] Save/load/copy in progress; copy not sent");
+                    return;
+                }
+
+                copyInFlight.value = true;
                 try {
                     await sendCopyProfile(CopyProfileType.PID, currentProfile.value, targetProfile);
                     // The copy landed in the destination profile in RAM only, and nothing on screen
@@ -579,6 +598,8 @@ async function copyProfile() {
                     console.log(`[PidTuningTab] Copied profile ${currentProfile.value} to ${targetProfile}`);
                 } catch (error) {
                     console.error("[PidTuningTab] Failed to copy profile:", error);
+                } finally {
+                    copyInFlight.value = false;
                 }
             }
         },
@@ -616,11 +637,19 @@ function copyPsasProfile() {
             if (selected && typeof selected.profile === "number") {
                 const targetProfile = selected.profile;
 
+                // Do not start a copy while Save/Load is in flight: a completed copy sets
+                // profileUnsaved, which save() could clear with markProfileClean().
+                if (isSaving.value || isLoading.value || reloadFailed.value || copyInFlight.value) {
+                    console.warn("[PsasTuningTab] Save/load/copy in progress; copy not sent");
+                    return;
+                }
+
                 if (targetProfile === fcStore.config.psasProfile) {
                     console.warn("[PsasTuningTab] Target PSAS profile is now active; copy not sent");
                     return;
                 }
 
+                copyInFlight.value = true;
                 try {
                     await sendCopyProfile(CopyProfileType.PSAS, sourceProfile, targetProfile);
                     // The copy landed in the destination profile in RAM only, and nothing on screen
@@ -629,6 +658,8 @@ function copyPsasProfile() {
                     console.log(`[PsasTuningTab] Copied profile ${sourceProfile} to ${targetProfile}`);
                 } catch (error) {
                     console.error("[PsasTuningTab] Failed to copy profile:", error);
+                } finally {
+                    copyInFlight.value = false;
                 }
             }
         },
@@ -663,12 +694,20 @@ async function copyRateProfile() {
             if (selected && typeof selected.rateProfile === "number") {
                 const targetProfile = selected.rateProfile;
 
+                if (isSaving.value || isLoading.value || reloadFailed.value || copyInFlight.value) {
+                    console.warn("[PidTuningTab] Save/load/copy in progress; copy not sent");
+                    return;
+                }
+
+                copyInFlight.value = true;
                 try {
                     await sendCopyProfile(CopyProfileType.RATE, currentRateProfile.value, targetProfile);
                     pidTuningStore.markProfileUnsaved();
                     console.log(`[PidTuningTab] Copied rate profile ${currentRateProfile.value} to ${targetProfile}`);
                 } catch (error) {
                     console.error("[PidTuningTab] Failed to copy rate profile:", error);
+                } finally {
+                    copyInFlight.value = false;
                 }
             }
         },
@@ -724,7 +763,7 @@ const { isSaving, runSave } = useSaving();
 const { saveToEeprom } = useReboot();
 
 function save() {
-    if (!hasChanges.value || isLoading.value) {
+    if (!hasChanges.value || isLoading.value || copyInFlight.value || reloadFailed.value) {
         return;
     }
 
