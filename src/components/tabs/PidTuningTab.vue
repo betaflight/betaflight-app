@@ -215,8 +215,12 @@ const currentRateProfile = ref(0);
 const currentPsasProfile = ref(0);
 const isMounted = useIsMounted();
 // Guards for the TX-driven profile sync (see watchers below).
-const isLoading = ref(false);
+const isLoading = computed(() => loadDepth > 0);
 let syncingFromFc = false;
+// Depth counter for in-flight profile-select + reload sequences. Each selection holds one
+// unit from before its MSP_SELECT_SETTING until its reload finishes, so a second selection
+// cannot have its busy state cleared by the first load's finally block.
+let loadDepth = 0;
 const pidSubTab = ref<InstanceType<typeof PidSubTab> | null>(null);
 const filterSubTab = ref<InstanceType<typeof FilterSubTab> | null>(null);
 const ratesSubTab = ref(null);
@@ -327,7 +331,7 @@ const hasEdits = computed(() => pidTuningStore.hasEdits);
 
 // MSP Data Loading
 async function loadData() {
-    isLoading.value = true;
+    loadDepth++;
     try {
         return await runTabLoad(
             async () => {
@@ -431,7 +435,7 @@ async function loadData() {
             },
         );
     } finally {
-        isLoading.value = false;
+        loadDepth--;
     }
 }
 
@@ -454,33 +458,54 @@ function initializeUI() {
 
 // Profile Management
 async function onProfileChange() {
-    fcStore.config.profile = currentProfile.value;
-
-    // Select profile via MSP
-    await selectPidProfile(currentProfile.value);
-
-    // Reload data
-    await loadData();
+    const previous = fcStore.config.profile;
+    loadDepth++;
+    try {
+        fcStore.config.profile = currentProfile.value;
+        await selectPidProfile(currentProfile.value);
+        await loadData();
+    } catch (error) {
+        // Restore the selection the FC is still on, so the selector matches reality.
+        currentProfile.value = previous;
+        fcStore.config.profile = previous;
+        console.error("[PidTuningTab] Failed to select PID profile:", error);
+    } finally {
+        loadDepth--;
+    }
 }
 
 async function onRateProfileChange() {
-    fcStore.config.rateProfile = currentRateProfile.value;
-
-    // Select rate profile via MSP
-    await selectRateProfile(currentRateProfile.value);
-
-    // Reload data
-    await loadData();
+    const previous = fcStore.config.rateProfile;
+    loadDepth++;
+    try {
+        fcStore.config.rateProfile = currentRateProfile.value;
+        await selectRateProfile(currentRateProfile.value);
+        await loadData();
+    } catch (error) {
+        // Restore the selection the FC is still on, so the selector matches reality.
+        currentRateProfile.value = previous;
+        fcStore.config.rateProfile = previous;
+        console.error("[PidTuningTab] Failed to select rate profile:", error);
+    } finally {
+        loadDepth--;
+    }
 }
 
 async function onPsasProfileChange() {
-    fcStore.config.psasProfile = currentPsasProfile.value;
-
-    // Select rate profile via MSP
-    await selectPsasProfile(currentPsasProfile.value);
-
-    // Reload data
-    await loadData();
+    const previous = fcStore.config.psasProfile;
+    loadDepth++;
+    try {
+        fcStore.config.psasProfile = currentPsasProfile.value;
+        await selectPsasProfile(currentPsasProfile.value);
+        await loadData();
+    } catch (error) {
+        // Restore the selection the FC is still on, so the selector matches reality.
+        currentPsasProfile.value = previous;
+        fcStore.config.psasProfile = previous;
+        console.error("[PidTuningTab] Failed to select PSAS profile:", error);
+    } finally {
+        loadDepth--;
+    }
 }
 
 async function copyProfile() {
@@ -627,19 +652,16 @@ async function resetPsasProfile() {
     if (pidTuningStore.hasEdits) {
         return;
     }
-    isLoading.value = true;
+    loadDepth++;
     try {
         await sendResetPsasProfile();
-        // The reset rewrote the profile in RAM only, and the reload below adopts those defaults as
-        // the clean value baseline — so flag the reset itself as work that still needs an EEPROM
-        // write, or it would read as saved the moment the reload lands.
         pidTuningStore.markProfileUnsaved();
         await loadData();
         gui_log(t("pidTuningPsasProfileReset"));
     } catch (error) {
         console.error("[PsasTuningTab] Failed to reset profile:", error);
     } finally {
-        isLoading.value = false;
+        loadDepth--;
     }
 }
 
