@@ -933,7 +933,30 @@ async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
             currentPsasProfile.value = prevPsasProfile;
             const restored = await loadData();
             reloadFailed.value = !restored;
-            if (!restored) {
+            if (restored) {
+                // The retry succeeded and loadData() adopted the FC's active profile. Run the
+                // same sync bookkeeping as the direct-success path: the selection baseline must
+                // follow the profile that is now displayed, or Save stays enabled and navigation
+                // reports unsaved changes for a switch the user did not make. Do NOT touch
+                // profileUnsaved — a pending copy/reset must stay unsaved.
+                pidTuningStore.markProfileSelectionClean();
+                pendingFcProfile.value = null;
+                let text, value;
+                switch (kind) {
+                    case "rate":
+                        text = "pidTuningReceivedRateProfile";
+                        value = fcStore.config.rateProfile;
+                        break;
+                    case "psas":
+                        text = "pidTuningReceivedPsasProfile";
+                        value = fcStore.config.psasProfile;
+                        break;
+                    default:
+                        text = "pidTuningReceivedProfile";
+                        value = fcStore.config.profile;
+                }
+                gui_log(i18n.getMessage(text, [value + 1]));
+            } else {
                 gui_log(t("pidTuningReloadFailed"));
             }
         }
