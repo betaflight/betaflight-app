@@ -150,12 +150,7 @@
             <!-- Save/Revert Buttons -->
             <div class="content_toolbar toolbar_fixed_bottom">
                 <UButton :label="$t('refresh')" :disabled="!hasChanges || isSaving" @click="refresh" variant="soft" />
-                <UButton
-                    :label="$t('save')"
-                    :disabled="!hasChanges || reloadFailed"
-                    :loading="isSaving"
-                    @click="save"
-                />
+                <UButton :label="$t('save')" :disabled="!hasChanges || isLoading" :loading="isSaving" @click="save" />
             </div>
         </div>
     </BaseTab>
@@ -729,7 +724,7 @@ const { isSaving, runSave } = useSaving();
 const { saveToEeprom } = useReboot();
 
 function save() {
-    if (!hasChanges.value || reloadFailed.value) {
+    if (!hasChanges.value || isLoading.value) {
         return;
     }
 
