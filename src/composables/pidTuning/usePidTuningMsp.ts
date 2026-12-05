@@ -183,9 +183,19 @@ export function usePidTuningMsp() {
             }
             await MSP.promise(MSPCodes.MSP_SET_PSAS_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_PSAS_CONFIG));
             if (fcStore.config.psasProfileNames) {
+                // Re-check after the config write: the FC can switch profiles during that round
+                // trip too. If it did, do not copy or send the name — it would overwrite the new
+                // profile's name and then be persisted to EEPROM. Report the mismatch instead.
+                if (displayed?.psasProfile !== undefined && fcStore.config.psasProfile !== displayed.psasProfile) {
+                    throw new Error(
+                        `PSAS profile changed during save: FC is on ${fcStore.config.psasProfile}, ` +
+                            `UI shows ${displayed.psasProfile}. The PSAS name was not written to avoid ` +
+                            `overwriting the new profile's name.`,
+                    );
+                }
                 // The text encoder reads the live key, so make sure it holds the displayed
-                // profile's name. The mismatch check above guarantees live === displayed here,
-                // making this a no-op in the normal path.
+                // profile's name. The check above guarantees live === displayed here, making
+                // this a no-op in the normal path.
                 const nameKey = displayed?.psasProfile ?? fcStore.config.psasProfile;
                 fcStore.config.psasProfileNames[fcStore.config.psasProfile] =
                     fcStore.config.psasProfileNames[nameKey] ?? "";
