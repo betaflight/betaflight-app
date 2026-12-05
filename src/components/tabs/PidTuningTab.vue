@@ -218,6 +218,12 @@ const isMounted = useIsMounted();
 // Guards for the TX-driven profile sync (see watchers below).
 const isLoading = computed(() => loadDepth > 0);
 let syncingFromFc = false;
+// A profile change received from the FC while edits were pending. syncProfileFromFc() can't
+// adopt it without clobbering the user's edits, so remember it and reconcile once hasEdits
+// goes false. Without this, the FC switches A→B under edits, the user restores the values,
+// hasEdits turns false, but the watcher does not re-fire (fcStore.config is unchanged) and
+// the selector stays on A.
+const pendingFcProfile = ref<{ profile?: number; rateProfile?: number; psasProfile?: number } | null>(null);
 // Depth counter for in-flight profile-select + reload sequences. Each selection holds one
 // unit from before its MSP_SELECT_SETTING until its reload finishes, so a second selection
 // cannot have its busy state cleared by the first load's finally block.
@@ -459,6 +465,7 @@ function initializeUI() {
 
 // Profile Management
 async function onProfileChange() {
+    pendingFcProfile.value = null;
     const previous = fcStore.config.profile;
     loadDepth++;
     try {
@@ -476,6 +483,7 @@ async function onProfileChange() {
 }
 
 async function onRateProfileChange() {
+    pendingFcProfile.value = null;
     const previous = fcStore.config.rateProfile;
     loadDepth++;
     try {
@@ -493,6 +501,7 @@ async function onRateProfileChange() {
 }
 
 async function onPsasProfileChange() {
+    pendingFcProfile.value = null;
     const previous = fcStore.config.psasProfile;
     loadDepth++;
     try {
@@ -795,11 +804,23 @@ watch(
 // reload — but never clobber unsaved edits or interrupt an in-flight load. Restores the
 // checkUpdateProfile() behaviour lost in the Vue migration (issue #5230).
 async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
-    // Skip while loading, while our own change is applying, or when values have been edited
-    // (an in-progress edit takes precedence over a switch flip, matching legacy behaviour).
-    // A pending profile switch must not block this, or the selector would stay stuck on the
-    // old profile after a TX flip.
-    if (!isMounted.value || isLoading.value || syncingFromFc || pidTuningStore.hasEdits) {
+    if (!isMounted.value || isLoading.value || syncingFromFc) {
+        return;
+    }
+
+    // Edits take precedence over a switch flip (legacy behaviour), but the switch must not be
+    // forgotten: remember it and reconcile once hasEdits goes false. Otherwise the user could
+    // restore the edited values, hasEdits becomes false, the watcher does not re-fire (the FC
+    // value has not changed again), and the selector stays on the old profile.
+    if (pidTuningStore.hasEdits) {
+        pendingFcProfile.value = {
+            ...(pendingFcProfile.value ?? {}),
+            ...(kind === "profile"
+                ? { profile: fcStore.config.profile }
+                : kind === "rate"
+                  ? { rateProfile: fcStore.config.rateProfile }
+                  : { psasProfile: fcStore.config.psasProfile }),
+        };
         return;
     }
 
@@ -813,6 +834,8 @@ async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
         // but a pending reset or copy is untouched by that, and stays unsaved.
         if (await loadData()) {
             pidTuningStore.markProfileSelectionClean();
+            // The deferred change, if any, has now been applied.
+            pendingFcProfile.value = null;
             let text, value;
             switch (kind) {
                 case "rate":
@@ -858,6 +881,27 @@ watch(
         if (newValue !== currentPsasProfile.value) {
             void syncProfileFromFc("psas");
         }
+    },
+);
+
+// Once the user has no more value edits, adopt any FC profile change that arrived while edits
+// were pending. This is the reconciliation the skipped syncProfileFromFc() call deferred.
+watch(
+    () => pidTuningStore.hasEdits,
+    (hasEditsNow) => {
+        if (hasEditsNow || !pendingFcProfile.value) {
+            return;
+        }
+        const pending = pendingFcProfile.value;
+        pendingFcProfile.value = null;
+        // Pick the kind that actually diverged so the gui_log message is right.
+        let kind: "profile" | "rate" | "psas" = "profile";
+        if (pending.rateProfile !== undefined && pending.rateProfile !== currentRateProfile.value) {
+            kind = "rate";
+        } else if (pending.psasProfile !== undefined && pending.psasProfile !== currentPsasProfile.value) {
+            kind = "psas";
+        }
+        void syncProfileFromFc(kind);
     },
 );
 
