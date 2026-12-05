@@ -908,14 +908,31 @@ watch(
         if (hasEditsNow || !pendingFcProfile.value) {
             return;
         }
+
+        // Before applying the deferred change, compare the live FC indices with the ones the
+        // tab displays. If they all match, the FC is back on the displayed profile — nothing to
+        // adopt, and calling syncProfileFromFc() would reload and reach markProfileSelectionClean(),
+        // clearing an unsaved selection that never reached EEPROM. Just drop the stale record.
+        const liveMatchesDisplayed =
+            fcStore.config.profile === currentProfile.value &&
+            fcStore.config.rateProfile === currentRateProfile.value &&
+            fcStore.config.psasProfile === currentPsasProfile.value;
+
+        if (liveMatchesDisplayed) {
+            pendingFcProfile.value = null;
+            return;
+        }
+
         const pending = pendingFcProfile.value;
         pendingFcProfile.value = null;
         // Pick the kind that actually diverged so the gui_log message is right.
         let kind: "profile" | "rate" | "psas" = "profile";
-        if (pending.rateProfile !== undefined && pending.rateProfile !== currentRateProfile.value) {
+        if (fcStore.config.rateProfile !== currentRateProfile.value) {
             kind = "rate";
-        } else if (pending.psasProfile !== undefined && pending.psasProfile !== currentPsasProfile.value) {
+        } else if (fcStore.config.psasProfile !== currentPsasProfile.value) {
             kind = "psas";
+        } else if (pending.profile !== undefined && pending.profile !== currentProfile.value) {
+            kind = "profile";
         }
         void syncProfileFromFc(kind);
     },
