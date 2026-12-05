@@ -12,7 +12,7 @@
                             v-model="currentProfile"
                             :items="profileItems"
                             class="min-w-20"
-                            :disabled="hasEdits"
+                            :disabled="hasEdits || isSaving || isLoading"
                             @update:model-value="onProfileChange"
                         />
                     </SettingRow>
@@ -25,7 +25,7 @@
                             v-model="currentRateProfile"
                             :items="rateProfileItems"
                             class="min-w-20"
-                            :disabled="hasEdits"
+                            :disabled="hasEdits || isSaving || isLoading"
                             @update:model-value="onRateProfileChange"
                         />
                     </SettingRow>
@@ -38,7 +38,7 @@
                             v-model="currentPsasProfile"
                             :items="psasProfileItems"
                             class="min-w-20"
-                            :disabled="hasEdits"
+                            :disabled="hasEdits || isSaving || isLoading"
                             @update:model-value="onPsasProfileChange"
                         />
                     </SettingRow>
