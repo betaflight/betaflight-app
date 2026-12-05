@@ -39,6 +39,7 @@
                             :items="psasProfileItems"
                             class="min-w-20"
                             :disabled="hasEdits || isSaving || isLoading"
+                            :aria-label="$t('pidTuningPsasProfile')"
                             @update:model-value="onPsasProfileChange"
                         />
                     </SettingRow>
@@ -62,7 +63,13 @@
                         :label="$t('psasProfileName')"
                         :help="$t('psasProfileNameHelp')"
                     >
-                        <UInput v-model="localPsasProfileName" maxlength="8" class="w-28" />
+                        <UInput
+                            v-model="localPsasProfileName"
+                            maxlength="8"
+                            class="w-28"
+                            :disabled="isLoading"
+                            :aria-label="$t('psasProfileName')"
+                        />
                     </SettingRow>
                 </div>
 
