@@ -567,6 +567,8 @@ function copyPsasProfile() {
         return;
     }
 
+    const sourceProfile = currentPsasProfile.value;
+
     // Show copy profile dialog (Vue component with profile + rate selects)
     dialog.openCopyProfile(
         t("dialogCopyProfileTitle"),
@@ -579,11 +581,11 @@ function copyPsasProfile() {
                 const targetProfile = selected.profile;
 
                 try {
-                    await sendCopyProfile(CopyProfileType.PSAS, currentPsasProfile.value, targetProfile);
+                    await sendCopyProfile(CopyProfileType.PSAS, sourceProfile, targetProfile);
                     // The copy landed in the destination profile in RAM only, and nothing on screen
                     // reflects it — flag it so Save is the way out.
                     pidTuningStore.markProfileUnsaved();
-                    console.log(`[PsasTuningTab] Copied profile ${currentPsasProfile.value} to ${targetProfile}`);
+                    console.log(`[PsasTuningTab] Copied profile ${sourceProfile} to ${targetProfile}`);
                 } catch (error) {
                     console.error("[PsasTuningTab] Failed to copy profile:", error);
                 }
