@@ -356,14 +356,23 @@ async function loadData() {
                 // Load all PID tuning related MSP data
                 await loadPidTuningData();
 
+                // Align the selectors with the indices the names are read under BEFORE assigning
+                // the names. The name watchers mirror the lifted refs into fcStore.config indexed
+                // by current*Profile; if the selector still held a stale value (e.g. 0 from the
+                // initial ref while the FC is on B), the watcher would cache B's name under 0.
+                // read* stay the pinned reconciliation identity and are not used for this.
+                currentProfile.value = readProfile;
+                currentRateProfile.value = readRateProfile;
+                currentPsasProfile.value = readPsasProfile;
+
                 // Initialize profile names from fcStore.config
                 if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                    pidProfileName.value = fcStore.config.pidProfileNames?.[fcStore.config.profile] || "";
-                    rateProfileName.value = fcStore.config.rateProfileNames?.[fcStore.config.rateProfile] || "";
+                    pidProfileName.value = fcStore.config.pidProfileNames?.[readProfile] || "";
+                    rateProfileName.value = fcStore.config.rateProfileNames?.[readRateProfile] || "";
                 }
 
                 if (hasPSAS()) {
-                    psasProfileName.value = fcStore.config.psasProfileNames?.[fcStore.config.psasProfile] || "";
+                    psasProfileName.value = fcStore.config.psasProfileNames?.[readPsasProfile] || "";
                 }
 
                 if (!isMounted.value) {
@@ -426,13 +435,14 @@ async function loadData() {
 
                         await loadPidTuningData();
 
-                        // Re-init names for the active profiles.
+                        // Re-init names for the active profiles. Read by the snapshot taken above
+                        // (fc*), so the name matches the selector that the watchers will mirror to.
                         if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                            pidProfileName.value = fcStore.config.pidProfileNames?.[fcStore.config.profile] || "";
-                            rateProfileName.value = fcStore.config.rateProfileNames?.[fcStore.config.rateProfile] || "";
+                            pidProfileName.value = fcStore.config.pidProfileNames?.[fcProfile] || "";
+                            rateProfileName.value = fcStore.config.rateProfileNames?.[fcRateProfile] || "";
                         }
                         if (hasPSAS()) {
-                            psasProfileName.value = fcStore.config.psasProfileNames?.[fcStore.config.psasProfile] || "";
+                            psasProfileName.value = fcStore.config.psasProfileNames?.[fcPsasProfile] || "";
                         }
 
                         // Re-baseline against the freshly loaded values.
