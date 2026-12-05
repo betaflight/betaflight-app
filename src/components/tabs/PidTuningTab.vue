@@ -94,6 +94,7 @@
                         :label="$t('pidTuningResetPidProfile')"
                         color="neutral"
                         variant="outline"
+                        :disabled="isSaving || isLoading"
                         @click="resetProfile"
                     />
                     <UButton
@@ -115,7 +116,7 @@
                         :label="$t('pidTuningResetPsasProfile')"
                         color="neutral"
                         variant="outline"
-                        :disabled="hasEdits"
+                        :disabled="hasEdits || isSaving || isLoading"
                         @click="resetPsasProfile"
                     />
                 </div>
@@ -635,6 +636,10 @@ async function copyRateProfile() {
 }
 
 async function resetProfile() {
+    if (hasEdits.value || isSaving.value || isLoading.value) {
+        return;
+    }
+    loadDepth++;
     try {
         await resetPidProfile();
         // The reset rewrote the profile in RAM only, and the reload below adopts those defaults as
@@ -645,11 +650,13 @@ async function resetProfile() {
         gui_log(t("pidTuningPidProfileReset"));
     } catch (error) {
         console.error("[PidTuningTab] Failed to reset profile:", error);
+    } finally {
+        loadDepth--;
     }
 }
 
 async function resetPsasProfile() {
-    if (pidTuningStore.hasEdits) {
+    if (pidTuningStore.hasEdits || isSaving.value || isLoading.value) {
         return;
     }
     loadDepth++;
