@@ -152,7 +152,12 @@
 
             <!-- Save/Revert Buttons -->
             <div class="content_toolbar toolbar_fixed_bottom">
-                <UButton :label="$t('refresh')" :disabled="!hasChanges || isSaving" @click="refresh" variant="soft" />
+                <UButton
+                    :label="$t('refresh')"
+                    :disabled="(!hasChanges && !reloadFailed) || isSaving || isLoading"
+                    @click="refresh"
+                    variant="soft"
+                />
                 <UButton
                     :label="$t('save')"
                     :disabled="!hasChanges || isLoading || copyInFlight || reloadFailed"
