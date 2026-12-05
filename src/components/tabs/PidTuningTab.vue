@@ -590,7 +590,7 @@ async function copyProfile() {
                 // Do not start a copy while Save/Load is in flight: a completed copy sets
                 // profileUnsaved, which save() could clear with markProfileClean().
                 if (isSaving.value || isLoading.value || reloadFailed.value || copyInFlight.value) {
-                    console.warn("[PidTuningTab] Save/load/copy in progress; copy not sent");
+                    gui_log(t("pidTuningCopyRefused"));
                     return;
                 }
 
@@ -645,12 +645,12 @@ function copyPsasProfile() {
                 // Do not start a copy while Save/Load is in flight: a completed copy sets
                 // profileUnsaved, which save() could clear with markProfileClean().
                 if (isSaving.value || isLoading.value || reloadFailed.value || copyInFlight.value) {
-                    console.warn("[PsasTuningTab] Save/load/copy in progress; copy not sent");
+                    gui_log(t("pidTuningCopyRefused"));
                     return;
                 }
 
                 if (targetProfile === fcStore.config.psasProfile) {
-                    console.warn("[PsasTuningTab] Target PSAS profile is now active; copy not sent");
+                    gui_log(t("pidTuningCopyTargetActive"));
                     return;
                 }
 
@@ -700,7 +700,7 @@ async function copyRateProfile() {
                 const targetProfile = selected.rateProfile;
 
                 if (isSaving.value || isLoading.value || reloadFailed.value || copyInFlight.value) {
-                    console.warn("[PidTuningTab] Save/load/copy in progress; copy not sent");
+                    gui_log(t("pidTuningCopyRefused"));
                     return;
                 }
 

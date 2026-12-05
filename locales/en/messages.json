@@ -9909,5 +9909,11 @@
     },
     "pidTuningReloadFailed": {
         "message": "Failed to reload tuning data. The form is read-only until a successful reload."
+    },
+    "pidTuningCopyRefused": {
+        "message": "Copy not performed: a save, load or another copy is in progress. Please try again."
+    },
+    "pidTuningCopyTargetActive": {
+        "message": "Copy not performed: the target PSAS profile is now active. Please try again."
     }
 }
