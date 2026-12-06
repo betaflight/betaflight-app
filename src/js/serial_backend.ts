@@ -479,11 +479,6 @@ function beginConnect(selectedDevice: string, automatic: boolean) {
     // resetting here keeps a stale flag from downgrading a later unexpected disconnect.
     getConnectionState().clearIntentionalDisconnect();
 
-    // prevent connection when we do not have permission
-    if (selectedDevice.startsWith("requestpermission")) {
-        return;
-    }
-
     const deviceName = selectedDevice === "manual" ? DeviceHandler.devicePicker.portOverride : selectedDevice;
 
     console.log(`${logHead} Connecting to: ${deviceName}`);

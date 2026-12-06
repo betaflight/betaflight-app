@@ -165,11 +165,6 @@ class DeviceHandler {
     }
 
     initialize() {
-        EventBus.$on("ports-input:request-permission-bluetooth", () => this.requestDevicePermission("bluetooth"));
-        EventBus.$on("ports-input:request-permission-serial", () => this.requestDevicePermission("serial"));
-        EventBus.$on("ports-input:request-permission-usb", () => this.requestDevicePermission("usb"));
-        EventBus.$on("ports-input:change", this.onChangeSelectedPort.bind(this));
-
         // Use serial for all protocol events
         serial.addEventListener("addedDevice", (event) => {
             const detail = eventDetail<PortDevice | undefined>(event);
@@ -296,10 +291,6 @@ class DeviceHandler {
                 EventBus.$emit("device-handler:device-removed", devicePath);
             }
         });
-    }
-
-    onChangeSelectedPort(port: string) {
-        this.devicePicker.selectedDevice = port;
     }
 
     /**
