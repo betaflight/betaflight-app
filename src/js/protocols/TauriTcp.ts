@@ -75,6 +75,8 @@ interface TcpClosedPayload {
 class TauriTcp extends EventTarget {
     readonly link: string;
     connected: boolean;
+    /** The path passed to connect(), while connected; null otherwise. */
+    connectionId: string | null;
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
     bitrate: number;
@@ -94,6 +96,7 @@ class TauriTcp extends EventTarget {
         this.link = options.link ?? "main";
 
         this.connected = false;
+        this.connectionId = null;
         this.connectionInfo = null;
 
         this.bitrate = 0;
@@ -261,12 +264,15 @@ class TauriTcp extends EventTarget {
             // Keep the canonical tcp:// URL so path-based protocol detection still matches.
             // An IPv6 host gets its brackets again, because a URL needs them.
             this.address = `tcp://${bracketHost(host)}:${port}`;
+            // The id is the path as the caller gave it, which is how the device lists know it.
+            this.connectionId = path;
             this.connected = true;
             this.dispatchEvent(new CustomEvent<TauriTcpConnectDetail>("connect", { detail: this.address }));
             return true;
         } catch (e) {
             console.error(`${this.logHead}Failed to connect to socket: ${e}`);
             this.connected = false;
+            this.connectionId = null;
             await this._teardownListeners();
             this.dispatchEvent(new CustomEvent<TauriTcpConnectDetail>("connect", { detail: false }));
             return false;
@@ -275,6 +281,7 @@ class TauriTcp extends EventTarget {
 
     async disconnect(): Promise<boolean> {
         this.connected = false;
+        this.connectionId = null;
         this.bytesReceived = 0;
         this.bytesSent = 0;
 

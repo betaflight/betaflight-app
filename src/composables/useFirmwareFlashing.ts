@@ -404,7 +404,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         }
 
         const port = DeviceHandler.devicePicker.selectedDevice;
-        const isSerial = port.startsWith("serial") || port.startsWith("capacitor-");
+        const isSerial = DeviceHandler.isSerialDevicePath(port);
         const isDFU = port.startsWith("usb");
 
         console.log(`${logHead} Selected port:`, port);
@@ -591,8 +591,8 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
 
         enableFlashButton?.(false);
         enableDfuExitButton?.(false);
-        enableLoadRemoteFileButton?.(false);
-        enableLoadFileButton?.(false);
+        // The load buttons are left alone: flashingInProgress disables them while a flash runs, and
+        // they must be usable again afterwards, whatever path the flash took to finish.
 
         // UF2 save-only flow
         if (firmwareType === "UF2") {
