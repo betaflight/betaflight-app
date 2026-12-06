@@ -559,7 +559,7 @@ const MSP = {
         if ((obj.attempts ?? 1) < this.MAX_RETRIES) {
             obj.attempts = (obj.attempts ?? 1) + 1;
             console.warn(
-                `MSP: data request timed-out: ${obj.code} ID: ${serial.protocol}:${serial.connectionId} TAB: ${useNavigationStore().activeTab} QUEUE: ${this.callbacks.length} (${this.callbacks.map((e) => e.code)})`,
+                `MSP: data request timed-out: ${obj.code} ID: (${serial.protocol}) ${serial.connectionId} TAB: ${useNavigationStore().activeTab} QUEUE: ${this.callbacks.length} (${this.callbacks.map((e) => e.code)})`,
             );
             void serial.send(obj.requestBuffer);
             this._arm_timer(obj);
