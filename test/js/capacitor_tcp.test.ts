@@ -20,6 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expectConnectionIdLifecycle } from "./connectionIdLifecycle";
 
 const { plugin, listeners } = vi.hoisted(() => {
     const listeners: Record<string, (event: Record<string, string>) => void> = {};
@@ -70,13 +71,7 @@ describe("CapacitorTcp", () => {
     });
 
     it("sets connectionId to the URL it was given, and clears it on disconnect", async () => {
-        expect(tcp.connectionId).toBeNull();
-
-        await tcp.connect("tcp://10.0.0.1");
-        expect(tcp.connectionId).toBe("tcp://10.0.0.1");
-
-        await tcp.disconnect();
-        expect(tcp.connectionId).toBeNull();
+        await expectConnectionIdLifecycle(tcp, "tcp://10.0.0.1");
     });
 
     it("defaults to the bridge port", async () => {

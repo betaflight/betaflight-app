@@ -20,6 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { expectConnectionIdLifecycle } from "./connectionIdLifecycle";
 
 const { invoke, listen, handlers, unlisten } = vi.hoisted(() => {
     const handlers: Record<string, (event: { payload: unknown }) => void> = {};
@@ -85,13 +86,7 @@ describe("TauriTcp", () => {
     // The device lists know a bridge by the path it was listed under, so the id is that path,
     // not the canonical address.
     it("sets connectionId to the path it was given, and clears it on disconnect", async () => {
-        expect(tcp.connectionId).toBeNull();
-
-        await tcp.connect("bridge.local");
-        expect(tcp.connectionId).toBe("bridge.local");
-
-        await tcp.disconnect();
-        expect(tcp.connectionId).toBeNull();
+        await expectConnectionIdLifecycle(tcp, "bridge.local");
     });
 
     it("forwards tcp-data as receive bytes and counts them", async () => {
