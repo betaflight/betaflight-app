@@ -900,7 +900,7 @@ function computeGainScales(metrics: GainMetrics, tf: TransferFunction, openLoop:
  * to the floor, so applying the proposal does not turn the term back on.
  */
 function proposeSlider(ratio: number, scale: number) {
-    if (ratio === 0 && Number.isFinite(scale)) {
+    if (ratio === 0) {
         return 0;
     }
     return Math.round(clamp(ratio * scale * 100, 25, 250));
