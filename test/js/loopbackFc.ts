@@ -212,6 +212,7 @@ export class LoopbackFc extends SerialTransport {
         return this.trackClose(this.closeLink());
     }
 
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
     private async closeLink(): Promise<boolean> {
         if (!this.connected) {
             return false;

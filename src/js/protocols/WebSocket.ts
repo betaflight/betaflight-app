@@ -178,7 +178,7 @@ class Websocket extends SerialTransport {
     }
 
     /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
+    private async closeLink(): Promise<void> /* NOSONAR: async, so that disconnect() always gets a promise */ {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

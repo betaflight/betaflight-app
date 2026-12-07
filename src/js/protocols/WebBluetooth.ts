@@ -487,7 +487,7 @@ class WebBluetooth extends SerialTransport {
         // event it triggers is recognized by handleDisconnect as our own teardown, not an unplug.
         this.closeRequested = true;
 
-        // Publish the teardown so connect() can serialize behind it.
+        // disconnect() keeps this promise, so that the next connect() waits for the teardown.
         return this._performTeardown();
     }
 

@@ -113,14 +113,6 @@ export interface SerialProtocol extends SerialTransport {
     getNativePort?(path: string): WebSerialPort | undefined;
 }
 
-/** A close that is still running. */
-interface PendingClose {
-    protocol: SerialProtocol;
-    done: Promise<boolean | void>;
-    /** A connect was started after this close. The events of the close are then stale. */
-    superseded: boolean;
-}
-
 interface ProtocolSlot {
     name: SerialProtocolName;
     instance: SerialProtocol;
@@ -140,14 +132,17 @@ class Serial extends EventTarget {
     logHead: string;
     _hasRawTcp: boolean;
     _protocols: ProtocolSlot[];
-    /** The close that disconnect() started, while it runs. */
-    _closing: PendingClose | null;
+    /**
+     * Transports whose running close a connect replaced. Their lifecycle events are stale until
+     * the close ends (see _isStale).
+     */
+    _replacedCloses: WeakSet<SerialProtocol>;
 
     constructor() {
         super();
         this._protocol = null;
         this._eventHandlers = {};
-        this._closing = null;
+        this._replacedCloses = new WeakSet();
 
         this.logHead = "[SERIAL]";
 
@@ -241,19 +236,30 @@ class Serial extends EventTarget {
         if (instance !== this._protocol) {
             return true;
         }
-        return this._closing?.protocol === instance && this._closing.superseded;
+        return this._replacedCloses.has(instance);
     }
 
     /**
-     * Marks a close that is still running as replaced by a connect, so that its events are
-     * dropped (see _isStale). The record stays until the close ends. The transport does not open
-     * before its own close ends (SerialTransport.waitForClose), so no event of the next link on
-     * that transport is dropped.
+     * Marks the running close of the current transport as replaced by a connect, so that its
+     * events are dropped until the close ends (see _isStale). A transport that tracks its closes
+     * (SerialTransport.trackClose) opens only after they end, so no event of its next link is
+     * dropped. VirtualSerial closes at once and is never marked.
      */
     _supersedeClose(): void {
-        if (this._closing) {
-            this._closing.superseded = true;
+        const protocol = this._protocol;
+        if (protocol?.closing) {
+            this._replacedCloses.add(protocol);
+            // Also when more closes follow: the transport ends the mark when all have ended.
+            protocol.whenClosed(() => this._replacedCloses.delete(protocol));
         }
+    }
+
+    /**
+     * Cancels an open of the current transport that still waits for a close. Call it when the
+     * connect attempt is given up, so that the port does not open later with nobody listening.
+     */
+    cancelPendingOpen(): void {
+        this._protocol?.cancelWaitingOpens?.();
     }
 
     /**
@@ -379,18 +385,7 @@ class Serial extends EventTarget {
         let result: boolean | void = false;
         const protocol = this._protocol;
         try {
-            // Keep the close while it runs, so that a connect can mark its events as stale.
-            const closing: PendingClose | null = protocol
-                ? { protocol, done: Promise.resolve(protocol.disconnect()), superseded: false }
-                : null;
-            this._closing = closing ?? this._closing;
-            try {
-                result = (await closing?.done) ?? false;
-            } finally {
-                if (closing && this._closing === closing) {
-                    this._closing = null;
-                }
-            }
+            result = (await protocol?.disconnect()) ?? false;
         } catch (error) {
             console.error(`${this.logHead} Error during disconnect:`, error);
         }

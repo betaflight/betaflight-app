@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { SerialTransport } from "../../src/js/protocols/SerialTransport";
 import WebSerial from "../../src/js/protocols/WebSerial";
 import WebBluetooth from "../../src/js/protocols/WebBluetooth";
@@ -149,16 +149,57 @@ describe("SerialTransport — an open waits for the transport's own close", () =
         expect(transport.closing).toBe(false);
     });
 
-    it("does not open when a close is requested during the wait", async () => {
+    it("does not open when a close is requested during the wait, and ends the wait at once", async () => {
         const transport = new ClosingTransport();
-        void transport.disconnect();
+        void transport.disconnect(); // never ends
         const opened = transport.connect();
         void transport.disconnect(); // cancels the open
 
-        transport.finishClose(0);
-        transport.finishClose(1);
         await expect(opened).resolves.toBe(false);
         expect(transport.opens).toBe(0);
+    });
+
+    it("does not open when the wait is cancelled, and ends the wait at once", async () => {
+        const transport = new ClosingTransport();
+        void transport.disconnect(); // never ends
+        const opened = transport.connect();
+        transport.cancelWaitingOpens();
+
+        await expect(opened).resolves.toBe(false);
+        expect(transport.opens).toBe(0);
+        expect(transport.closing).toBe(true);
+    });
+
+    it("runs a whenClosed callback when the closes end, before a waiting open", async () => {
+        const transport = new ClosingTransport();
+        const steps: string[] = [];
+        void transport.disconnect();
+        transport.whenClosed(() => steps.push("closed"));
+        const opened = transport.connect().then(() => steps.push("opened"));
+
+        transport.finishClose();
+        await opened;
+        expect(steps).toEqual(["closed", "opened"]);
+    });
+
+    it("runs a whenClosed callback at once when nothing is closing", () => {
+        const callback = vi.fn();
+        new ClosingTransport().whenClosed(callback);
+        expect(callback).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ["WebSerial", () => new WebSerial()],
+        ["WebBluetooth", () => new WebBluetooth()],
+        ["WebSocket", () => new Websocket()],
+    ])("%s keeps its close until it ends", async (_name, create) => {
+        const transport = create();
+        const closed = transport.disconnect();
+        expect(transport.closing).toBe(true);
+
+        await closed;
+        await transport.waitForClose();
+        expect(transport.closing).toBe(false);
     });
 
     it("opens after a close that fails", async () => {

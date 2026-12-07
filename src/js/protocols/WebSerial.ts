@@ -395,7 +395,6 @@ class WebSerial extends SerialTransport {
         }
     }
 
-    // Update disconnect method
     disconnect(): Promise<boolean> {
         return this.trackClose(this.closeLink());
     }
