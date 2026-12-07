@@ -63,7 +63,7 @@ beforeEach(() => {
     DeviceHandler.requestDevicePermission.mockReset();
     // The device store's real manual-mode gate: the network-only browser, or the development
     // option behind expert mode.
-    useDevicesStore().$patch({ showManualMode: true, selectedDevice: "noselection", portOverride: "" });
+    useDevicesStore().$patch({ showManualMode: true, selected: null, portOverride: "" });
 });
 
 describe("connecting to a bookmark from the dropdown", () => {
@@ -73,7 +73,7 @@ describe("connecting to a bookmark from the dropdown", () => {
         const api = mountLogic();
         item(api, "Wi-Fi quad").onSelect();
 
-        expect(useDevicesStore().selectedDevice).toBe("manual");
+        expect(useDevicesStore().selected).toEqual({ type: "manual" });
         expect(useDevicesStore().portOverride).toBe("ws://192.168.4.1:6761");
         // Persisted, so a restart still has the address to connect to.
         expect(getConfig("portOverride").portOverride).toBe("ws://192.168.4.1:6761");
@@ -142,7 +142,7 @@ describe("connecting to a bookmark from the dropdown", () => {
     it("opens the manual dialog instead of asking for serial permission", async () => {
         networkOnly.enabled = true;
         expertMode.enabled = false;
-        useDevicesStore().select("noselection");
+        useDevicesStore().select(null);
 
         const api = mountLogic();
         await api.onConnectClick();

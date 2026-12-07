@@ -61,6 +61,6 @@ describe("serial.js now forwards virtual transport events", () => {
         serial.removeEventListener("connect", handler);
 
         expect(detail).toEqual({ connectionId: "virtual", protocolType: "virtual" });
-        expect(serial.selectProtocol("virtual").constructor.name).toBe("VirtualSerial");
+        expect(serial.selectProtocol({ type: "virtual", apiVersion: "1.46.0" }).constructor.name).toBe("VirtualSerial");
     });
 });

@@ -235,23 +235,23 @@ describe("(d) selectProtocol routes the stable serial id to WebSerial", () => {
     it("routes serial_0 / serial_42 to the WebSerial protocol", async () => {
         const { serial } = await import("../../src/js/serial.js");
 
-        expect(serial.selectProtocol("serial_0").constructor.name).toBe("WebSerial");
-        expect(serial.selectProtocol("serial_42").constructor.name).toBe("WebSerial");
+        expect(serial.selectProtocol({ type: "serial", id: "serial_0" }).constructor.name).toBe("WebSerial");
+        expect(serial.selectProtocol({ type: "serial", id: "serial_42" }).constructor.name).toBe("WebSerial");
     });
 
-    it("still routes the other id shapes to their protocols", async () => {
+    it("still routes the other address types to their protocols", async () => {
         const { serial } = await import("../../src/js/serial.js");
 
-        expect(serial.selectProtocol("virtual").constructor.name).toBe("VirtualSerial");
-        expect(serial.selectProtocol("bluetooth-abc").constructor.name).toBe("WebBluetooth");
-        expect(serial.selectProtocol("tcp://127.0.0.1:5761").constructor.name).toBe("Websocket");
-        expect(serial.selectProtocol("manual").constructor.name).toBe("Websocket");
+        expect(serial.selectProtocol({ type: "virtual", apiVersion: "1.46.0" }).constructor.name).toBe("VirtualSerial");
+        expect(serial.selectProtocol({ type: "bluetooth", id: "bluetooth-abc" }).constructor.name).toBe("WebBluetooth");
+        expect(serial.selectProtocol({ type: "manual", target: "tcp://127.0.0.1:5761" }).constructor.name).toBe(
+            "Websocket",
+        );
     });
 
-    it("routes the function/callback (virtual) form via the isFn branch", async () => {
+    it("never routes a manual target to the virtual transport", async () => {
         const { serial } = await import("../../src/js/serial.js");
 
-        // The omitted-in-copy branch: a function argument must select VirtualSerial.
-        expect(serial.selectProtocol(() => {}).constructor.name).toBe("VirtualSerial");
+        expect(serial.selectProtocol({ type: "manual", target: "virtual" }).constructor.name).toBe("WebSerial");
     });
 });
