@@ -139,7 +139,7 @@ class WebSerial extends EventTarget {
     closeRequested: boolean;
     transmitting: boolean;
     connectionInfo: WebSerialPortInfo | null;
-    // Unset until the first connect; disconnect() resets it to false, not null.
+    // The path of the connected port; null when not connected.
     connectionId: string | null;
 
     bitrate: number;

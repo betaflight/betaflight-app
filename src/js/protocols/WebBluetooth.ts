@@ -112,7 +112,7 @@ class WebBluetooth extends EventTarget {
     logHead: string;
     bluetooth: BluetoothApi | undefined;
     bt11_crc_corruption_logged: boolean;
-    /** Unset until the first connect; a teardown resets it to false, not null. */
+    /** The path of the connected device; null when not connected. */
     connectionId: string | null;
     /** Serialises writes; send() chains each write onto it. */
     writeQueue: Promise<void> = Promise.resolve();
