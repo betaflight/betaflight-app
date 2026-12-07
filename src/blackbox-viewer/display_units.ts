@@ -126,6 +126,7 @@ const altitude = (units: ChartUnits) => altitudeFactor(units.altitudeUnits);
 const distance = (units: ChartUnits) => altitudeFactor(units.distanceUnits);
 const UNIT_FACTORS = new Map<string, (units: ChartUnits) => number>([
     ["GPS_speed", speed],
+    ["pitot[0]", speed],
     ["baroAlt", altitude],
     ["GPS_altitude", altitude],
     ["gpsDistance", distance],

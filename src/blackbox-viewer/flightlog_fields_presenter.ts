@@ -562,8 +562,17 @@ const FIELD_DECODERS = fieldTable<FieldDecoder>([
     ],
     [
         ["pitot[0]"],
-        (value) => {
-            return `${(value / 100).toFixed(1)} m/s`;
+        (value, { speedUnits }) => {
+            switch (speedUnits) {
+                case 1:
+                    return `${(value / 100).toFixed(2)} m/s`;
+                case 2:
+                    return `${((value / 100) * speedFactor(2)).toFixed(2)} km/h`;
+                case 3:
+                    return `${((value / 100) * speedFactor(3)).toFixed(2)} mph`;
+                default:
+                    return `${(value / 100).toFixed(2)} m/s`;
+            }
         },
     ],
     [
@@ -791,8 +800,8 @@ const FIELD_CONVERTERS = fieldTable<FieldConverter>([
     [
         ["pitot[0]"],
         {
-            toFriendly: (value) => value / 100,
-            fromFriendly: (value) => value * 100,
+            toFriendly: (value, { speedUnits }) => (value / 100) * speedFactor(speedUnits),
+            fromFriendly: (value, { speedUnits }) => (value * 100) / speedFactor(speedUnits),
         },
     ],
     [
