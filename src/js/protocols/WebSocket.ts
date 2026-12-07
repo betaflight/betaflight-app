@@ -95,6 +95,9 @@ class Websocket extends SerialTransport {
     }
 
     async connect(path: string): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return;
+        }
         this.address = path;
         console.log(`${this.logHead} Connecting to ${this.address}`);
 
@@ -170,7 +173,12 @@ class Websocket extends SerialTransport {
         };
     }
 
-    async disconnect(): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
+    disconnect(): Promise<void> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

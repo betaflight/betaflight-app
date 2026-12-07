@@ -58,4 +58,53 @@ export abstract class SerialTransport extends EventTarget {
     shouldBypassCrc(_expectedChecksum: number, _computedChecksum: number): boolean {
         return false;
     }
+
+    /** The closes of this transport that are still running; null when none is. */
+    private pendingClose: Promise<void> | null = null;
+    /** Counts the close requests, so that an open can see a close requested while it waited. */
+    private closeRequests = 0;
+
+    /**
+     * Keeps a close of this transport until it ends, so that the next open waits for it.
+     * A transport calls it from disconnect() with the promise of its close.
+     * @param close - the close, which resolves or rejects when it ends
+     * @returns the same close
+     */
+    protected trackClose<T>(close: Promise<T>): Promise<T> {
+        this.closeRequests++;
+        const pending: Promise<void> = Promise.allSettled([this.pendingClose, close]).then(() => {
+            if (this.pendingClose === pending) {
+                this.pendingClose = null;
+            }
+        });
+        this.pendingClose = pending;
+        return close;
+    }
+
+    /** True while a close of this transport is running. */
+    get closing(): boolean {
+        return this.pendingClose !== null;
+    }
+
+    /**
+     * Waits until no close of this transport is running. The wait has no limit: a port that is
+     * still closing cannot open again, and the events of the close must not reach the next link.
+     */
+    async waitForClose(): Promise<void> {
+        while (this.pendingClose) {
+            await this.pendingClose;
+        }
+    }
+
+    /**
+     * Waits for the closes of this transport before an open. A transport calls it first in
+     * connect() while `closing` is true, and does not open when it returns false. When nothing is
+     * closing, connect() does not call it, so the open starts in the same tick as before.
+     * @returns false when a close was requested during the wait: that close cancels this open
+     */
+    protected async waitForCloseBeforeOpen(): Promise<boolean> {
+        const requests = this.closeRequests;
+        await this.waitForClose();
+        return this.closeRequests === requests;
+    }
 }

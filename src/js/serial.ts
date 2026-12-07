@@ -113,9 +113,6 @@ export interface SerialProtocol extends SerialTransport {
     getNativePort?(path: string): WebSerialPort | undefined;
 }
 
-/** The longest time a connect waits for the close before it. */
-const CLOSE_WAIT_LIMIT_MS = 2000;
-
 /** A close that is still running. */
 interface PendingClose {
     protocol: SerialProtocol;
@@ -248,31 +245,14 @@ class Serial extends EventTarget {
     }
 
     /**
-     * Waits for a close that is still running, for at most CLOSE_WAIT_LIMIT_MS. A transport can
-     * then open the port again, and the events of the close are dropped (see _isStale).
+     * Marks a close that is still running as replaced by a connect, so that its events are
+     * dropped (see _isStale). The record stays until the close ends. The transport does not open
+     * before its own close ends (SerialTransport.waitForClose), so no event of the next link on
+     * that transport is dropped.
      */
-    async _waitForClose(): Promise<void> {
-        const closing = this._closing;
-        if (!closing) {
-            return;
-        }
-        closing.superseded = true;
-        let limit: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<void>((resolve) => {
-            limit = setTimeout(() => {
-                console.warn(`${this.logHead} Close did not finish in ${CLOSE_WAIT_LIMIT_MS} ms. Connecting anyway.`);
-                resolve();
-            }, CLOSE_WAIT_LIMIT_MS);
-        });
-        // A failed close also ends the wait. Serial.disconnect logs the error.
-        await Promise.race([closing.done.catch(() => undefined), timeout]);
-        clearTimeout(limit);
-        // Forget the close here, also after the limit: the next link can use the same transport, and its own
-        // events must not be dropped. A close that passes the limit can then still send a late
-        // event to the next link. #5889 task 4 removes that case: a transport waits for its own
-        // close before it opens.
-        if (this._closing === closing) {
-            this._closing = null;
+    _supersedeClose(): void {
+        if (this._closing) {
+            this._closing.superseded = true;
         }
     }
 
@@ -355,8 +335,8 @@ class Serial extends EventTarget {
     ): Promise<boolean | void> {
         let result: boolean | void = false;
         try {
-            // A transport cannot open a port that it is still closing. Wait for the close first.
-            await this._waitForClose();
+            // The transport waits for its own close before it opens. Drop the events of that close.
+            this._supersedeClose();
             this._protocol = this.selectProtocol(address);
             // An address with no slot on this platform throws here, and is logged below.
             result = await this._protocol!.connect(connectionPath(address), options);
@@ -380,8 +360,12 @@ class Serial extends EventTarget {
     async takeNativePort(address: ConnectableAddress): Promise<WebSerialPort | undefined> {
         const protocol = this.selectProtocol(address);
         const nativePort = protocol?.getNativePort?.(connectionPath(address));
-        if (protocol && nativePort && protocol.connected) {
-            await protocol.disconnect();
+        if (protocol && nativePort) {
+            if (protocol.connected) {
+                await protocol.disconnect();
+            }
+            // The tool opens the port itself. The port must be closed first.
+            await protocol.waitForClose();
         }
         return nativePort;
     }
@@ -395,7 +379,7 @@ class Serial extends EventTarget {
         let result: boolean | void = false;
         const protocol = this._protocol;
         try {
-            // Keep the close while it runs, so that a connect waits for it.
+            // Keep the close while it runs, so that a connect can mark its events as stale.
             const closing: PendingClose | null = protocol
                 ? { protocol, done: Promise.resolve(protocol.disconnect()), superseded: false }
                 : null;

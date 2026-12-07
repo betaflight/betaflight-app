@@ -26,6 +26,37 @@ import WebBluetooth from "../../src/js/protocols/WebBluetooth";
 import Websocket from "../../src/js/protocols/WebSocket";
 import VirtualSerial from "../../src/js/protocols/VirtualSerial";
 
+/** A transport whose close the test ends, and whose open records that it ran. */
+class ClosingTransport extends SerialTransport {
+    opens = 0;
+    private finishers: Array<() => void> = [];
+
+    async connect(): Promise<boolean> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
+        this.opens++;
+        this.connected = true;
+        return true;
+    }
+
+    disconnect(): Promise<boolean> {
+        return this.trackClose(
+            new Promise<boolean>((resolve) => {
+                this.finishers.push(() => resolve(true));
+            }),
+        );
+    }
+
+    failClose(): Promise<boolean> {
+        return this.trackClose(Promise.reject(new Error("close failed")));
+    }
+
+    finishClose(index = 0) {
+        this.finishers[index]();
+    }
+}
+
 class TestTransport extends SerialTransport {
     receive(bytes: Uint8Array) {
         this.dispatchEvent(new CustomEvent("receive", { detail: bytes }));
@@ -79,5 +110,64 @@ describe("SerialTransport — the state every transport shares", () => {
         const transport = create();
         expect(transport).toBeInstanceOf(SerialTransport);
         expect(transport).toMatchObject({ connected: false, connectionId: null, bytesReceived: 0, bytesSent: 0 });
+    });
+});
+
+describe("SerialTransport — an open waits for the transport's own close", () => {
+    it("opens at once, in the same tick, when nothing is closing", () => {
+        const transport = new ClosingTransport();
+        void transport.connect();
+        expect(transport.opens).toBe(1);
+        expect(transport.closing).toBe(false);
+    });
+
+    it("opens only after the close ends", async () => {
+        const transport = new ClosingTransport();
+        void transport.disconnect();
+        expect(transport.closing).toBe(true);
+
+        const opened = transport.connect();
+        await Promise.resolve();
+        expect(transport.opens).toBe(0);
+
+        transport.finishClose();
+        await expect(opened).resolves.toBe(true);
+        expect(transport.opens).toBe(1);
+        expect(transport.closing).toBe(false);
+    });
+
+    it("waits for every close that is running", async () => {
+        const transport = new ClosingTransport();
+        void transport.disconnect();
+        void transport.disconnect();
+        transport.finishClose(0);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(transport.closing).toBe(true);
+
+        transport.finishClose(1);
+        await transport.waitForClose();
+        expect(transport.closing).toBe(false);
+    });
+
+    it("does not open when a close is requested during the wait", async () => {
+        const transport = new ClosingTransport();
+        void transport.disconnect();
+        const opened = transport.connect();
+        void transport.disconnect(); // cancels the open
+
+        transport.finishClose(0);
+        transport.finishClose(1);
+        await expect(opened).resolves.toBe(false);
+        expect(transport.opens).toBe(0);
+    });
+
+    it("opens after a close that fails", async () => {
+        const transport = new ClosingTransport();
+        const failed = transport.failClose();
+        const opened = transport.connect();
+
+        await expect(failed).rejects.toThrow("close failed");
+        await expect(opened).resolves.toBe(true);
+        expect(transport.opens).toBe(1);
     });
 });
