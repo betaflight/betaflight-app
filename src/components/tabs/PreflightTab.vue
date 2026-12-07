@@ -952,6 +952,10 @@
                                     </span>
                                 </li>
                             </ul>
+                            <p class="obstacles-privacy">
+                                <em class="fas fa-info-circle" aria-hidden="true"></em>
+                                {{ $t("preflightObstaclesPrivacyNote") }}
+                            </p>
                             <p class="obstacles-attribution">
                                 {{ $t("preflightObstaclesSource") }}
                                 <a
@@ -3360,10 +3364,16 @@ export default defineComponent({
             color: var(--surface-600);
         }
 
+        .obstacles-privacy {
+            margin-top: 8px;
+            font-size: 11px;
+            color: var(--surface-800);
+        }
+
         .obstacles-attribution {
             margin-top: 8px;
             font-size: 11px;
-            color: var(--surface-500);
+            color: var(--surface-800);
             text-align: end;
 
             a {

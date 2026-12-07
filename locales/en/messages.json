@@ -8930,6 +8930,15 @@
     "preflightObstaclesNone": {
         "message": "No obstacles mapped nearby"
     },
+    "preflightObstaclesPrivacyNote": {
+        "message": "Obstacle lookups send your coordinates to the OpenStreetMap Overpass server (overpass-api.de). No other personal data is sent."
+    },
+    "preflightObstaclesNotChecked": {
+        "message": "Obstacles not checked: the lookup failed"
+    },
+    "preflightObstaclesPending": {
+        "message": "Obstacles not checked yet"
+    },
     "preflightObstaclesNearby": {
         "message": "Obstacles mapped nearby"
     },
@@ -8987,6 +8996,12 @@
     },
     "preflightTerrainClear": {
         "message": "Terrain stays below your flight height and in line of sight"
+    },
+    "preflightTerrainNotChecked": {
+        "message": "Terrain not checked: the lookup failed"
+    },
+    "preflightTerrainPending": {
+        "message": "Terrain not checked yet"
     },
     "preflightTerrainBlocked": {
         "message": "Hills block line of sight in some directions"

@@ -964,9 +964,19 @@ const airspaceCheck = computed((): StatusResult | null => {
     return worst;
 });
 
-/** The obstacle launch check; null until obstacles have been fetched for the location. */
+/**
+ * The obstacle launch check. A lookup that is loading or failed stays in the launch status as
+ * unknown, so it does not drop out and let the rest read as go.
+ * @returns null until a lookup starts for the location.
+ */
 const obstacleCheck = computed((): StatusResult | null => {
-    if (obstacles.loading || obstacles.error || !obstacles.lastFetched) {
+    if (obstacles.error) {
+        return { level: "unknown", label: "preflightObstaclesNotChecked", cssClass: "status-unknown" };
+    }
+    if (obstacles.loading) {
+        return { level: "unknown", label: "preflightObstaclesPending", cssClass: "status-unknown" };
+    }
+    if (!obstacles.lastFetched) {
         return null;
     }
     return getObstacleStatus(obstacles.items);
@@ -977,9 +987,19 @@ const terrainAnalysis = computed((): TerrainAnalysis | null =>
     terrain.profile ? analyseTerrain(terrain.profile, notamSettings.maxHeight) : null,
 );
 
-const terrainCheck = computed((): StatusResult | null =>
-    terrainAnalysis.value ? getTerrainStatus(terrainAnalysis.value, notamSettings.maxHeight) : null,
-);
+/**
+ * The terrain launch check. A lookup that is loading or failed stays in the launch status as unknown.
+ * @returns null until a lookup starts for the location.
+ */
+const terrainCheck = computed((): StatusResult | null => {
+    if (terrain.error) {
+        return { level: "unknown", label: "preflightTerrainNotChecked", cssClass: "status-unknown" };
+    }
+    if (terrain.loading) {
+        return { level: "unknown", label: "preflightTerrainPending", cssClass: "status-unknown" };
+    }
+    return terrainAnalysis.value ? getTerrainStatus(terrainAnalysis.value, notamSettings.maxHeight) : null;
+});
 
 const launchStatus = computed((): StatusResult & { checks: LaunchCheck[] } => {
     const LEVELS: Partial<Record<StatusLevel, number>> = { good: 0, moderate: 1, warning: 2, danger: 3 };
@@ -1359,13 +1379,14 @@ async function refreshAll() {
     const lat = location.latitude;
     const lon = location.longitude;
     updateMagneticDeclination();
+    // Obstacles and terrain can take up to 30 s and show their own loading state, so callers do not
+    // wait for them. Location detection then ends when the weather and airspace are in.
+    void Promise.allSettled([fetchObstacles(lat, lon), fetchTerrainAround(lat, lon)]);
     await Promise.allSettled([
         fetchWeather(lat, lon),
         fetchSolarActivity(),
         fetchElevation(lat, lon),
         fetchNotams(lat, lon),
-        fetchObstacles(lat, lon),
-        fetchTerrainAround(lat, lon),
     ]);
 }
 

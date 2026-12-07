@@ -326,6 +326,8 @@ describe("usePreflight obstacles", () => {
     afterEach(() => {
         vi.unstubAllGlobals();
         preflight.obstacles.items = [];
+        preflight.obstacles.error = null;
+        preflight.obstacles.loading = false;
         preflight.obstacles.lastFetched = null;
     });
 
@@ -355,8 +357,28 @@ describe("usePreflight obstacles", () => {
             },
         ]);
 
+        // A failed or running lookup stays in the launch status as unknown, so it can't read as clear.
         preflight.obstacles.error = "busy";
-        expect(preflight.launchStatus.value.checks).toEqual([]);
+        expect(preflight.launchStatus.value.checks).toEqual([
+            {
+                nameKey: "preflightCheckObstacles",
+                level: "unknown",
+                label: "preflightObstaclesNotChecked",
+                cssClass: "status-unknown",
+            },
+        ]);
+
+        preflight.obstacles.error = null;
+        preflight.obstacles.loading = true;
+        expect(preflight.launchStatus.value.checks).toEqual([
+            {
+                nameKey: "preflightCheckObstacles",
+                level: "unknown",
+                label: "preflightObstaclesPending",
+                cssClass: "status-unknown",
+            },
+        ]);
+        expect(preflight.launchStatus.value.level).toBe("unknown");
     });
 
     it("fetches each location once and refetches when forced", async () => {
@@ -612,6 +634,8 @@ describe("usePreflight terrain", () => {
         preflight.weather.current = null;
         preflight.solar.kpIndex = null;
         preflight.notams.items = [];
+        preflight.obstacles.error = null;
+        preflight.obstacles.loading = false;
         preflight.obstacles.lastFetched = null;
         preflight.notamSettings.maxHeight = 120;
     });
@@ -620,6 +644,30 @@ describe("usePreflight terrain", () => {
         vi.unstubAllGlobals();
         preflight.terrain.profile = null;
         preflight.terrain.error = null;
+        preflight.terrain.loading = false;
+    });
+
+    it("keeps a failed or running terrain lookup in the launch status as unknown", () => {
+        preflight.terrain.loading = true;
+        expect(preflight.launchStatus.value.checks).toEqual([
+            {
+                nameKey: "preflightCheckTerrain",
+                level: "unknown",
+                label: "preflightTerrainPending",
+                cssClass: "status-unknown",
+            },
+        ]);
+
+        preflight.terrain.loading = false;
+        preflight.terrain.error = "Terrain request failed: 503";
+        expect(preflight.launchStatus.value.checks).toEqual([
+            {
+                nameKey: "preflightCheckTerrain",
+                level: "unknown",
+                label: "preflightTerrainNotChecked",
+                cssClass: "status-unknown",
+            },
+        ]);
     });
 
     it("rates terrain by height first, then line of sight", () => {
