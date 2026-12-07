@@ -42,8 +42,8 @@ export function displayUnitsToOsdUnitMode(system: DisplayUnitSystem): number {
     return OSD_CONSTANTS.UNIT_TYPES.indexOf(system.toUpperCase());
 }
 
-// Board/units pairs the user said "No" to this session, so later OSD tab visits do not ask again.
-const declined = new Set<string>();
+// Board/units pairs the user said "No, don't ask again this session" to.
+const silenced = new Set<string>();
 
 interface CheckRequest {
     force: boolean;
@@ -52,7 +52,7 @@ interface CheckRequest {
 let checking = false;
 // A request that arrived during a check, run once that check ends.
 let queued: CheckRequest | null = null;
-// Display units changed (in Options) while the OSD tab was not ready: ask on its next load even after a No.
+// Display units changed (in Options) while the OSD tab was not ready: ask on its next load, even if silenced.
 let forceOnNextLoad = false;
 let osdTabReady = false;
 
@@ -90,16 +90,26 @@ export function setOsdTabReady(ready: boolean): void {
     }
 }
 
+interface SyncAnswer {
+    confirmed: boolean;
+    dontAskAgain: boolean;
+}
+
 /** Ask, and close the prompt if the FC goes away first. Resolves null when it was not answered. */
-async function askToSync(unitsLabel: string): Promise<boolean | null> {
+async function askToSync(unitsLabel: string): Promise<SyncAnswer | null> {
     const dialogStore = useDialogStore();
     const connectionStore = useConnectionStore();
     let dismissed = false;
+    let dontAskAgain = false;
 
     const answer = useDialog().showYesNo(
         i18n.getMessage("osdUnitsSyncTitle"),
         i18n.getMessage("osdUnitsSyncText", { units: unitsLabel }),
-        { onDismiss: () => (dismissed = true) },
+        {
+            checkboxText: i18n.getMessage("osdUnitsSyncDontAsk"),
+            onChecked: (checked) => (dontAskAgain = checked),
+            onDismiss: () => (dismissed = true),
+        },
     );
     const prompt = dialogStore.activeDialog;
     const stopWatching = watch(
@@ -113,7 +123,7 @@ async function askToSync(unitsLabel: string): Promise<boolean | null> {
 
     try {
         const confirmed = await answer;
-        return dismissed ? null : confirmed;
+        return dismissed ? null : { confirmed, dontAskAgain };
     } finally {
         stopWatching();
     }
@@ -124,7 +134,7 @@ async function checkUnits({ force }: CheckRequest): Promise<void> {
     const { unitSystem } = useDisplayUnits();
     const system = unitSystem.value;
     const key = boardKey(system);
-    if (!force && declined.has(key)) {
+    if (!force && silenced.has(key)) {
         return;
     }
 
@@ -134,16 +144,19 @@ async function checkUnits({ force }: CheckRequest): Promise<void> {
     }
 
     const unitsLabel = i18n.getMessage(UNIT_LABEL_KEYS[system]);
-    const confirmed = await askToSync(unitsLabel);
-    if (confirmed === null) {
+    const answer = await askToSync(unitsLabel);
+    if (answer === null) {
         // Not answered (disconnect, or another dialog took over): ask again on the next load.
         return;
     }
-    if (!confirmed) {
-        declined.add(key);
+    if (!answer.confirmed) {
+        // A plain No only skips this visit; the checkbox keeps the prompt away for the session.
+        if (answer.dontAskAgain) {
+            silenced.add(key);
+        }
         return;
     }
-    declined.delete(key);
+    silenced.delete(key);
 
     // A preference changed during the prompt is handled by the check queued behind this one.
     if (!canHaveOsd() || !osdTabLoaded() || unitSystem.value !== system) {
@@ -164,7 +177,7 @@ async function checkUnits({ force }: CheckRequest): Promise<void> {
  * The OSD units live on the flight controller (`osd_units`); the Configurator only has the one
  * Display units preference. While the OSD tab is open and the two differ, offer to write the
  * app's choice to the FC. Called when the tab loads and when Options closes with new units.
- * @param force ask even if the user already declined these units for this board
+ * @param force ask even if the user chose not to be asked again for these units on this board
  */
 export async function offerOsdUnitsSync({ force = false } = {}): Promise<void> {
     const request = { force };

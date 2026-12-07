@@ -31,6 +31,10 @@ export interface YesNoOptions {
     destructive?: boolean;
     /** Runs instead of either answer when another dialog replaces this one, or it is closed from outside. */
     onDismiss?: () => void;
+    /** Shows a checkbox under the text, unchecked on open. */
+    checkboxText?: string;
+    /** Runs with the checkbox state when the user answers, before onYes or onNo. */
+    onChecked?: (checked: boolean) => void;
 }
 
 export interface InfoOptions {
@@ -74,7 +78,7 @@ export function useDialog() {
         onNo?: DialogCallback,
         options: YesNoOptions = {},
     ) => {
-        const { onDismiss, ...props } = options;
+        const { onDismiss, onChecked, ...props } = options;
         let answered = false;
         store.open(
             "YesNoDialog",
@@ -86,16 +90,18 @@ export function useDialog() {
                 ...props,
             },
             {
-                yes: () => {
+                yes: (checked?: boolean) => {
                     answered = true;
                     store.close();
+                    onChecked?.(Boolean(checked));
                     if (onYes) {
                         onYes();
                     }
                 },
-                no: () => {
+                no: (checked?: boolean) => {
                     answered = true;
                     store.close();
+                    onChecked?.(Boolean(checked));
                     if (onNo) {
                         onNo();
                     }

@@ -7018,7 +7018,11 @@
     },
     "osdUnitsSyncText": {
         "message": "The OSD on this flight controller uses different units from your display units. Change the OSD to {{units}}?<br><br>This writes the setting to the flight controller.",
-        "description": "Asked after connecting when the flight controller osd_units setting does not match the Display units option. {{units}} is Metric, Imperial or British"
+        "description": "Asked when the OSD tab loads and the flight controller osd_units setting does not match the Display units option. {{units}} is Metric, Imperial or British"
+    },
+    "osdUnitsSyncDontAsk": {
+        "message": "Don't ask again this session",
+        "description": "Checkbox in the OSD units prompt. When ticked and the user answers No, the prompt is not shown again until the app restarts"
     },
     "osdUnitsSyncDone": {
         "message": "OSD units set to {{units}}"

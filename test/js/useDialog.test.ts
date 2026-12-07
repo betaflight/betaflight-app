@@ -84,6 +84,21 @@ describe("useDialog", () => {
             expect(store.activeDialog?.type).toBe("WaitDialog");
         });
 
+        it("shows a checkbox and reports its state before the answer's handler", () => {
+            const calls: string[] = [];
+            dialog.openYesNo("Title", "Body", null, () => calls.push("no"), {
+                checkboxText: "Don't ask again",
+                onChecked: (checked) => calls.push(`checked:${checked}`),
+            });
+
+            expect(store.activeDialog?.props).toMatchObject({ checkboxText: "Don't ask again" });
+            expect(store.activeDialog?.props).not.toHaveProperty("onChecked");
+
+            emit("no", true);
+
+            expect(calls).toEqual(["checked:true", "no"]);
+        });
+
         it("just closes when no handler was given", () => {
             dialog.openYesNo("Title", "Body", null, undefined);
 

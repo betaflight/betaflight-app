@@ -32,6 +32,7 @@ vi.mock("../../src/js/localization", () => ({
 interface PendingPrompt {
     resolve: (answer: boolean) => void;
     onDismiss?: () => void;
+    onChecked?: (checked: boolean) => void;
 }
 
 const mocks = vi.hoisted(() => ({
@@ -76,17 +77,32 @@ function resetOsdStore() {
 // Like the real dialog: the prompt sits in the store's slot until answered or closed from outside.
 function promptOpens() {
     mocks.showYesNo.mockImplementation(
-        (_title: string, _text: string, options: { onDismiss?: () => void } = {}) =>
+        (
+            _title: string,
+            _text: string,
+            options: { onDismiss?: () => void; onChecked?: (checked: boolean) => void } = {},
+        ) =>
             new Promise<boolean>((resolve) => {
-                mocks.prompt = { resolve, onDismiss: options.onDismiss };
+                mocks.prompt = { resolve, onDismiss: options.onDismiss, onChecked: options.onChecked };
                 mocks.dialogStore.activeDialog = {};
             }),
     );
 }
 
-function answer(value: boolean) {
+function answer(value: boolean, dontAskAgain = false) {
     mocks.dialogStore.activeDialog = null;
+    mocks.prompt?.onChecked?.(dontAskAgain);
     mocks.prompt?.resolve(value);
+}
+
+/** Every prompt is answered at once, like a click on Yes or No with the checkbox as given. */
+function answersWith(confirmed: boolean, dontAskAgain = false) {
+    mocks.showYesNo.mockImplementation(
+        (_title: string, _text: string, options: { onChecked?: (checked: boolean) => void } = {}) => {
+            options.onChecked?.(dontAskAgain);
+            return Promise.resolve(confirmed);
+        },
+    );
 }
 
 async function flush() {
@@ -127,7 +143,7 @@ describe("OSD units sync", () => {
                 prompt?.resolve(false);
             },
         });
-        mocks.showYesNo.mockResolvedValue(true);
+        answersWith(true);
     });
 
     /** The OSD tab (re)loads its config and reports ready, which runs the check. */
@@ -186,8 +202,30 @@ describe("OSD units sync", () => {
         expect(mocks.osdStore.fetchOsdConfig).not.toHaveBeenCalled();
     });
 
-    it("leaves the FC alone on No, and does not ask again on later loads until forced", async () => {
-        mocks.showYesNo.mockResolvedValue(false);
+    it("leaves the FC alone on a plain No, and asks again on the next load", async () => {
+        answersWith(false);
+        const { setOsdTabReady } = await loadModule();
+
+        await loadOsdTab(setOsdTabReady);
+        expect(mocks.osdStore.saveUnitMode).not.toHaveBeenCalled();
+
+        await loadOsdTab(setOsdTabReady);
+        expect(mocks.showYesNo).toHaveBeenCalledTimes(2);
+    });
+
+    it("offers the don't-ask-again checkbox", async () => {
+        const { setOsdTabReady } = await loadModule();
+        await loadOsdTab(setOsdTabReady);
+
+        expect(mocks.showYesNo).toHaveBeenCalledWith(
+            expect.any(String),
+            expect.any(String),
+            expect.objectContaining({ checkboxText: "osdUnitsSyncDontAsk" }),
+        );
+    });
+
+    it("stops asking on later loads after No with don't ask again, until forced", async () => {
+        answersWith(false, true);
         const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
 
         await loadOsdTab(setOsdTabReady);
@@ -201,8 +239,8 @@ describe("OSD units sync", () => {
         expect(mocks.showYesNo).toHaveBeenCalledTimes(2);
     });
 
-    it("carries a units change made away from the OSD tab to its next load, even after a No", async () => {
-        mocks.showYesNo.mockResolvedValue(false);
+    it("carries a units change made away from the OSD tab to its next load, even when silenced", async () => {
+        answersWith(false, true);
         const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
         await loadOsdTab(setOsdTabReady);
         expect(mocks.showYesNo).toHaveBeenCalledTimes(1);
@@ -222,7 +260,7 @@ describe("OSD units sync", () => {
     });
 
     it("carries a units change made while the OSD tab is still loading to that load", async () => {
-        mocks.showYesNo.mockResolvedValue(false);
+        answersWith(false, true);
         const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
         await loadOsdTab(setOsdTabReady);
 
@@ -235,8 +273,8 @@ describe("OSD units sync", () => {
         expect(mocks.showYesNo).toHaveBeenCalledTimes(2);
     });
 
-    it("remembers a No for each board separately", async () => {
-        mocks.showYesNo.mockResolvedValue(false);
+    it("remembers a don't-ask-again for each board separately", async () => {
+        answersWith(false, true);
         const { setOsdTabReady } = await loadModule();
 
         await loadOsdTab(setOsdTabReady);
@@ -261,9 +299,9 @@ describe("OSD units sync", () => {
         expect(mocks.dialogStore.activeDialog).toBeNull();
         expect(mocks.osdStore.saveUnitMode).not.toHaveBeenCalled();
 
-        // A dismissal is not a No.
+        // A dismissal is not an answer.
         mocks.connectionStore.connectionValid = true;
-        mocks.showYesNo.mockResolvedValue(true);
+        answersWith(true);
         await loadOsdTab(setOsdTabReady);
         expect(mocks.osdStore.saveUnitMode).toHaveBeenCalledWith(1);
     });
