@@ -531,6 +531,9 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
         }
         // A flash started while the old link closed. The flasher owns the port now, so end this
         // attempt quietly. Do not call abortConnection: it ends the flasher's FLASHING phase.
+        // Two flags mark a flash, for different parts of it: flashingInProgress from the Flash
+        // click to 100 %, FLASHING from when the flasher takes the port to its end. Neither one
+        // covers the whole flash. Task 9 of #5889 makes them one operation lease.
         if (connectionStore.connectLock || connectionStore.flashingInProgress || getConnectionState().isFlashing) {
             removeTimeout("connectAttempt");
             connectionStore.connectingTo = null;
