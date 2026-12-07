@@ -66,11 +66,10 @@ function boardKey(system: DisplayUnitSystem): string {
 
 function canHaveOsd(): boolean {
     const connectionStore = useConnectionStore();
-    const fcStore = useFlightControllerStore();
+    // Not boardType: firmware reports 0 for every FC without a MAX7456, MSP DisplayPort OSDs included.
     return (
         connectionStore.connectionValid &&
         !connectionStore.virtualMode &&
-        fcStore.config.boardType !== 0 &&
         useNavigationStore().allowedTabs.includes("osd")
     );
 }
@@ -82,11 +81,12 @@ function osdTabOpen(): boolean {
 /**
  * The OSD tab reports when its config has loaded (and when it unloads), so a check made while it
  * is open works from the config the tab holds instead of fetching over the user's edits.
+ * The tab has no units selector of its own, so each load also checks its units against the app's.
  */
 export function setOsdTabReady(ready: boolean): void {
     osdTabReady = ready;
-    if (ready && deferredForTab) {
-        const request = deferredForTab;
+    if (ready) {
+        const request = merge(deferredForTab, { force: false });
         deferredForTab = null;
         void offerOsdUnitsSync(request);
     }

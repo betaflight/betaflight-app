@@ -43,7 +43,8 @@ const mocks = vi.hoisted(() => ({
         dirty?: boolean;
         fetchOsdConfig: ReturnType<typeof vi.fn>;
     },
-    fcStore: { config: { boardType: 2, uid: [1, 2, 3] } },
+    // boardType 0 is any FC without a MAX7456 (e.g. MSP DisplayPort), which must still be offered the sync.
+    fcStore: { config: { boardType: 0, uid: [1, 2, 3] } },
     connectionStore: null as unknown as { connectionValid: boolean; virtualMode: boolean },
     navigationStore: { allowedTabs: ["setup", "osd"], activeTab: "setup" },
     dialogStore: null as unknown as { activeDialog: object | null; close: () => void },
@@ -256,15 +257,55 @@ describe("offerOsdUnitsSync", () => {
         );
     });
 
-    it("uses the open OSD tab's config instead of fetching over it", async () => {
+    it("asks when the OSD tab loads with units that differ, using the tab's config", async () => {
         mocks.navigationStore.activeTab = "osd";
-        const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
+        const { setOsdTabReady } = await loadModule();
+
         setOsdTabReady(true);
+        await flush();
 
-        await offerOsdUnitsSync();
-
+        expect(mocks.showYesNo).toHaveBeenCalledTimes(1);
         expect(mocks.osdStore.fetchOsdConfig).not.toHaveBeenCalled();
         expect(mocks.osdStore.saveUnitMode).toHaveBeenCalledWith(1);
+    });
+
+    it("does not ask when the OSD tab loads with matching units", async () => {
+        mocks.navigationStore.activeTab = "osd";
+        mocks.osdStore.unitMode = 1;
+        const { setOsdTabReady } = await loadModule();
+
+        setOsdTabReady(true);
+        await flush();
+
+        expect(mocks.showYesNo).not.toHaveBeenCalled();
+    });
+
+    it("does not ask again on an OSD tab load after a No for this board", async () => {
+        mocks.showYesNo.mockResolvedValue(false);
+        const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
+        await offerOsdUnitsSync();
+        expect(mocks.showYesNo).toHaveBeenCalledTimes(1);
+
+        mocks.navigationStore.activeTab = "osd";
+        setOsdTabReady(true);
+        await flush();
+
+        expect(mocks.showYesNo).toHaveBeenCalledTimes(1);
+    });
+
+    it("asks on an OSD tab load after a prompt that was dismissed unanswered", async () => {
+        promptOpens();
+        const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
+        const first = offerOsdUnitsSync();
+        await flush();
+        mocks.dialogStore.close();
+        await first;
+
+        mocks.navigationStore.activeTab = "osd";
+        setOsdTabReady(true);
+        await flush();
+
+        expect(mocks.showYesNo).toHaveBeenCalledTimes(2);
     });
 
     it("waits for a loading OSD tab before checking", async () => {
@@ -276,6 +317,7 @@ describe("offerOsdUnitsSync", () => {
 
         setOsdTabReady(true);
         await flush();
+        expect(mocks.showYesNo).toHaveBeenCalledTimes(1);
         expect(mocks.osdStore.fetchOsdConfig).not.toHaveBeenCalled();
         expect(mocks.osdStore.saveUnitMode).toHaveBeenCalledWith(1);
     });
@@ -283,10 +325,10 @@ describe("offerOsdUnitsSync", () => {
     it("folds into pending OSD tab edits instead of writing over them", async () => {
         mocks.navigationStore.activeTab = "osd";
         mocks.osdStore.dirty = true;
-        const { offerOsdUnitsSync, setOsdTabReady } = await loadModule();
-        setOsdTabReady(true);
+        const { setOsdTabReady } = await loadModule();
 
-        await offerOsdUnitsSync();
+        setOsdTabReady(true);
+        await flush();
 
         expect(mocks.osdStore.fetchOsdConfig).not.toHaveBeenCalled();
         expect(mocks.osdStore.saveUnitMode).not.toHaveBeenCalled();
