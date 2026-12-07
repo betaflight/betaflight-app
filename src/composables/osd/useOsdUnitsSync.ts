@@ -42,7 +42,7 @@ export function displayUnitsToOsdUnitMode(system: DisplayUnitSystem): number {
     return OSD_CONSTANTS.UNIT_TYPES.indexOf(system.toUpperCase());
 }
 
-// Board/units pairs the user said "No" to this session, so a reboot reconnect does not ask again.
+// Board/units pairs the user said "No" to this session, so later OSD tab visits do not ask again.
 const declined = new Set<string>();
 
 interface CheckRequest {
@@ -52,8 +52,8 @@ interface CheckRequest {
 let checking = false;
 // A request that arrived during a check, run once that check ends.
 let queued: CheckRequest | null = null;
-// A request that arrived while the OSD tab was still loading, run once it has loaded.
-let deferredForTab: CheckRequest | null = null;
+// Display units changed (in Options) while the OSD tab was not ready: ask on its next load even after a No.
+let forceOnNextLoad = false;
 let osdTabReady = false;
 
 function merge(pending: CheckRequest | null, request: CheckRequest): CheckRequest {
@@ -74,21 +74,19 @@ function canHaveOsd(): boolean {
     );
 }
 
-function osdTabOpen(): boolean {
-    return useNavigationStore().activeTab === "osd";
+/** The units only show on the OSD, so the check runs only while its tab is open with its config loaded. */
+function osdTabLoaded(): boolean {
+    return osdTabReady && useNavigationStore().activeTab === "osd";
 }
 
 /**
- * The OSD tab reports when its config has loaded (and when it unloads), so a check made while it
- * is open works from the config the tab holds instead of fetching over the user's edits.
- * The tab has no units selector of its own, so each load also checks its units against the app's.
+ * The OSD tab reports when its config has loaded (and when it unloads). Each load checks the
+ * tab's units against the app's, working from the config the tab holds.
  */
 export function setOsdTabReady(ready: boolean): void {
     osdTabReady = ready;
     if (ready) {
-        const request = merge(deferredForTab, { force: false });
-        deferredForTab = null;
-        void offerOsdUnitsSync(request);
+        void offerOsdUnitsSync();
     }
 }
 
@@ -121,13 +119,8 @@ async function askToSync(unitsLabel: string): Promise<boolean | null> {
     }
 }
 
-async function checkUnits({ force }: CheckRequest, useTabConfig: boolean): Promise<void> {
+async function checkUnits({ force }: CheckRequest): Promise<void> {
     const osdStore = useOsdStore();
-    if (!useTabConfig) {
-        await osdStore.fetchOsdConfig();
-    }
-
-    // Read the preference after the fetch, so a change made while it ran is the one compared.
     const { unitSystem } = useDisplayUnits();
     const system = unitSystem.value;
     const key = boardKey(system);
@@ -140,16 +133,10 @@ async function checkUnits({ force }: CheckRequest, useTabConfig: boolean): Promi
         return;
     }
 
-    // The fetch can finish after a disconnect (its font load is not an MSP request), and the
-    // prompt's disconnect watcher only sees a change, so recheck before asking.
-    if (!canHaveOsd()) {
-        return;
-    }
-
     const unitsLabel = i18n.getMessage(UNIT_LABEL_KEYS[system]);
     const confirmed = await askToSync(unitsLabel);
     if (confirmed === null) {
-        // Not answered (disconnect, or another dialog took over): ask again next time.
+        // Not answered (disconnect, or another dialog took over): ask again on the next load.
         return;
     }
     if (!confirmed) {
@@ -159,12 +146,12 @@ async function checkUnits({ force }: CheckRequest, useTabConfig: boolean): Promi
     declined.delete(key);
 
     // A preference changed during the prompt is handled by the check queued behind this one.
-    if (!canHaveOsd() || unitSystem.value !== system) {
+    if (!canHaveOsd() || !osdTabLoaded() || unitSystem.value !== system) {
         return;
     }
 
     // Pending OSD tab edits keep the units with them, for the tab's own save.
-    if (osdTabOpen() && osdStore.dirty) {
+    if (osdStore.dirty) {
         osdStore.unitMode = target;
         return;
     }
@@ -175,28 +162,30 @@ async function checkUnits({ force }: CheckRequest, useTabConfig: boolean): Promi
 
 /**
  * The OSD units live on the flight controller (`osd_units`); the Configurator only has the one
- * Display units preference. When the two differ, offer to write the app's choice to the FC.
+ * Display units preference. While the OSD tab is open and the two differ, offer to write the
+ * app's choice to the FC. Called when the tab loads and when Options closes with new units.
  * @param force ask even if the user already declined these units for this board
  */
 export async function offerOsdUnitsSync({ force = false } = {}): Promise<void> {
     const request = { force };
+    if (!canHaveOsd()) {
+        return;
+    }
+    if (!osdTabLoaded()) {
+        // The tab checks when it loads; carry a forced request over to that check.
+        forceOnNextLoad ||= force;
+        return;
+    }
     if (checking) {
         queued = merge(queued, request);
         return;
     }
-    if (!canHaveOsd()) {
-        return;
-    }
-
-    const useTabConfig = osdTabOpen();
-    if (useTabConfig && !osdTabReady) {
-        deferredForTab = merge(deferredForTab, request);
-        return;
-    }
 
     checking = true;
+    const pendingForce = forceOnNextLoad;
+    forceOnNextLoad = false;
     try {
-        await checkUnits(request, useTabConfig);
+        await checkUnits(merge(request, { force: pendingForce }));
     } catch (error) {
         console.error("Failed to sync OSD units", error);
     } finally {

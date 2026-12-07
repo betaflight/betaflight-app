@@ -548,8 +548,8 @@ export const useOsdStore = defineStore("osd", () => {
 
     /**
      * Write only the units: the general config block carries them, and the rest of that block is
-     * re-sent as the store holds it, so call this with a store that matches the FC (straight after
-     * fetchOsdConfig(), or an OSD tab without pending edits).
+     * re-sent as the store holds it, so call this only with a store that matches the FC (an OSD tab
+     * without pending edits).
      */
     const saveUnitMode = async (mode: number) => {
         unitMode.value = mode;

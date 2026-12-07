@@ -242,7 +242,8 @@ const syncSettingsFromStorage = () => {
     settings.uiScale = sanitizeUiScale(getConfig("uiScale", DEFAULT_UI_SCALE).uiScale);
 };
 
-// The OSD units on a connected FC follow the display units; offer that once the dialog closes.
+// The OSD units on a connected FC follow the display units; with the OSD tab open, offer that once
+// the dialog closes, otherwise on the tab's next load.
 let unitSystemOnOpen = unitSystem.value;
 
 watch(open, (isOpen) => {
