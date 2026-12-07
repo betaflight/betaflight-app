@@ -94,9 +94,9 @@ class Websocket extends SerialTransport {
         return new Uint8Array(buffer);
     }
 
-    async connect(path: string): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
+    async connect(path: string): Promise<boolean | void> /* NOSONAR: implements the async SerialProtocol interface */ {
         if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return;
+            return false;
         }
         this.address = path;
         console.log(`${this.logHead} Connecting to ${this.address}`);

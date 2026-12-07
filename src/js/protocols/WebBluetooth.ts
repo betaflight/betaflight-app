@@ -305,9 +305,9 @@ class WebBluetooth extends SerialTransport {
         });
     }
 
-    async connect(path: string, options: SerialConnectOptions): Promise<void> {
+    async connect(path: string, options: SerialConnectOptions): Promise<boolean | void> {
         if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return;
+            return false;
         }
 
         this.openRequested = true;

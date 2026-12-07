@@ -66,7 +66,7 @@ export abstract class SerialTransport extends EventTarget {
     /** Ends the wait of each open that waits for a close. */
     private readonly endWaits = new Set<() => void>();
     /** Runs when the running closes end (see whenClosed). */
-    private closedCallbacks: Array<() => void> = [];
+    private readonly closedCallbacks: Array<() => void> = [];
 
     /**
      * Keeps a close of this transport until it ends, so that the next open waits for it. A close
@@ -125,7 +125,8 @@ export abstract class SerialTransport extends EventTarget {
      */
     async waitForClose(): Promise<void> {
         while (this.pendingClose) {
-            await this.pendingClose;
+            // A new close can start during the wait, so check again after each one.
+            await this.pendingClose; // NOSONAR typescript:S9382
         }
     }
 

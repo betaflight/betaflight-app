@@ -192,9 +192,9 @@ class CapacitorTcp extends SerialTransport {
         return [];
     }
 
-    async connect(path: string, _options?: unknown): Promise<void> {
+    async connect(path: string, _options?: unknown): Promise<boolean | void> {
         if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return;
+            return false;
         }
         try {
             await this._listening;

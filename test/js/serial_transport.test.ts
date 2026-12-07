@@ -202,6 +202,22 @@ describe("SerialTransport — an open waits for the transport's own close", () =
         expect(transport.closing).toBe(false);
     });
 
+    it.each([
+        ["WebSerial", () => new WebSerial()],
+        ["WebBluetooth", () => new WebBluetooth()],
+        ["WebSocket", () => new Websocket()],
+    ])("%s returns false for an open that is cancelled while it waits", async (_name, create) => {
+        const transport = create();
+        // A close that does not end.
+        (transport as unknown as { trackClose(close: Promise<unknown>): Promise<unknown> }).trackClose(
+            new Promise(() => {}),
+        );
+        const opened = transport.connect("path", { baudRate: 115200 });
+        transport.cancelWaitingOpens();
+
+        await expect(opened).resolves.toBe(false);
+    });
+
     it("opens after a close that fails", async () => {
         const transport = new ClosingTransport();
         const failed = transport.failClose();
