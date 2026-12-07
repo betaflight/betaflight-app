@@ -610,6 +610,33 @@ describe("serial_backend disconnect convergence", () => {
 
 // The failure dialog follows who started the attempt, not the lifecycle phase. A reboot
 // reconnect is one instance of that rule, not a special case.
+// A handshake rejected after the open must close the link it opened. A failure before the open
+// has no link to close, and must not disconnect a transport that is still opening.
+describe("serial_backend rejected handshake", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        resetMocks();
+    });
+
+    it("closes the transport when the API version is rejected after the open", () => {
+        connectDisconnect();
+        serialHandlers.connect({ detail: true }); // opened -> linkOpen, HANDSHAKING
+
+        useFlightControllerStore().config.apiVersion = "0.0.0";
+        (vi.mocked(MSP.send_message).mock.calls.at(-1)?.[3] as (() => void) | undefined)?.(); // MSP_API_VERSION callback -> abortConnection
+
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(getConnectionState().linkOpen).toBe(false);
+    });
+
+    it("does not disconnect the transport when the open fails", () => {
+        connectDisconnect();
+        serialHandlers.connect({ detail: false }); // open failed -> onOpen(false) -> abortConnection
+
+        expect(serial.disconnect).not.toHaveBeenCalled();
+    });
+});
+
 describe("serial_backend connect-failure dialog", () => {
     beforeEach(() => {
         setActivePinia(createPinia());

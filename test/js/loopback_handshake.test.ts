@@ -124,6 +124,23 @@ describe("loopback mock FC", () => {
         expect(loopback().requestCodes).toEqual([MSPCodes.MSP_API_VERSION]);
     });
 
+    it("closes the link when the handshake is rejected, so the next connect completes", async () => {
+        loopback().overrides.set(MSPCodes.MSP_API_VERSION, () => []);
+        connectDisconnect();
+        await vi.waitFor(() => expect(getConnectionState().state).toBe(State.FAILED));
+
+        await vi.waitFor(() => expect(serial.connected).toBe(false));
+        expect(getConnectionState().linkOpen).toBe(false);
+
+        // The FC now answers correctly. A second attempt opens the port again and completes.
+        loopback().overrides.clear();
+        connectDisconnect();
+
+        const connection = useConnectionStore();
+        await vi.waitFor(() => expect(connection.connectionValid).toBe(true), { timeout: 2000 });
+        expect(getConnectionState().state).toBe(State.CONNECTED);
+    });
+
     it("gives no answer to a request from an earlier session", async () => {
         const fc = loopback();
         const received = vi.fn();

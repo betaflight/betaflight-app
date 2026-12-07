@@ -845,6 +845,23 @@ function abortConnection(messageKey?: string) {
     }
 
     resetConnection();
+    closeRejectedLink();
+}
+
+/**
+ * A handshake that fails after the open (for example, an API version that cannot be parsed) leaves
+ * the link open. Close it, or the port stays held and the next connect cannot open it. Call this
+ * after resetConnection: it removes the disconnect listener, so onClosed does not tear down twice.
+ */
+function closeRejectedLink() {
+    const connectionState = getConnectionState();
+    if (!connectionState.linkOpen) {
+        return;
+    }
+    connectionState.setLinkOpen(false);
+    // A real close ends a BLE link kept through a reboot, as in onClosed.
+    rebootLinkKept = false;
+    void serial.disconnect();
 }
 
 // Surface a connection failure to the user with a dismissible dialog, not just a log line
