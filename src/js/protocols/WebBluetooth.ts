@@ -23,6 +23,7 @@ import { i18n } from "../localization";
 import { gui_log } from "../gui_log";
 import { bluetoothDevices, pickCharacteristics, type BluetoothDeviceProfile } from "./devices";
 import type { SerialConnectOptions, SerialPayload } from "../serial";
+import { SerialTransport } from "./SerialTransport";
 
 /** The W3C `BluetoothRemoteGATTCharacteristic`, as far as this transport uses it. */
 interface BleCharacteristic extends EventTarget {
@@ -93,8 +94,7 @@ export interface WebBluetoothSendResult {
  *
  */
 
-class WebBluetooth extends EventTarget {
-    connected: boolean;
+class WebBluetooth extends SerialTransport {
     openRequested: boolean;
     openCanceled: boolean;
     closeRequested: boolean;
@@ -102,18 +102,12 @@ class WebBluetooth extends EventTarget {
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
     lastWrite: null;
-    bitrate: number | undefined;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
     devices: WebBluetoothPort[];
     device: BleDevice | null;
     _teardown: Promise<boolean> | null;
     logHead: string;
     bluetooth: BluetoothApi | undefined;
     bt11_crc_corruption_logged: boolean;
-    /** The path of the connected device; null when not connected. */
-    connectionId: string | null;
     /** Serialises writes; send() chains each write onto it. */
     writeQueue: Promise<void> = Promise.resolve();
     server: BleServer | undefined;
@@ -127,19 +121,12 @@ class WebBluetooth extends EventTarget {
     constructor() {
         super();
 
-        this.connected = false;
-        this.connectionId = null;
         this.openRequested = false;
         this.openCanceled = false;
         this.closeRequested = false;
         this.transmitting = false;
         this.connectionInfo = null;
         this.lastWrite = null;
-
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
 
         this.devices = [];
         this.device = null;
@@ -207,10 +194,6 @@ class WebBluetooth extends EventTarget {
     }
 
     // Added as a listener unbound: an EventTarget calls it with `this` set to the target.
-    handleReceiveBytes(info: { detail: { byteLength: number } }): void {
-        this.bytesReceived += info.detail.byteLength;
-    }
-
     // Unsolicited disconnect (the device's gattserverdisconnected/disconnect event). Tear the
     // connection down so serial_backend returns to the landing tab. The guard skips the
     // re-entrant event our own gatt.disconnect() triggers. The device is intentionally NOT
@@ -371,7 +354,7 @@ class WebBluetooth extends EventTarget {
         if (connectionInfo && !this.openCanceled) {
             this.connected = true;
             this.connectionId = path;
-            this.bitrate = options.baudRate;
+            this.bitrate = options.baudRate ?? 0;
             this.bytesReceived = 0;
             this.bytesSent = 0;
             this.failed = 0;
