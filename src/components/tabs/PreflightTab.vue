@@ -801,7 +801,7 @@
                                                 :aria-label="$t('preflightMaxFlightHeight')"
                                                 @change="onMaxFlightHeightChange"
                                             />
-                                            <span>{{ usesMetricLength ? "m" : "ft" }} AGL</span>
+                                            <span>{{ usesMetricLength ? "m" : "ft" }}</span>
                                         </div>
                                     </div>
                                 </div>
@@ -3118,16 +3118,6 @@ export default defineComponent({
                 flex: 1;
             }
 
-            .notam-radius-input {
-                width: 70px;
-                padding: 4px 8px;
-                border: 1px solid var(--surface-500);
-                border-radius: 3px;
-                background: var(--surface-200);
-                color: var(--text);
-                font-size: 12px;
-            }
-
             .notam-radius-unit {
                 width: 80px;
             }
@@ -3315,6 +3305,17 @@ export default defineComponent({
         }
     }
 
+    // Used in the NOTAM settings and in the Terrain box, so it is not nested under .notam-settings.
+    .notam-radius-input {
+        width: 70px;
+        padding: 4px 8px;
+        border: 1px solid var(--surface-500);
+        border-radius: 3px;
+        background: var(--surface-200);
+        color: var(--text);
+        font-size: 12px;
+    }
+
     /* Nearby obstacles; the terrain box shares the loading, error and attribution styles */
     .obstacles-info,
     .terrain-info {
@@ -3438,7 +3439,7 @@ export default defineComponent({
         }
 
         .terrain-compass {
-            fill: var(--surface-700);
+            fill: var(--surface-900);
             font-size: 12px;
             font-weight: bold;
             text-anchor: middle;

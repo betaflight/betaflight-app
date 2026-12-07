@@ -411,22 +411,28 @@ describe("usePreflight obstacles", () => {
         vi.stubGlobal("fetch", fetchMock);
         preflight.setManualLocation(33.3, 44.4);
 
-        await preflight.refreshAll();
-        expect(preflight.obstacles.loading).toBe(true);
-        expect(preflight.launchStatus.value.checks).toContainEqual(
-            expect.objectContaining({ nameKey: "preflightCheckObstacles", label: "preflightObstaclesPending" }),
-        );
+        try {
+            await preflight.refreshAll();
+            expect(preflight.obstacles.loading).toBe(true);
+            expect(preflight.launchStatus.value.checks).toContainEqual(
+                expect.objectContaining({ nameKey: "preflightCheckObstacles", label: "preflightObstaclesPending" }),
+            );
 
-        answerOverpass({ ok: true, status: 200, json: async () => ({ elements: [] }) });
-        await vi.waitFor(() => expect(preflight.obstacles.loading).toBe(false));
-        expect(preflight.obstacles.items).toEqual([]);
-        // refreshAll also fetched weather, NOTAMs and terrain, which failed offline. Clear that state.
-        await vi.waitFor(() => expect(preflight.terrain.loading).toBe(false));
-        preflight.terrain.error = null;
-        preflight.terrain.profile = null;
-        preflight.weather.error = null;
-        preflight.location.latitude = null;
-        preflight.location.longitude = null;
+            answerOverpass({ ok: true, status: 200, json: async () => ({ elements: [] }) });
+            await vi.waitFor(() => expect(preflight.obstacles.loading).toBe(false));
+            expect(preflight.obstacles.items).toEqual([]);
+        } finally {
+            // Settle the Overpass request also when an assertion fails, so later lookups do not wait on it.
+            answerOverpass({ ok: false, status: 503, json: async () => ({}) });
+            // refreshAll also fetched weather, NOTAMs and terrain, which failed offline. Clear that state.
+            await vi.waitFor(() => expect(preflight.terrain.loading).toBe(false));
+            await vi.waitFor(() => expect(preflight.obstacles.loading).toBe(false));
+            preflight.terrain.error = null;
+            preflight.terrain.profile = null;
+            preflight.weather.error = null;
+            preflight.location.latitude = null;
+            preflight.location.longitude = null;
+        }
     });
 
     it("fetches each location once and refetches when forced", async () => {

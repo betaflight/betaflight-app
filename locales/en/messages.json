@@ -8943,7 +8943,7 @@
         "message": "Obstacles mapped nearby"
     },
     "preflightObstaclesClose": {
-        "message": "Obstacle mapped within 100 m"
+        "message": "Obstacle mapped very close to launch"
     },
     "preflightObstaclePowerLine": {
         "message": "Power line"
