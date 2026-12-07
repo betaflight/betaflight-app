@@ -484,6 +484,10 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // may never dispatch the "disconnect" event that would otherwise consume the flag, so
     // resetting here keeps a stale flag from downgrading a later unexpected disconnect.
     getConnectionState().clearIntentionalDisconnect();
+    // The dead-link notice belongs to the old link. If this connect replaces a close that is
+    // still running, the facade drops that close's "disconnect" event, so onClosed never shows
+    // or clears the notice. Clear it here, so that it does not show for the next link.
+    connectionTimeoutPending = false;
 
     console.log(`${logHead} Connecting to: ${describeAddress(address)}`);
     // The address as connected: a later edit of the manual target or virtual version does not

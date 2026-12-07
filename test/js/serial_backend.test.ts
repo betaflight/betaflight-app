@@ -1455,6 +1455,28 @@ describe("serial_backend MSP unresponsive-FC teardown", () => {
         );
     });
 
+    it("does not show the dead-link notice for the next link when a connect replaces the close", () => {
+        establishConnection();
+        getConnectionState().setLinkOpen(true);
+        MSP.last_received_timestamp = Date.now() - 10_000;
+        MSP.onTimeout!(MSPCodes.MSP_ANALOG);
+        expect(serial.disconnect).toHaveBeenCalled();
+
+        // The user connects again before the close ends. The facade drops the old close's
+        // "disconnect" event, so onClosed does not run for the dead link.
+        serial.connect.mockClear();
+        establishConnection();
+        dialogStore.open.mockClear();
+
+        // The new link closes normally.
+        serialHandlers.disconnect({ detail: true });
+        expect(dialogStore.open).not.toHaveBeenCalledWith(
+            "InformationDialog",
+            expect.objectContaining({ text: "connectionLostUnresponsive" }),
+            expect.anything(),
+        );
+    });
+
     it("keeps the link up when the FC is still sending data (slow, not dead)", () => {
         establishConnection();
         getConnectionState().setLinkOpen(true);

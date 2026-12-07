@@ -278,7 +278,7 @@ class Serial extends EventTarget {
         });
         await Promise.race([closing.done, timeout]);
         clearTimeout(limit);
-        // Stop here, also after the limit: the next link can use the same transport, and its own
+        // Forget the close here, also after the limit: the next link can use the same transport, and its own
         // events must not be dropped. A close that passes the limit can then still send a late
         // event to the next link. #5889 task 4 removes that case: a transport waits for its own
         // close before it opens.
@@ -406,12 +406,13 @@ class Serial extends EventTarget {
         let result: boolean | void = false;
         const protocol = this._protocol;
         try {
-            const done = protocol ? Promise.resolve(protocol.disconnect()) : undefined;
             // Keep the close while it runs, so that a connect waits for it.
-            const closing: PendingClose | null = protocol && done ? { protocol, done, superseded: false } : null;
+            const closing: PendingClose | null = protocol
+                ? { protocol, done: Promise.resolve(protocol.disconnect()), superseded: false }
+                : null;
             this._closing = closing ?? this._closing;
             try {
-                result = (await done) ?? false;
+                result = (await closing?.done) ?? false;
             } finally {
                 if (closing && this._closing === closing) {
                     this._closing = null;
