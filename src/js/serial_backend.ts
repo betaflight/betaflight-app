@@ -827,9 +827,9 @@ function abortConnection(messageKey?: string) {
         messageKey ?? (connectionStore.connectedTo || isManualTarget ? "connectionFailed" : "serialPortOpenFail");
     const message = i18n.getMessage(effectiveKey);
 
-    // A failed handshake (invalid/garbage API version) is a HANDSHAKING ->
-    // FAILED edge before teardown. notifyClosed (via resetConnection's close path)
-    // settles to IDLE.
+    // A failed handshake (invalid/garbage API version) is a HANDSHAKING -> FAILED edge.
+    // onClosed does not run for this attempt (resetConnection removes its listener), so the
+    // phase stays FAILED until the next attempt moves it to CONNECTING.
     getConnectionState().setPhase(ConnPhase.FAILED);
 
     connectionStore.connectedTo = null;
@@ -852,6 +852,8 @@ function abortConnection(messageKey?: string) {
  * A handshake that fails after the open (for example, an API version that cannot be parsed) leaves
  * the link open. Close it, or the port stays held and the next connect cannot open it. Call this
  * after resetConnection: it removes the disconnect listener, so onClosed does not tear down twice.
+ * Do not use finishClose or connectDisconnect here: finishClose compares the API version with
+ * semver, which throws on the unparseable versions that this path rejects.
  */
 function closeRejectedLink() {
     const connectionState = getConnectionState();
