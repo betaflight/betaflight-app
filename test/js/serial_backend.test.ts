@@ -69,7 +69,8 @@ const {
             }),
             removeEventListener: vi.fn(),
             connect: vi.fn(),
-            disconnect: vi.fn(),
+            // The real facade always returns a promise.
+            disconnect: vi.fn(async () => true),
             forceClose: vi.fn(),
         },
         unmountVueTab: vi.fn(),
@@ -627,6 +628,61 @@ describe("serial_backend rejected handshake", () => {
 
         expect(serial.disconnect).toHaveBeenCalledTimes(1);
         expect(getConnectionState().linkOpen).toBe(false);
+    });
+
+    function rejectHandshake() {
+        connectDisconnect();
+        serialHandlers.connect({ detail: true });
+        useFlightControllerStore().config.apiVersion = "0.0.0";
+        const apiVersionCall = vi.mocked(MSP.send_message).mock.calls.find((c) => c[0] === MSPCodes.MSP_API_VERSION);
+        (apiVersionCall?.[3] as (() => void) | undefined)?.();
+    }
+
+    /** Makes the next close wait until the test resolves it. */
+    function holdClose() {
+        let finish!: () => void;
+        serial.disconnect.mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finish = () => resolve(true);
+                }),
+        );
+        return () => finish();
+    }
+
+    it("starts a connect made during the close only after the close, and only once", async () => {
+        const finishClose = holdClose();
+        rejectHandshake();
+        serial.connect.mockClear();
+        serial.addEventListener.mockClear();
+
+        connectDisconnect();
+        connectDisconnect(); // a second click while the first waits
+
+        expect(connectionStore.connectingTo).toEqual({ type: "serial", id: "/dev/ttyACM0" });
+        expect(serial.connect).not.toHaveBeenCalled();
+        expect(serial.addEventListener).not.toHaveBeenCalledWith("disconnect", expect.anything());
+
+        finishClose();
+        await vi.waitFor(() => expect(serial.connect).toHaveBeenCalledTimes(1));
+        expect(serial.addEventListener).toHaveBeenCalledWith("disconnect", expect.anything());
+    });
+
+    it("does not start a connect that the watchdog ended during the close", async () => {
+        const finishClose = holdClose();
+        rejectHandshake();
+        serial.connect.mockClear();
+        timers.addTimeout.mockClear();
+
+        connectDisconnect();
+        const watchdog = timers.addTimeout.mock.calls.find((c) => c[0] === "connectAttempt")?.[1] as () => void;
+        watchdog(); // the close takes longer than the connect window
+        expect(connectionStore.connectingTo).toBeNull();
+
+        finishClose();
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(serial.connect).not.toHaveBeenCalled();
     });
 
     it("does not disconnect the transport when the open fails", () => {

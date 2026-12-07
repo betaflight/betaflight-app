@@ -141,6 +141,23 @@ describe("loopback mock FC", () => {
         expect(getConnectionState().state).toBe(State.CONNECTED);
     });
 
+    it("starts a connect made during the close of a rejected link only after the close", async () => {
+        const fc = loopback();
+        fc.closeDelayMs = 50;
+        fc.overrides.set(MSPCodes.MSP_API_VERSION, () => []);
+        connectDisconnect();
+        await vi.waitFor(() => expect(getConnectionState().state).toBe(State.FAILED));
+
+        // The close is still running. Connect again at once.
+        fc.overrides.clear();
+        connectDisconnect();
+
+        const connection = useConnectionStore();
+        await vi.waitFor(() => expect(connection.connectionValid).toBe(true), { timeout: 2000 });
+        expect(getConnectionState().state).toBe(State.CONNECTED);
+        expect(serial.connected).toBe(true);
+    });
+
     it("gives no answer to a request from an earlier session", async () => {
         const fc = loopback();
         const received = vi.fn();

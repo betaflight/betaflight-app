@@ -134,6 +134,10 @@ const REBOOT_HANDSHAKE_STALL_MS = 3000;
 // a stalled handshake keeps riding the known-good GATT session instead of dropping it.
 // Cleared on any real transport close.
 let rebootLinkKept = false;
+// The close of a link whose handshake was rejected, while it runs (see closeRejectedLink).
+let rejectedLinkClose: Promise<void> | null = null;
+// Goes up on each connect attempt, so a deferred start can tell that its attempt has ended.
+let connectAttemptId = 0;
 // Bytes arrived on the link since the current handshake began (reset in onOpen,
 // stamped by read_serial_adapter). The reboot stall watchdog uses it as its progress
 // signal: a link that produced ANY traffic in the last stall slice is alive and just
@@ -512,20 +516,39 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
         connectAttemptTimeout,
     );
 
-    // Set up event listeners for non-virtual connections
     const virtual = address.type === "virtual";
     if (!virtual) {
-        serial.removeEventListener("connect", connectHandler);
-        serial.addEventListener("connect", connectHandler);
-
-        serial.removeEventListener("disconnect", disconnectHandler);
-        serial.addEventListener("disconnect", disconnectHandler);
-
         getConnectionState().attemptStarted(automatic);
     }
 
-    void serial.connect(address, { baudRate: DEFAULT_BAUDS }, virtual ? onOpenVirtual : undefined);
-    console.log("Press Ctrl+I to open CLI panel");
+    const attemptId = ++connectAttemptId;
+    const start = () => {
+        // The watchdog or a newer attempt ended this attempt while the old link closed.
+        if (attemptId !== connectAttemptId || !connectionStore.connectingTo) {
+            return;
+        }
+
+        // Set up event listeners for non-virtual connections
+        if (!virtual) {
+            serial.removeEventListener("connect", connectHandler);
+            serial.addEventListener("connect", connectHandler);
+
+            serial.removeEventListener("disconnect", disconnectHandler);
+            serial.addEventListener("disconnect", disconnectHandler);
+        }
+
+        void serial.connect(address, { baudRate: DEFAULT_BAUDS }, virtual ? onOpenVirtual : undefined);
+        console.log("Press Ctrl+I to open CLI panel");
+    };
+
+    // The link of a rejected handshake can still be closing. Its disconnect event must not reach
+    // the listeners of this attempt, so start after the close. connectingTo is already set, so
+    // other callers see an attempt in progress and do not start a second one.
+    if (rejectedLinkClose) {
+        void rejectedLinkClose.then(start);
+    } else {
+        start();
+    }
 }
 
 function isCliHotkey(e: KeyboardEvent): boolean {
@@ -863,7 +886,14 @@ function closeRejectedLink() {
     connectionState.setLinkOpen(false);
     // A real close ends a BLE link kept through a reboot, as in onClosed.
     rebootLinkKept = false;
-    void serial.disconnect();
+    // The transports send their disconnect event before disconnect() resolves. beginConnect waits
+    // for this promise, so the event cannot reach the listeners of a new attempt.
+    const closing: Promise<void> = serial.disconnect().then(() => {
+        if (rejectedLinkClose === closing) {
+            rejectedLinkClose = null;
+        }
+    });
+    rejectedLinkClose = closing;
 }
 
 // Surface a connection failure to the user with a dismissible dialog, not just a log line
