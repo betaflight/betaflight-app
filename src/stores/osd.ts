@@ -546,21 +546,6 @@ export const useOsdStore = defineStore("osd", () => {
         captureSnapshot(savedSnapshot);
     };
 
-    /**
-     * Write only the units: the general config block carries them, and the rest of that block is
-     * re-sent as the store holds it, so call this only with a store that matches the FC (an OSD tab
-     * without pending edits).
-     */
-    const saveUnitMode = async (mode: number) => {
-        unitMode.value = mode;
-        syncToLegacy();
-        // Taken before the writes, so an edit made while they run stays dirty.
-        const savedSnapshot = takeSnapshot();
-        await MSP.promise(MSPCodes.MSP_SET_OSD_CONFIG, encodeOther());
-        await MSP.promise(MSPCodes.MSP_EEPROM_WRITE);
-        captureSnapshot(savedSnapshot);
-    };
-
     return {
         // State
         videoSystem,
@@ -591,6 +576,5 @@ export const useOsdStore = defineStore("osd", () => {
         syncToLegacy,
         fetchOsdConfig,
         saveAllConfig,
-        saveUnitMode,
     };
 });

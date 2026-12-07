@@ -51,39 +51,22 @@ export interface ActiveDialog {
     type: DialogType;
     props: DialogProps;
     listeners: DialogListeners;
-    /** Runs when the dialog leaves the slot, whether its own listener closed it or something else did. */
-    onDismiss?: () => void;
 }
 
 export const useDialogStore = defineStore("dialog", () => {
     const activeDialog = ref<ActiveDialog | null>(null);
 
-    // There is one slot, so opening a dialog replaces whatever was showing. The replaced dialog's
-    // listeners never fire, so it is told through onDismiss instead of being left waiting.
-    function release(): void {
-        const previous = activeDialog.value;
-        activeDialog.value = null;
-        previous?.onDismiss?.();
-    }
-
-    function open(
-        type: DialogType,
-        props: DialogProps = {},
-        listeners: DialogListeners = {},
-        onDismiss?: () => void,
-    ): void {
-        release();
+    function open(type: DialogType, props: DialogProps = {}, listeners: DialogListeners = {}): void {
         activeDialog.value = {
             id: Date.now(), // specific ID if we want to track stack later
             type,
             props,
             listeners,
-            onDismiss,
         };
     }
 
     function close(): void {
-        release();
+        activeDialog.value = null;
     }
 
     function updateProps(newProps: DialogProps): void {

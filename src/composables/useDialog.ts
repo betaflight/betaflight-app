@@ -21,7 +21,6 @@
 
 import type { RadioGroupItem, RadioGroupValue } from "@nuxt/ui";
 import { useDialogStore, type DialogListeners, type DialogProps, type DialogType } from "@/stores/dialog";
-import { i18n } from "@/js/localization";
 
 /** A dialog button handler; callers pass null or omit it when the button only closes. */
 type DialogCallback = (() => void) | null | undefined;
@@ -30,12 +29,6 @@ export interface YesNoOptions {
     yesText?: string;
     noText?: string;
     destructive?: boolean;
-    /** Runs instead of either answer when another dialog replaces this one, or it is closed from outside. */
-    onDismiss?: () => void;
-    /** Shows a checkbox under the text, unchecked on open. */
-    checkboxText?: string;
-    /** Runs with the checkbox state when the user answers, before onYes or onNo. */
-    onChecked?: (checked: boolean) => void;
 }
 
 export interface InfoOptions {
@@ -79,39 +72,28 @@ export function useDialog() {
         onNo?: DialogCallback,
         options: YesNoOptions = {},
     ) => {
-        const { onDismiss, onChecked, ...props } = options;
-        let answered = false;
         store.open(
             "YesNoDialog",
             {
                 title,
                 text,
-                yesText: props.yesText || i18n.getMessage("yes"),
-                noText: props.noText || i18n.getMessage("no"),
-                ...props,
+                yesText: options.yesText || "Yes",
+                noText: options.noText || "No",
+                ...options,
             },
             {
-                yes: (checked?: boolean) => {
-                    answered = true;
+                yes: () => {
                     store.close();
-                    onChecked?.(Boolean(checked));
                     if (onYes) {
                         onYes();
                     }
                 },
-                no: (checked?: boolean) => {
-                    answered = true;
+                no: () => {
                     store.close();
-                    onChecked?.(Boolean(checked));
                     if (onNo) {
                         onNo();
                     }
                 },
-            },
-            () => {
-                if (!answered) {
-                    onDismiss?.();
-                }
             },
         );
     };
@@ -227,8 +209,7 @@ export function useDialog() {
     };
 
     /**
-     * Promise-based yes/no dialog — resolves true (yes) or false (no). A dialog that is replaced or
-     * closed from outside before an answer resolves false too, after running options.onDismiss.
+     * Promise-based yes/no dialog — resolves true (yes) or false (no).
      */
     const showYesNo = (title: string, text: string, options: YesNoOptions = {}): Promise<boolean> => {
         return new Promise((resolve) => {
@@ -237,13 +218,7 @@ export function useDialog() {
                 text,
                 () => resolve(true),
                 () => resolve(false),
-                {
-                    ...options,
-                    onDismiss: () => {
-                        options.onDismiss?.();
-                        resolve(false);
-                    },
-                },
+                options,
             );
         });
     };

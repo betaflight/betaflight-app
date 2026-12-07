@@ -24,8 +24,6 @@ import { createPinia, setActivePinia } from "pinia";
 import { useDialog } from "../../src/composables/useDialog";
 import { useDialogStore } from "../../src/stores/dialog";
 
-vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => `i18n:${key}` } }));
-
 type Listener = (...args: unknown[]) => void;
 
 describe("useDialog", () => {
@@ -48,16 +46,11 @@ describe("useDialog", () => {
     });
 
     describe("openYesNo", () => {
-        it("opens YesNoDialog with translated default button labels", () => {
+        it("opens YesNoDialog with default button labels", () => {
             dialog.openYesNo("Title", "Body");
 
             expect(store.activeDialog?.type).toBe("YesNoDialog");
-            expect(store.activeDialog?.props).toEqual({
-                title: "Title",
-                text: "Body",
-                yesText: "i18n:yes",
-                noText: "i18n:no",
-            });
+            expect(store.activeDialog?.props).toEqual({ title: "Title", text: "Body", yesText: "Yes", noText: "No" });
         });
 
         it("passes custom labels and destructive through", () => {
@@ -89,21 +82,6 @@ describe("useDialog", () => {
             emit("yes");
 
             expect(store.activeDialog?.type).toBe("WaitDialog");
-        });
-
-        it("shows a checkbox and reports its state before the answer's handler", () => {
-            const calls: string[] = [];
-            dialog.openYesNo("Title", "Body", null, () => calls.push("no"), {
-                checkboxText: "Don't ask again",
-                onChecked: (checked) => calls.push(`checked:${checked}`),
-            });
-
-            expect(store.activeDialog?.props).toMatchObject({ checkboxText: "Don't ask again" });
-            expect(store.activeDialog?.props).not.toHaveProperty("onChecked");
-
-            emit("no", true);
-
-            expect(calls).toEqual(["checked:true", "no"]);
         });
 
         it("just closes when no handler was given", () => {
@@ -224,29 +202,6 @@ describe("useDialog", () => {
             const no = dialog.showYesNo("Title", "Body");
             emit("no");
             await expect(no).resolves.toBe(false);
-        });
-
-        it("showYesNo settles as dismissed when the dialog is closed or replaced from outside", async () => {
-            const onDismiss = vi.fn();
-            const closed = dialog.showYesNo("Title", "Body", { onDismiss });
-            expect(store.activeDialog?.props).not.toHaveProperty("onDismiss");
-            store.close();
-            await expect(closed).resolves.toBe(false);
-            expect(onDismiss).toHaveBeenCalledTimes(1);
-
-            const replaced = dialog.showYesNo("Title", "Body", { onDismiss });
-            dialog.openInfo("Lost", "Connection");
-            await expect(replaced).resolves.toBe(false);
-            expect(onDismiss).toHaveBeenCalledTimes(2);
-            expect(store.activeDialog?.type).toBe("InformationDialog");
-        });
-
-        it("showYesNo does not report an answered dialog as dismissed", async () => {
-            const onDismiss = vi.fn();
-            const yes = dialog.showYesNo("Title", "Body", { onDismiss });
-            emit("yes");
-            await expect(yes).resolves.toBe(true);
-            expect(onDismiss).not.toHaveBeenCalled();
         });
 
         it("showInfo resolves once confirmed", async () => {
