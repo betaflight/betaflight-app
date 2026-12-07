@@ -3090,8 +3090,8 @@ export default defineComponent({
             }
 
             .notam-setting-label {
-                flex: 0 0 auto;
-                min-width: 110px;
+                // A fixed width keeps the inputs in one column. Longer labels wrap.
+                flex: 0 0 130px;
                 font-size: 12px;
                 color: var(--text);
             }
