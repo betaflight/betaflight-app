@@ -69,7 +69,8 @@ function webUsb(): WebUsbApi | undefined {
 
 /** The path of a device in the device list. The open device reports the same path. */
 function portPath(device: WebUsbDevice): string {
-    return `usb_${device.serialNumber ?? `${device.vendorId}_${device.productId}`}`;
+    const identifier = device.serialNumber ?? `${device.vendorId}_${device.productId}`;
+    return `usb_${identifier}`;
 }
 
 /**
