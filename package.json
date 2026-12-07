@@ -3,7 +3,7 @@
   "productName": "Betaflight",
   "displayName": "Betaflight - Configuration and management application",
   "description": "Crossplatform configuration and management application for the Betaflight flight control firmware.",
-  "version": "2026.12.0",
+  "version": "2027.6.0",
   "type": "module",
   "main": "index.html",
   "scripts": {
@@ -18,6 +18,7 @@
     "typecheck": "vue-tsc --noEmit",
     "generate:build-options": "node scripts/generate-build-options.mjs",
     "generate:debug-modes": "node scripts/generate-debug-modes.mjs",
+    "generate:mavlink": "node scripts/generate-mavlink.mjs",
     "check:msp-codes": "node scripts/check-msp-codes.mjs",
     "android:dev": "node capacitor.config.generator.mjs --dev && npx cap run android",
     "android:open": "cross-env VITE_PREVIEW_BUILD=true vite build && node capacitor.config.generator.mjs && npx cap sync android && npx cap open android",
@@ -41,7 +42,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "github.com/betaflight/betaflight-configurator"
+    "url": "github.com/betaflight/betaflight-app"
   },
   "author": "The Betaflight open source project.",
   "license": "GPL-3.0",
