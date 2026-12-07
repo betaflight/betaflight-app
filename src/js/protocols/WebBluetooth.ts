@@ -517,8 +517,6 @@ class WebBluetooth extends SerialTransport {
 
         this.connected = false;
         this.transmitting = false;
-        this.bytesReceived = 0;
-        this.bytesSent = 0;
 
         // if we are already closing, don't do it again — the in-progress teardown owns
         // the outcome; report success so Serial.disconnect() doesn't coerce to false.
@@ -592,6 +590,9 @@ class WebBluetooth extends SerialTransport {
             this.dispatchEvent(new CustomEvent<boolean>("disconnect", { detail: false }));
             return false;
         } finally {
+            // After the log lines, which report the counts of the link.
+            this.bytesReceived = 0;
+            this.bytesSent = 0;
             if (this.openCanceled) {
                 this.openCanceled = false;
             }

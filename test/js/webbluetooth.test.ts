@@ -498,6 +498,24 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
         });
     });
 
+    it("logs the byte counts of the link when it closes, and then sets them to zero", async () => {
+        const { characteristics } = tmotorModule();
+        const { bt } = await connectTo(characteristics);
+        bt.bytesSent = 5;
+        bt.bytesReceived = 7;
+        const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+
+        try {
+            await bt.disconnect();
+
+            expect(log).toHaveBeenCalledWith(expect.stringContaining("closed, Sent: 5 bytes, Received: 7 bytes"));
+            expect(bt.bytesSent).toBe(0);
+            expect(bt.bytesReceived).toBe(0);
+        } finally {
+            log.mockRestore();
+        }
+    });
+
     it("does not try again when the first open fails", async () => {
         const { ffe1, characteristics } = tmotorModule();
         ffe1.startNotifications.mockRejectedValueOnce(new Error("GATT Error Unknown."));
