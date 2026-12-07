@@ -25,6 +25,11 @@ import { bluetoothDevices, pickCharacteristics, type BluetoothDeviceProfile } fr
 import type { SerialConnectOptions, SerialPayload } from "../serial";
 import { SerialTransport } from "./SerialTransport";
 
+/** An open within this time after a close tries again when its setup fails (see connect()). */
+const REOPEN_WINDOW_MS = 5000;
+/** The delay before such a try. */
+const REOPEN_RETRY_DELAY_MS = 500;
+
 /** The W3C `BluetoothRemoteGATTCharacteristic`, as far as this transport uses it. */
 interface BleCharacteristic extends EventTarget {
     readonly uuid: string;
@@ -318,29 +323,19 @@ class WebBluetooth extends SerialTransport {
 
         console.log(`${this.logHead} Opening connection with ID: ${path}, Baud: ${options.baudRate}`);
 
-        this.device.addEventListener("gattserverdisconnected", this.handleDisconnect);
+        let connectionInfo = await this.setUpLink();
 
-        let setupComplete = false;
-        try {
-            console.log(`${this.logHead} Connecting to GATT Server`);
-
-            await this.gattConnect();
-
-            gui_log(i18n.getMessage("bluetoothConnected", [this.device.name ?? ""]));
-
-            await this.getServices();
-            await this.getCharacteristics();
-            await this.startNotifications();
-            setupComplete = true;
-        } catch (error) {
-            console.error(`${this.logHead} Connection setup failed:`, error);
-            gui_log(i18n.getMessage("bluetoothConnectionError", [String(error)]));
+        // gatt.disconnect() returns before the OS drops the link. An open soon after a close can
+        // use the old link, and its setup fails when that link drops. Try again after a delay.
+        while (!connectionInfo && !this.openCanceled && this.closedWithin(REOPEN_WINDOW_MS)) {
+            console.log(`${this.logHead} Setup failed soon after the last close. Trying again.`);
+            this.abandonSetup();
+            await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_DELAY_MS));
+            if (this.openCanceled || !this.device) {
+                break;
+            }
+            connectionInfo = await this.setUpLink();
         }
-
-        // gatt can report connected while setup threw and left no usable characteristics,
-        // so require setup to have completed. Optional-chained: an unsolicited disconnect
-        // during setup nulls this.device.
-        const connectionInfo = setupComplete && this.device?.gatt?.connected;
 
         if (connectionInfo && !this.openCanceled) {
             this.connected = true;
@@ -379,6 +374,53 @@ class WebBluetooth extends SerialTransport {
             this.openRequested = false;
             console.log(`${this.logHead} Failed to open bluetooth port`);
             this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: false }));
+        }
+    }
+
+    /**
+     * Connects to the GATT server and sets up the service, the characteristics and the
+     * notifications of this.device.
+     * @returns true when the setup is complete and the link is up
+     */
+    private async setUpLink(): Promise<boolean> {
+        const device = this.device!;
+        device.addEventListener("gattserverdisconnected", this.handleDisconnect);
+
+        let setupComplete = false;
+        try {
+            console.log(`${this.logHead} Connecting to GATT Server`);
+
+            await this.gattConnect();
+
+            gui_log(i18n.getMessage("bluetoothConnected", [device.name ?? ""]));
+
+            await this.getServices();
+            await this.getCharacteristics();
+            await this.startNotifications();
+            setupComplete = true;
+        } catch (error) {
+            console.error(`${this.logHead} Connection setup failed:`, error);
+            gui_log(i18n.getMessage("bluetoothConnectionError", [String(error)]));
+        }
+
+        // gatt can report connected while setup threw and left no usable characteristics,
+        // so require setup to have completed. Optional-chained: an unsolicited disconnect
+        // during setup nulls this.device.
+        return Boolean(setupComplete && this.device?.gatt?.connected);
+    }
+
+    /**
+     * Removes what a failed setup left, before the next try. The drop of the old link must not
+     * reach handleDisconnect, which would cancel the open.
+     */
+    private abandonSetup(): void {
+        this.device?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
+        this.readCharacteristic?.removeEventListener("characteristicvaluechanged", this.handleNotification);
+        this.writeCharacteristic = null;
+        this.readCharacteristic = null;
+        this.deviceDescription = null;
+        if (this.device?.gatt?.connected) {
+            this.device.gatt.disconnect();
         }
     }
 
