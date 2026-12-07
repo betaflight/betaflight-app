@@ -153,7 +153,7 @@ function encodeReply(version: number, code: number, payload: number[]): Uint8Arr
         return Uint8Array.from([DOLLAR, PROTO_V1, FROM_FC, ...body, checksum]);
     }
     const body = [0, ...u16(code), ...u16(payload.length), ...payload];
-    const crc = body.reduce(crc8DvbS2, 0);
+    const crc = body.reduce((acc, byte) => crc8DvbS2(acc, byte), 0);
     return Uint8Array.from([DOLLAR, PROTO_V2, FROM_FC, ...body, crc]);
 }
 
@@ -167,18 +167,34 @@ export class LoopbackFc extends EventTarget {
     bytesSent = 0;
     bytesReceived = 0;
 
-    identity: LoopbackIdentity = { ...DEFAULT_IDENTITY };
-    /** Every MSP request received since the instance was made, in order. */
+    identity: LoopbackIdentity = structuredClone(DEFAULT_IDENTITY);
+    /** Every MSP request received in the current session, in order. */
     readonly requests: LoopbackRequest[] = [];
     /** Replies that take precedence over the handshake ones; null means no reply. */
     readonly overrides = new Map<number, Responder>();
+    /** Goes up on each connect and disconnect. A request queued in an earlier session gets no answer. */
+    private session = 0;
 
     constructor() {
         super();
         LoopbackFc.last = this;
     }
 
-    async connect(path: string, options?: { baudRate?: number }): Promise<boolean> {
+    /**
+     * Restores the default identity and removes the overrides and the request record. The facade
+     * keeps one instance for all tests in a file, so call this before each test.
+     */
+    reset(): void {
+        this.identity = structuredClone(DEFAULT_IDENTITY);
+        this.overrides.clear();
+        this.requests.length = 0;
+    }
+
+    async connect(
+        path: string,
+        options?: { baudRate?: number },
+    ): Promise<boolean> /* NOSONAR: implements the async SerialProtocol interface */ {
+        this.session++;
         this.connected = true;
         this.connectionId = path;
         this.bitrate = options?.baudRate ?? 0;
@@ -188,10 +204,11 @@ export class LoopbackFc extends EventTarget {
         return true;
     }
 
-    async disconnect(): Promise<boolean> {
+    async disconnect(): Promise<boolean> /* NOSONAR: implements the async SerialProtocol interface */ {
         if (!this.connected) {
             return false;
         }
+        this.session++;
         this.connected = false;
         this.connectionId = null;
         this.bitrate = 0;
@@ -199,14 +216,22 @@ export class LoopbackFc extends EventTarget {
         return true;
     }
 
-    async send(data: ArrayBuffer | Uint8Array): Promise<{ bytesSent: number }> {
+    async send(
+        data: ArrayBuffer | Uint8Array,
+    ): Promise<{ bytesSent: number }> /* NOSONAR: implements the async SerialProtocol interface */ {
         if (!this.connected) {
             return { bytesSent: 0 };
         }
         const bytes = new Uint8Array(data instanceof Uint8Array ? data : new Uint8Array(data));
         this.bytesSent += bytes.byteLength;
-        // Answer after send() returns, as a real link does.
-        setTimeout(() => this.answer(bytes), 0);
+        // Answer after send() returns, as a real link does. A link that closed in the meantime
+        // gets no answer, and the request is not recorded.
+        const session = this.session;
+        setTimeout(() => {
+            if (session === this.session) {
+                this.answer(bytes);
+            }
+        }, 0);
         return { bytesSent: bytes.byteLength };
     }
 

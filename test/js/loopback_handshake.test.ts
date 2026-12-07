@@ -32,7 +32,7 @@ vi.mock("../../src/js/tab_switch", () => ({
     switchTab: vi.fn(),
 }));
 
-const { LoopbackFc } = await import("./loopbackFc");
+const { DEFAULT_IDENTITY, LoopbackFc } = await import("./loopbackFc");
 const { serial } = await import("../../src/js/serial");
 const { connectDisconnect } = await import("../../src/js/serial_backend");
 const { default: MSP } = await import("../../src/js/msp");
@@ -57,7 +57,7 @@ beforeEach(() => {
     const devices = useDevicesStore();
     devices.setDevices("serial", [{ path: LOOPBACK.id, displayName: "Loopback FC" }]);
     devices.select(LOOPBACK);
-    loopback().requests.length = 0;
+    loopback().reset();
 });
 
 afterEach(async () => {
@@ -122,5 +122,30 @@ describe("loopback mock FC", () => {
         expect(connection.connectionValid).toBe(false);
         expect(connection.connectedTo).toBeNull();
         expect(loopback().requestCodes).toEqual([MSPCodes.MSP_API_VERSION]);
+    });
+
+    it("gives no answer to a request from an earlier session", async () => {
+        const fc = loopback();
+        const received = vi.fn();
+        fc.addEventListener("receive", received);
+        await fc.connect("loopback_1");
+        await fc.send(Uint8Array.from([36, 77, 60, 0, MSPCodes.MSP_API_VERSION, MSPCodes.MSP_API_VERSION]));
+        await fc.disconnect();
+        await fc.connect("loopback_1");
+
+        await new Promise((resolve) => setTimeout(resolve, 10));
+
+        fc.removeEventListener("receive", received);
+        expect(fc.requests).toEqual([]);
+        expect(received).not.toHaveBeenCalled();
+    });
+
+    it("keeps an identity change local to one instance until reset", () => {
+        const fc = loopback();
+        fc.identity.apiVersion[1] = 46;
+
+        expect(DEFAULT_IDENTITY.apiVersion).toEqual([1, 47]);
+        fc.reset();
+        expect(fc.identity.apiVersion).toEqual([1, 47]);
     });
 });
