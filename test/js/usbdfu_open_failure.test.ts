@@ -250,16 +250,21 @@ describe("DFU open failure diagnostics", () => {
     });
 
     it.each([
-        ["with a serial number", { serialNumber: "316B387E3331", vendorId: 0x0483, productId: 0xdf11 }],
-        ["without a serial number", { vendorId: 0x0483, productId: 0xdf11 }],
-    ])("reports the listed path of the open WebUSB device as its connectionId (%s)", (_name, fields) => {
+        [
+            "with a serial number",
+            { serialNumber: "316B387E3331", vendorId: 0x0483, productId: 0xdf11 },
+            "usb_316B387E3331",
+        ],
+        ["without a serial number", { vendorId: 0x0483, productId: 0xdf11 }, "usb_1155_57105"],
+    ])("reports the listed path of the open WebUSB device as its connectionId (%s)", (_name, fields, path) => {
         const transport = new RealWebUsbDfuTransport();
         const device = { ...fields, productName: "STM32 BOOTLOADER" } as unknown as WebUsbDevice;
         expect(transport.connectionId).toBeNull();
 
         transport.usbDevice = device;
 
-        expect(transport.connectionId).toBe(transport.createPort(device).path);
+        expect(transport.connectionId).toBe(path);
+        expect(transport.createPort(device).path).toBe(path);
     });
 
     it("treats releaseInterface as a no-op when no device was ever opened", async () => {

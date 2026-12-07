@@ -77,8 +77,8 @@ vi.mock("../../src/js/protocols/usbdfu", () => ({
     // constructor touches.
     UsbDfuProtocol: class {
         transport: unknown;
-        usbDevice = null;
-        getConnectedDevice = vi.fn(() => null);
+        connectionType = "usb" as const;
+        connectionId: string | null = null;
         getDevices = vi.fn(async () => []);
         requestPermission = vi.fn();
         addEventListener = vi.fn();
@@ -316,7 +316,7 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
     });
 
     // The port name is not one that the device filter recognises, so only the serial match can
-    // select it.
+    // select it. With the DFU device open, the selection is the one for no connection.
     it("does not select the serial match while an unlisted DFU device is open", () => {
         devices().lists.serial = [{ path: "/dev/ttyACM0", displayName: "other" }];
         serial.connected = true;
@@ -324,9 +324,12 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
         serial.protocol = "serial";
         expect(DeviceHandler.selectActivePort()).toEqual(at("serial", "/dev/ttyACM0"));
 
+        serial.connected = false;
+        const fallback = DeviceHandler.selectActivePort();
+        serial.connected = true;
         dfuProtocol.connectionId = "usb_316B387E3331";
 
-        expect(DeviceHandler.selectActivePort()).not.toEqual(at("serial", "/dev/ttyACM0"));
+        expect(DeviceHandler.selectActivePort()).toEqual(fallback);
     });
 });
 
