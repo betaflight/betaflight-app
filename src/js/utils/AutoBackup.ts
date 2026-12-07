@@ -405,7 +405,7 @@ class AutoBackup {
         } else if (selection?.type === "serial" && DeviceHandler.isListedDevice(selection)) {
             this.boundHandleConnect = this.handleConnect.bind(this);
             serial.addEventListener("connect", this.boundHandleConnect, { once: true });
-            void serial.connect(selection, { baudRate: baud }, undefined);
+            void serial.connect(selection, { baudRate: baud });
         } else {
             gui_log(i18n.getMessage("firmwareFlasherNoValidPort"));
             // Release the flasher: without this the backup never finishes and Flash looks hung.

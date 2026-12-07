@@ -129,7 +129,7 @@ describe("sameAddress", () => {
     it("compares by value, through reactive proxies", () => {
         const stored = reactive({ type: "serial", id: "serial_1" } as ResolvedAddress);
 
-        expect(stored === ({ type: "serial", id: "serial_1" } as unknown)).toBe(false);
+        expect(stored).not.toBe({ type: "serial", id: "serial_1" });
         expect(sameAddress(stored, { type: "serial", id: "serial_1" })).toBe(true);
     });
 

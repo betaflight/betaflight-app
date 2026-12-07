@@ -413,7 +413,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             tracking?.sendEvent(tracking.EVENT_CATEGORIES.FLASHING, "DFU Flashing", {
                 filename: filename || null,
             });
-            DeviceHandler.dfuProtocol.connect(selection.id, firmware, flashing_options);
+            void DeviceHandler.dfuProtocol.connect(selection.id, firmware, flashing_options);
         } else if (selection?.type === "serial" && DeviceHandler.isListedDevice(selection)) {
             if (noRebootSequence) {
                 flashing_options.no_reboot = true;

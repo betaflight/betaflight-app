@@ -194,8 +194,11 @@ export function listedAddress(type: ListedType, id: string): ListedAddress {
     return { type, id } as ListedAddress;
 }
 
+/** A selection or a resolved address, or none. */
+type AnyAddress = DeviceAddress | ResolvedAddress | null | undefined;
+
 /** Whether an address names a listed device. */
-export function isListedAddress(address: DeviceAddress | ResolvedAddress | null | undefined): address is ListedAddress {
+export function isListedAddress(address: AnyAddress): address is ListedAddress {
     return !!address && "id" in address;
 }
 
@@ -208,10 +211,7 @@ export function isConnectable(address: ResolvedAddress | null | undefined): addr
  * Compares two addresses by value. Use this rather than `===`: the store hands out reactive
  * proxies, which are never identical to the objects they wrap.
  */
-export function sameAddress(
-    a: DeviceAddress | ResolvedAddress | null | undefined,
-    b: DeviceAddress | ResolvedAddress | null | undefined,
-): boolean {
+export function sameAddress(a: AnyAddress, b: AnyAddress): boolean {
     if (!a || !b) {
         return !a && !b;
     }

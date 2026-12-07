@@ -191,7 +191,7 @@ export default [
                         "Do not read a device kind from a path: use the address `type` or a helper from device_address.ts (#5889).",
                 },
                 {
-                    selector: "Literal[regex.pattern=/(bluetooth|usb|virtual|tcp|wss?)\\b/i]",
+                    selector: String.raw`Literal[regex.pattern=/(bluetooth|usb|virtual|tcp|wss?)\b/i]`,
                     message:
                         "Do not match device paths or URLs with a regex here: use a helper from device_address.ts (#5889).",
                 },

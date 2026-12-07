@@ -66,7 +66,7 @@ describe("AutoBackup.execute port routing", () => {
 
         AutoBackup.execute(callback);
 
-        expect(serialConnect).toHaveBeenCalledWith({ type: "serial", id: port }, { baudRate: 115200 }, undefined);
+        expect(serialConnect).toHaveBeenCalledWith({ type: "serial", id: port }, { baudRate: 115200 });
         expect(callback).not.toHaveBeenCalled();
     });
 
