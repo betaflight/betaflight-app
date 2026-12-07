@@ -524,10 +524,8 @@
                         type="neutral"
                         collapsible
                         :help="$t('preflightForecastHelp')"
+                        icon="i-lucide-calendar"
                     >
-                        <template #title>
-                            <UIcon name="i-lucide-calendar" class="size-4" />
-                        </template>
                         <UTable
                             :data="preflight.weather.forecast"
                             :columns="forecastColumns"
@@ -2362,11 +2360,13 @@ export default defineComponent({
 
         .location-status {
             margin-top: 8px;
+            // Tailwind shows an svg icon as a block, so a flex row keeps the icon and the name on one line.
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 4px;
             color: var(--primary-500);
             font-weight: bold;
-            em {
-                margin-inline-end: 4px;
-            }
             .location-source {
                 color: var(--surface-600);
                 font-weight: normal;
@@ -2376,10 +2376,10 @@ export default defineComponent({
 
         .location-error {
             margin-top: 8px;
+            display: flex;
+            align-items: center;
+            gap: 4px;
             color: var(--error-500);
-            em {
-                margin-inline-end: 4px;
-            }
         }
 
         .ip-consent-prompt {
@@ -2858,6 +2858,9 @@ export default defineComponent({
     }
 
     .fw-chart-hint {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
         margin-inline-start: auto;
         color: var(--surface-500);
         min-width: 0;
@@ -2981,15 +2984,14 @@ export default defineComponent({
         .gnss-links {
             margin-top: 10px;
             a {
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
                 color: var(--primary-500);
                 text-decoration: none;
                 font-size: 12px;
                 &:hover {
                     text-decoration: underline;
-                }
-                em {
-                    margin-inline-end: 4px;
-                    font-size: 10px;
                 }
             }
         }
@@ -3156,10 +3158,10 @@ export default defineComponent({
 
             .notam-error {
                 font-size: 12px;
-                color: var(--color-error-600);
+                color: var(--text);
                 padding: 6px 8px;
-                background: var(--color-error-50);
-                border: 1px solid var(--color-error-300);
+                background: var(--warning-transparent-1);
+                border: 1px solid var(--warning-500);
                 border-radius: 4px;
 
                 em {
@@ -3336,10 +3338,10 @@ export default defineComponent({
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            color: var(--color-error-600);
+            color: var(--text);
             padding: 6px 8px;
-            background: var(--color-error-50);
-            border: 1px solid var(--color-error-300);
+            background: var(--warning-transparent-1);
+            border: 1px solid var(--warning-500);
             border-radius: 4px;
         }
 
@@ -3532,11 +3534,11 @@ export default defineComponent({
 
     /* Misc */
     .error-message {
+        display: flex;
+        align-items: center;
+        gap: 4px;
         color: var(--error-500);
         padding: 8px;
-        em {
-            margin-inline-end: 4px;
-        }
     }
 
     .no-data {
