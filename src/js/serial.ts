@@ -502,8 +502,8 @@ class Serial extends EventTarget {
 
     /**
      * Whether MSP should accept a frame despite a checksum mismatch. The connected transport decides
-     * per device and per frame (only BT-11/CC2541 bridges, which corrupt the checksum to 0xff); no
-     * transport, or one without the rule, means no bypass.
+     * per device and per frame (only BT-11/CC2541 bridges, which corrupt the checksum to 0xff). No
+     * transport means no bypass, and the base rule in SerialTransport never bypasses.
      * @param expectedChecksum - the checksum byte received on the wire
      * @param computedChecksum - the checksum MSP calculated over the frame
      */

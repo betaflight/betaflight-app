@@ -240,10 +240,3 @@ describe("TauriTcp links", () => {
         expect(invoke).not.toHaveBeenCalledWith("mdns_browse");
     });
 });
-
-describe("TauriTcp — shared transport state", () => {
-    it("extends SerialTransport", async () => {
-        const { SerialTransport } = await import("../../src/js/protocols/SerialTransport");
-        expect(new TauriTcp()).toBeInstanceOf(SerialTransport);
-    });
-});

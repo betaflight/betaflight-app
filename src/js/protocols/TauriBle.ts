@@ -90,7 +90,6 @@ class TauriBle extends SerialTransport {
         this.handleDisconnect = this.handleDisconnect.bind(this);
     }
 
-    /** Counts received bytes. Registered as the "receive" listener, whose CustomEvent carries the chunk. */
     handleDisconnect(): void {
         void this.disconnect();
     }

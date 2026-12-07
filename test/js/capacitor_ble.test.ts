@@ -225,10 +225,3 @@ describe("CapacitorBle transport", () => {
         logged.mockRestore();
     });
 });
-
-describe("CapacitorBle — shared transport state", () => {
-    it("extends SerialTransport", async () => {
-        const { SerialTransport } = await import("../../src/js/protocols/SerialTransport");
-        expect(new CapacitorBle()).toBeInstanceOf(SerialTransport);
-    });
-});

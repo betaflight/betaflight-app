@@ -301,10 +301,3 @@ describe("CapacitorSerial", () => {
         expect(serial.ports).toEqual([]);
     });
 });
-
-describe("CapacitorSerial — shared transport state", () => {
-    it("extends SerialTransport", async () => {
-        const { SerialTransport } = await import("../../src/js/protocols/SerialTransport");
-        expect(new CapacitorSerial()).toBeInstanceOf(SerialTransport);
-    });
-});

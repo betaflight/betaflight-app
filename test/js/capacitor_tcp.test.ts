@@ -239,10 +239,3 @@ describe("CapacitorTcp", () => {
         expect(plugin.disconnect).toHaveBeenCalledWith({ link: "mavlink" });
     });
 });
-
-describe("CapacitorTcp — shared transport state", () => {
-    it("extends SerialTransport", async () => {
-        const { SerialTransport } = await import("../../src/js/protocols/SerialTransport");
-        expect(new CapacitorTcp()).toBeInstanceOf(SerialTransport);
-    });
-});

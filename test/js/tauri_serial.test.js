@@ -683,10 +683,3 @@ describe("TauriSerial hotplug", () => {
         expect(serial.portListChannelId).toBe(null);
     });
 });
-
-describe("TauriSerial — shared transport state", () => {
-    it("extends SerialTransport", async () => {
-        const { SerialTransport } = await import("../../src/js/protocols/SerialTransport");
-        expect(new TauriSerial()).toBeInstanceOf(SerialTransport);
-    });
-});

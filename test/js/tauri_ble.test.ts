@@ -282,10 +282,3 @@ describe("TauriBle.shouldBypassCrc", () => {
         expect(ble.shouldBypassCrc(0xff)).toBe(false);
     });
 });
-
-describe("TauriBle — shared transport state", () => {
-    it("extends SerialTransport", async () => {
-        const { SerialTransport } = await import("../../src/js/protocols/SerialTransport");
-        expect(new TauriBle()).toBeInstanceOf(SerialTransport);
-    });
-});

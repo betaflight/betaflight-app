@@ -32,7 +32,7 @@ export interface VirtualDevice {
  * which is required to still have virtual serial port support in the
  * browser.
  *
- * VirtualSerial now extends EventTarget and emits synthetic connect/disconnect
+ * VirtualSerial extends SerialTransport and emits synthetic connect/disconnect
  * events, so the connection state can treat it like any other transport instead
  * of special-casing "virtual" everywhere.
  */

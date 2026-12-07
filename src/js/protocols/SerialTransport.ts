@@ -19,7 +19,10 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-/** A "receive" event, or the same shape built by a transport that counts its own bytes. */
+/**
+ * A "receive" event, or the same shape built by a transport that counts its own bytes. The Event
+ * member lets the handler be an event listener; direct callers pass a plain { detail } object.
+ */
 type ReceivedBytes = Event | { detail: { byteLength: number } };
 
 /**
@@ -31,7 +34,7 @@ export abstract class SerialTransport extends EventTarget {
     connected = false;
     /** The path the transport is connected to; null when it is not connected. */
     connectionId: string | null = null;
-    /** The link speed in bit/s, used for the port usage; 0 when not connected. */
+    /** The link speed in bit/s, used for the port usage; 0 when the transport does not know it. */
     bitrate = 0;
     bytesSent = 0;
     bytesReceived = 0;

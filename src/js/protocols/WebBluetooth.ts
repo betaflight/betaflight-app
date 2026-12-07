@@ -193,7 +193,6 @@ class WebBluetooth extends SerialTransport {
         this.dispatchEvent(new CustomEvent<WebBluetoothPort>("removedDevice", { detail: removed }));
     }
 
-    // Added as a listener unbound: an EventTarget calls it with `this` set to the target.
     // Unsolicited disconnect (the device's gattserverdisconnected/disconnect event). Tear the
     // connection down so serial_backend returns to the landing tab. The guard skips the
     // re-entrant event our own gatt.disconnect() triggers. The device is intentionally NOT
@@ -361,7 +360,7 @@ class WebBluetooth extends SerialTransport {
             this.openRequested = false;
 
             this.device!.addEventListener("disconnect", this.handleDisconnect);
-            this.addEventListener("receive", this.handleReceiveBytes as unknown as EventListener);
+            this.addEventListener("receive", this.handleReceiveBytes);
 
             console.log(`${this.logHead} Connection opened with ID: ${this.connectionId}, Baud: ${options.baudRate}`);
 
@@ -498,7 +497,7 @@ class WebBluetooth extends SerialTransport {
 
     async _performTeardown(): Promise<boolean> {
         const doCleanup = async (): Promise<void> => {
-            this.removeEventListener("receive", this.handleReceiveBytes as unknown as EventListener);
+            this.removeEventListener("receive", this.handleReceiveBytes);
 
             if (this.device) {
                 this.device.removeEventListener("disconnect", this.handleDisconnect);
