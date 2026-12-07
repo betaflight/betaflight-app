@@ -2,7 +2,7 @@
     <UModal :open="open" :title="title" :close="false" :dismissible="false">
         <template #body>
             <div v-html="text"></div>
-            <UCheckbox v-if="checkboxText" v-model="checked" :label="checkboxText" class="mt-4" />
+            <UCheckbox v-if="checkboxText" v-model="checked" :label="checkboxText" size="sm" class="mt-4" />
         </template>
         <template #footer>
             <div class="flex gap-2 justify-end w-full">
