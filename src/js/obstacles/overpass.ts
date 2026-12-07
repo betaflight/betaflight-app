@@ -207,6 +207,46 @@ export function formatVoltage(volts: number): string {
  */
 const RUNTIME_ERROR = /runtime error|timed out|out of memory/i;
 
+const isFiniteNumber = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+function isPosition(value: unknown): boolean {
+    return (
+        typeof value === "object" &&
+        value !== null &&
+        isFiniteNumber((value as { lat?: unknown }).lat) &&
+        isFiniteNumber((value as { lon?: unknown }).lon)
+    );
+}
+
+/**
+ * Check one element of an Overpass response against the shape that parseObstacles reads. Elements are
+ * cached before they are parsed, so a bad element must be found here and not on a later refresh.
+ */
+function isOverpassElement(value: unknown): value is OverpassElement {
+    if (typeof value !== "object" || value === null) {
+        return false;
+    }
+    const element = value as Record<string, unknown>;
+    if (typeof element.type !== "string" || !isFiniteNumber(element.id)) {
+        return false;
+    }
+    if ((element.lat !== undefined || element.lon !== undefined) && !isPosition(element)) {
+        return false;
+    }
+    const tags = element.tags;
+    if (
+        tags !== undefined &&
+        (typeof tags !== "object" || tags === null || Object.values(tags).some((tag) => typeof tag !== "string"))
+    ) {
+        return false;
+    }
+    const geometry = element.geometry;
+    return (
+        geometry === undefined ||
+        (Array.isArray(geometry) && geometry.every((point) => point === null || isPosition(point)))
+    );
+}
+
 /**
  * Fetch the OpenStreetMap elements for obstacles within `radius` metres of a location. They are
  * returned raw, so distances can be measured from a slightly different point later; see
@@ -246,7 +286,7 @@ export async function fetchObstacleElements(
     if (typeof data?.remark === "string" && RUNTIME_ERROR.test(data.remark)) {
         throw new Error("The OpenStreetMap obstacle query did not complete, try again in a minute");
     }
-    if (!Array.isArray(data?.elements)) {
+    if (!Array.isArray(data?.elements) || !data.elements.every(isOverpassElement)) {
         throw new TypeError("Unexpected response from the OpenStreetMap obstacle server");
     }
     return data.elements;

@@ -1035,6 +1035,8 @@ const launchStatus = computed((): StatusResult & { checks: LaunchCheck[] } => {
     if (solar.kpIndex !== null) {
         track("preflightCheckSolar", getKpStatus(solar.kpIndex));
     }
+    // Without weather and solar data, the location checks alone cannot show go.
+    holdsGo ||= !weather.current && solar.kpIndex === null;
     if (airspaceCheck.value) {
         track("preflightCheckAirspace", airspaceCheck.value);
         holdsGo ||= airspaceCheck.value.level === "unknown";
@@ -1048,8 +1050,8 @@ const launchStatus = computed((): StatusResult & { checks: LaunchCheck[] } => {
         holdsGo ||= terrainCheck.value.level === "unknown";
     }
 
-    // Unknown checks never raise the level, so with only unknown checks, or unchecked airspace,
-    // obstacles or terrain and nothing worse than go, the result must stay unknown.
+    // Unknown checks never raise the level. With only unknown checks, with unchecked airspace,
+    // obstacles or terrain, or with no weather and solar data, go must stay unknown.
     if (!anyKnown || (holdsGo && worstLevel === "good")) {
         const label = checks.length > 0 ? "preflightStatusUnknown" : "preflightStatusNoData";
         return { level: "unknown", label, cssClass: "status-unknown", checks };

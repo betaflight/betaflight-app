@@ -381,6 +381,21 @@ describe("usePreflight obstacles", () => {
         expect(preflight.launchStatus.value.level).toBe("unknown");
     });
 
+    it("does not show go from the location checks alone", () => {
+        // Weather and solar failed. A clear obstacle check alone must not read as go.
+        preflight.obstacles.items = [];
+        preflight.obstacles.lastFetched = new Date();
+        expect(preflight.launchStatus.value).toMatchObject({ level: "unknown", label: "preflightStatusUnknown" });
+
+        // A known warning from the location checks still shows.
+        preflight.obstacles.items = [obstacle(80)];
+        expect(preflight.launchStatus.value.level).toBe("warning");
+
+        preflight.solar.kpIndex = 1;
+        preflight.obstacles.items = [];
+        expect(preflight.launchStatus.value.level).toBe("good");
+    });
+
     it("holds a go at unknown while obstacles are not checked", () => {
         preflight.solar.kpIndex = 1;
         expect(preflight.launchStatus.value.level).toBe("good");

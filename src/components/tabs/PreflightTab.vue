@@ -1302,13 +1302,14 @@ const toChart = (meters: number): number => (meters / TERRAIN_RADIUS_M) * 100;
 /**
  * Read a number input on change. Inputs are not bound with v-model, so nothing is applied while
  * typing and the value in use always matches the saved one.
- * @returns the typed value when it is a positive number; otherwise null, with the input reset
- *          to `current`
+ * @returns the typed value when it is a positive number inside the min, max and step that the
+ *          input declares; otherwise null, with the input reset to `current`
  */
 function readPositiveNumber(event: Event, current: number): number | null {
     const input = event.target as HTMLInputElement;
     const value = Number(input.value);
-    if (input.value.trim() !== "" && Number.isFinite(value) && value > 0) {
+    // validity applies the input's own min, max and step, so 0.4 is refused where step is 1.
+    if (input.value.trim() !== "" && Number.isFinite(value) && value > 0 && input.validity.valid) {
         return value;
     }
     input.value = String(current);

@@ -271,6 +271,25 @@ describe("fetchObstacleElements", () => {
         await expect(fetchObstacleElements(LAT, LON)).rejects.toThrow(/Unexpected response/);
     });
 
+    // The elements are cached before parsing, so a bad element must fail here and not on a later refresh.
+    it.each([
+        ["a null element", null],
+        ["an element without an id", { type: "node", lat: 0, lon: 0, tags: { man_made: "mast" } }],
+        ["a non-numeric position", { type: "node", id: 1, lat: "0", lon: 0, tags: {} }],
+        ["a non-string tag", { type: "node", id: 1, lat: 0, lon: 0, tags: { height: 30 } }],
+        ["a geometry that is not an array", { type: "way", id: 1, geometry: {}, tags: { power: "line" } }],
+        ["a geometry point without a position", { type: "way", id: 1, geometry: [{ lat: 0 }], tags: {} }],
+    ])("rejects %s", async (_name, element) => {
+        stubJson({ elements: [node(1, 50, 0, { man_made: "mast" }), element] });
+        await expect(fetchObstacleElements(LAT, LON)).rejects.toThrow(/Unexpected response/);
+    });
+
+    it("accepts a way with a missing geometry point", async () => {
+        const line = way(2, [[0, -50], null, [0, 50]], { power: "line" });
+        stubJson({ elements: [line] });
+        await expect(fetchObstacleElements(LAT, LON)).resolves.toEqual([line]);
+    });
+
     it("accepts a genuine empty result", async () => {
         stubJson({ elements: [] });
         await expect(fetchObstacleElements(LAT, LON)).resolves.toEqual([]);
