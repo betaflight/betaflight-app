@@ -159,7 +159,7 @@ function encodeReply(version: number, code: number, payload: number[]): Uint8Arr
 
 export class LoopbackFc extends EventTarget {
     /** The instance the facade made last. */
-    static last: LoopbackFc | null = null;
+    static last: LoopbackFc | null = null; // NOSONAR: the constructor sets it, so it cannot be readonly
 
     connected = false;
     connectionId: string | null = null;
@@ -190,10 +190,10 @@ export class LoopbackFc extends EventTarget {
         this.requests.length = 0;
     }
 
-    async connect(
+    async /* NOSONAR: implements the async SerialProtocol interface */ connect(
         path: string,
         options?: { baudRate?: number },
-    ): Promise<boolean> /* NOSONAR: implements the async SerialProtocol interface */ {
+    ): Promise<boolean> {
         this.session++;
         this.connected = true;
         this.connectionId = path;
@@ -216,9 +216,9 @@ export class LoopbackFc extends EventTarget {
         return true;
     }
 
-    async send(
+    async /* NOSONAR: implements the async SerialProtocol interface */ send(
         data: ArrayBuffer | Uint8Array,
-    ): Promise<{ bytesSent: number }> /* NOSONAR: implements the async SerialProtocol interface */ {
+    ): Promise<{ bytesSent: number }> {
         if (!this.connected) {
             return { bytesSent: 0 };
         }
