@@ -126,6 +126,14 @@ export abstract class SerialTransport extends EventTarget {
         return this.lastCloseEndedAt !== null && Date.now() - this.lastCloseEndedAt < ms;
     }
 
+    /**
+     * The number of close requests and cancels so far. An open that reads it when it starts, and
+     * finds another value later, was cancelled (for example by serial.cancelPendingOpen()).
+     */
+    protected get closeRequestCount(): number {
+        return this.closeRequests;
+    }
+
     /** True while a close of this transport is running. */
     get closing(): boolean {
         return this.pendingClose !== null;
