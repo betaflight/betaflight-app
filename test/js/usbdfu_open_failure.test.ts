@@ -53,6 +53,7 @@ vi.mock("../../src/js/protocols/WebUsbDfuTransport", () => ({ default: class ext
 import { UsbDfuProtocol, type DfuConnectOptions, type DfuTransport } from "../../src/js/protocols/usbdfu";
 import { gui_log } from "../../src/js/gui_log";
 import { getOS, type OperatingSystem } from "../../src/js/utils/checkCompatibility";
+import type { WebUsbDevice } from "../../src/js/protocols/WebUsbDfuTransport";
 
 const { default: RealWebUsbDfuTransport } = await vi.importActual<
     typeof import("../../src/js/protocols/WebUsbDfuTransport")
@@ -91,9 +92,7 @@ class FailingOpenTransport extends EventTarget {
         return Promise.resolve();
     }
 
-    getConnectedDevice(): null {
-        return null;
-    }
+    readonly connectionId = null;
 }
 
 const namedError = (name: string, message: string): Error => Object.assign(new Error(message), { name });
@@ -248,6 +247,19 @@ describe("DFU open failure diagnostics", () => {
         expect(inProgress.hooks.resetFlashingState).not.toHaveBeenCalled();
         expect(dfu.options?.resetFlashingState).toBe(inProgress.hooks.resetFlashingState);
         expect(dfu._connecting).toBe(true);
+    });
+
+    it.each([
+        ["with a serial number", { serialNumber: "316B387E3331", vendorId: 0x0483, productId: 0xdf11 }],
+        ["without a serial number", { vendorId: 0x0483, productId: 0xdf11 }],
+    ])("reports the listed path of the open WebUSB device as its connectionId (%s)", (_name, fields) => {
+        const transport = new RealWebUsbDfuTransport();
+        const device = { ...fields, productName: "STM32 BOOTLOADER" } as unknown as WebUsbDevice;
+        expect(transport.connectionId).toBeNull();
+
+        transport.usbDevice = device;
+
+        expect(transport.connectionId).toBe(transport.createPort(device).path);
     });
 
     it("treats releaseInterface as a no-op when no device was ever opened", async () => {

@@ -52,8 +52,8 @@ const { serial, dfuProtocol, isExpertModeEnabled, isAndroid, CapacitorDfuTranspo
                 requestPermissionDevice: vi.fn(),
             },
             dfuProtocol: {
-                usbDevice: null,
-                getConnectedDevice: vi.fn(() => null),
+                connectionType: "usb" as const,
+                connectionId: null as string | null,
                 getDevices: vi.fn(async () => []),
                 requestPermission: vi.fn(),
                 addEventListener: vi.fn(),
@@ -155,7 +155,7 @@ function resetPortHandler() {
     serial.connected = false;
     serial.connectionId = null;
     serial.protocol = null;
-    dfuProtocol.usbDevice = null;
+    dfuProtocol.connectionId = null;
     isExpertModeEnabled.mockReturnValue(true);
     isAndroid.mockReturnValue(false);
     devices().lists.serial = [];
@@ -302,6 +302,31 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
         const selected = DeviceHandler.selectActivePort();
 
         expect(selected).toEqual(at("tcp", "tcp://10.1.1.208:5761"));
+    });
+
+    it("selects the open DFU device by its connectionId, before a serial match", () => {
+        devices().lists.serial = [{ path: "/dev/ttyACM0", displayName: "Betaflight STM32" }];
+        devices().lists.usb = [{ path: "usb_316B387E3331", displayName: "Betaflight DFU" }];
+        serial.connected = true;
+        serial.connectionId = "/dev/ttyACM0";
+        serial.protocol = "serial";
+        dfuProtocol.connectionId = "usb_316B387E3331";
+
+        expect(DeviceHandler.selectActivePort()).toEqual(at("usb", "usb_316B387E3331"));
+    });
+
+    // The port name is not one that the device filter recognises, so only the serial match can
+    // select it.
+    it("does not select the serial match while an unlisted DFU device is open", () => {
+        devices().lists.serial = [{ path: "/dev/ttyACM0", displayName: "other" }];
+        serial.connected = true;
+        serial.connectionId = "/dev/ttyACM0";
+        serial.protocol = "serial";
+        expect(DeviceHandler.selectActivePort()).toEqual(at("serial", "/dev/ttyACM0"));
+
+        dfuProtocol.connectionId = "usb_316B387E3331";
+
+        expect(DeviceHandler.selectActivePort()).not.toEqual(at("serial", "/dev/ttyACM0"));
     });
 });
 
