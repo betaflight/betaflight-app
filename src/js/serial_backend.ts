@@ -479,15 +479,16 @@ function canStartConnectionAction(address: ResolvedAddress | null): address is C
  */
 function beginConnect(address: ConnectableAddress, automatic: boolean) {
     const connectionStore = useConnectionStore();
-    // Clear the intentional-disconnect guard on every connect attempt. A protocol whose
-    // disconnect() short-circuits (e.g. WebBluetooth when closeRequested is already set)
-    // may never dispatch the "disconnect" event that would otherwise consume the flag, so
-    // resetting here keeps a stale flag from downgrading a later unexpected disconnect.
-    getConnectionState().clearIntentionalDisconnect();
-    // The dead-link notice belongs to the old link. If this connect replaces a close that is
-    // still running, the facade drops that close's "disconnect" event, so onClosed never shows
-    // or clears the notice. Clear it here, so that it does not show for the next link.
-    connectionTimeoutPending = false;
+    // Finish the teardown of the old link first, as if its close had already ended. The mark
+    // means that we started a close and its "disconnect" event did not reach onClosed yet:
+    // - the close is still running, and serial.connect drops its event (the close is replaced);
+    // - the transport returned early and sends no event (e.g. WebBluetooth when closeRequested
+    //   is already set).
+    // onClosed consumes the mark. Do this before the new attempt sets connectingTo or adds its
+    // listeners, so that onClosed does not see the new attempt.
+    if (getConnectionState().intentionalDisconnect) {
+        onClosed(true);
+    }
 
     console.log(`${logHead} Connecting to: ${describeAddress(address)}`);
     // The address as connected: a later edit of the manual target or virtual version does not

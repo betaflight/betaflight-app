@@ -276,7 +276,8 @@ class Serial extends EventTarget {
                 resolve();
             }, CLOSE_WAIT_LIMIT_MS);
         });
-        await Promise.race([closing.done, timeout]);
+        // A failed close also ends the wait. Serial.disconnect logs the error.
+        await Promise.race([closing.done.catch(() => undefined), timeout]);
         clearTimeout(limit);
         // Forget the close here, also after the limit: the next link can use the same transport, and its own
         // events must not be dropped. A close that passes the limit can then still send a late

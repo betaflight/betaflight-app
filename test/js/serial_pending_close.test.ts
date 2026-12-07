@@ -137,6 +137,17 @@ describe("serial facade — a connect during a close", () => {
         expect(serial._closing).toBeNull();
     });
 
+    it("opens after a close that fails", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(transport, "disconnect").mockRejectedValueOnce(new Error("close failed"));
+        const closed = serial.disconnect();
+
+        const result = await serial.connect(VIRTUAL);
+        await closed;
+        expect(connect).toHaveBeenCalledTimes(1);
+        expect(result).toBe(true);
+    });
+
     it("opens at once when nothing is closing", async () => {
         await serial.connect(VIRTUAL);
         expect(connect).toHaveBeenCalledTimes(1);
