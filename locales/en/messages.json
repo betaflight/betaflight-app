@@ -8674,7 +8674,7 @@
     },
     "preflightStatusUnknown": {
         "message": "Unknown",
-        "description": "Launch status when every check that ran could not reach a result"
+        "description": "Launch status when no check could reach a result, or when airspace, obstacles or terrain are not checked and nothing else is worse than go"
     },
     "preflightLaunchCheckDetails": {
         "message": "Launch check results",

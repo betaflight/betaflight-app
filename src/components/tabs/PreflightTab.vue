@@ -2499,7 +2499,7 @@ export default defineComponent({
 
         summary {
             cursor: pointer;
-            color: var(--surface-600);
+            color: var(--surface-800);
         }
 
         ul {
@@ -3321,7 +3321,7 @@ export default defineComponent({
         font-size: 12px;
 
         .obstacles-state {
-            color: var(--surface-600);
+            color: var(--surface-800);
             padding: 8px 0;
             text-align: center;
 
@@ -3361,7 +3361,7 @@ export default defineComponent({
         }
 
         .obstacle-detail {
-            color: var(--surface-600);
+            color: var(--surface-800);
         }
 
         .obstacles-privacy {

@@ -381,6 +381,54 @@ describe("usePreflight obstacles", () => {
         expect(preflight.launchStatus.value.level).toBe("unknown");
     });
 
+    it("holds a go at unknown while obstacles are not checked", () => {
+        preflight.solar.kpIndex = 1;
+        expect(preflight.launchStatus.value.level).toBe("good");
+
+        // Weather and solar are good, but the obstacle lookup may still find a close obstacle.
+        preflight.obstacles.loading = true;
+        expect(preflight.launchStatus.value).toMatchObject({ level: "unknown", label: "preflightStatusUnknown" });
+
+        preflight.obstacles.loading = false;
+        preflight.obstacles.error = "busy";
+        expect(preflight.launchStatus.value).toMatchObject({ level: "unknown", label: "preflightStatusUnknown" });
+
+        // A worse known level still shows.
+        preflight.solar.kpIndex = 7;
+        expect(preflight.launchStatus.value.level).not.toBe("unknown");
+    });
+
+    it("does not wait for the obstacle lookup in refreshAll", async () => {
+        let answerOverpass: (value: unknown) => void = () => {};
+        const fetchMock = vi.fn((url: string) => {
+            if (url.includes("overpass")) {
+                return new Promise((resolve) => {
+                    answerOverpass = resolve;
+                });
+            }
+            return Promise.reject(new TypeError("offline"));
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        preflight.setManualLocation(33.3, 44.4);
+
+        await preflight.refreshAll();
+        expect(preflight.obstacles.loading).toBe(true);
+        expect(preflight.launchStatus.value.checks).toContainEqual(
+            expect.objectContaining({ nameKey: "preflightCheckObstacles", label: "preflightObstaclesPending" }),
+        );
+
+        answerOverpass({ ok: true, status: 200, json: async () => ({ elements: [] }) });
+        await vi.waitFor(() => expect(preflight.obstacles.loading).toBe(false));
+        expect(preflight.obstacles.items).toEqual([]);
+        // refreshAll also fetched weather, NOTAMs and terrain, which failed offline. Clear that state.
+        await vi.waitFor(() => expect(preflight.terrain.loading).toBe(false));
+        preflight.terrain.error = null;
+        preflight.terrain.profile = null;
+        preflight.weather.error = null;
+        preflight.location.latitude = null;
+        preflight.location.longitude = null;
+    });
+
     it("fetches each location once and refetches when forced", async () => {
         const fetchMock = stubOverpass([{ type: "node", id: 7, lat: 10.0001, lon: 20, tags: { man_made: "mast" } }]);
 
@@ -668,6 +716,16 @@ describe("usePreflight terrain", () => {
                 cssClass: "status-unknown",
             },
         ]);
+    });
+
+    it("holds a go at unknown while terrain is not checked", () => {
+        preflight.solar.kpIndex = 1;
+        preflight.terrain.loading = true;
+        expect(preflight.launchStatus.value).toMatchObject({ level: "unknown", label: "preflightStatusUnknown" });
+
+        preflight.terrain.loading = false;
+        preflight.terrain.error = "Terrain request failed: 503";
+        expect(preflight.launchStatus.value).toMatchObject({ level: "unknown", label: "preflightStatusUnknown" });
     });
 
     it("rates terrain by height first, then line of sight", () => {

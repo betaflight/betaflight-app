@@ -966,7 +966,7 @@ const airspaceCheck = computed((): StatusResult | null => {
 
 /**
  * The obstacle launch check. A lookup that is loading or failed stays in the launch status as
- * unknown, so it does not drop out and let the rest read as go.
+ * unknown, and launchStatus then shows unknown instead of go.
  * @returns null until a lookup starts for the location.
  */
 const obstacleCheck = computed((): StatusResult | null => {
@@ -988,7 +988,8 @@ const terrainAnalysis = computed((): TerrainAnalysis | null =>
 );
 
 /**
- * The terrain launch check. A lookup that is loading or failed stays in the launch status as unknown.
+ * The terrain launch check. A lookup that is loading or failed stays in the launch status as
+ * unknown, and launchStatus then shows unknown instead of go.
  * @returns null until a lookup starts for the location.
  */
 const terrainCheck = computed((): StatusResult | null => {
@@ -1005,8 +1006,9 @@ const launchStatus = computed((): StatusResult & { checks: LaunchCheck[] } => {
     const LEVELS: Partial<Record<StatusLevel, number>> = { good: 0, moderate: 1, warning: 2, danger: 3 };
     let worstLevel: KnownLevel = "good";
     let anyKnown = false;
-    // Unknown weather values don't lower a go (as before); unchecked airspace may hide a no-go, so it does.
-    let airspaceUnknown = false;
+    // Unknown weather values don't lower a go (as before). Unchecked airspace, obstacles or terrain
+    // may hide a warning or a no-go, so they do.
+    let holdsGo = false;
     const checks: LaunchCheck[] = [];
 
     const track = (nameKey: string, status: StatusResult) => {
@@ -1035,18 +1037,20 @@ const launchStatus = computed((): StatusResult & { checks: LaunchCheck[] } => {
     }
     if (airspaceCheck.value) {
         track("preflightCheckAirspace", airspaceCheck.value);
-        airspaceUnknown = airspaceCheck.value.level === "unknown";
+        holdsGo ||= airspaceCheck.value.level === "unknown";
     }
     if (obstacleCheck.value) {
         track("preflightCheckObstacles", obstacleCheck.value);
+        holdsGo ||= obstacleCheck.value.level === "unknown";
     }
     if (terrainCheck.value) {
         track("preflightCheckTerrain", terrainCheck.value);
+        holdsGo ||= terrainCheck.value.level === "unknown";
     }
 
-    // Unknown checks never raise the level, so with only unknown checks, or unchecked airspace and
-    // nothing worse than go, the result must stay unknown.
-    if (!anyKnown || (airspaceUnknown && worstLevel === "good")) {
+    // Unknown checks never raise the level, so with only unknown checks, or unchecked airspace,
+    // obstacles or terrain and nothing worse than go, the result must stay unknown.
+    if (!anyKnown || (holdsGo && worstLevel === "good")) {
         const label = checks.length > 0 ? "preflightStatusUnknown" : "preflightStatusNoData";
         return { level: "unknown", label, cssClass: "status-unknown", checks };
     }
