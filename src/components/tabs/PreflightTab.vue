@@ -2457,6 +2457,10 @@ export default defineComponent({
             margin-inline-start: auto;
             margin-bottom: 0;
             a {
+                // Same as the location buttons: the svg icon is a block, so a flex row keeps it beside the label.
+                display: inline-flex;
+                align-items: center;
+                gap: 4px;
                 background: rgba(0, 0, 0, 0.1);
                 border: 1px solid rgba(0, 0, 0, 0.2);
                 color: inherit;
@@ -2465,9 +2469,6 @@ export default defineComponent({
                 &:hover {
                     background: rgba(0, 0, 0, 0.2);
                     color: inherit;
-                }
-                em {
-                    margin-inline-end: 4px;
                 }
             }
         }
@@ -3013,6 +3014,7 @@ export default defineComponent({
             .airspace-link {
                 display: flex;
                 align-items: center;
+                gap: 8px;
                 padding: 8px 12px;
                 background: var(--surface-200);
                 border: 1px solid var(--surface-400);
@@ -3024,12 +3026,6 @@ export default defineComponent({
 
                 &:hover {
                     background: var(--surface-300);
-                }
-
-                em {
-                    margin-inline-end: 8px;
-                    width: 16px;
-                    text-align: center;
                 }
             }
         }
@@ -3549,7 +3545,10 @@ export default defineComponent({
     }
 
     .loading-placeholder {
-        text-align: center;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
         padding: 20px;
         color: var(--surface-600);
     }
