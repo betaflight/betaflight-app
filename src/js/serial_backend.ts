@@ -138,6 +138,8 @@ let rebootLinkKept = false;
 let rejectedLinkClose: Promise<void> | null = null;
 // Goes up on each connect attempt, so a deferred start can tell that its attempt has ended.
 let connectAttemptId = 0;
+// The longest time a new attempt waits for the close of a rejected link.
+const REJECTED_LINK_CLOSE_LIMIT_MS = 2000;
 // Bytes arrived on the link since the current handshake began (reset in onOpen,
 // stamped by read_serial_adapter). The reboot stall watchdog uses it as its progress
 // signal: a link that produced ANY traffic in the last stall slice is alive and just
@@ -527,6 +529,14 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
         if (attemptId !== connectAttemptId || !connectionStore.connectingTo) {
             return;
         }
+        // A flash started while the old link closed. The flasher owns the port now, so end this
+        // attempt quietly. Do not call abortConnection: it ends the flasher's FLASHING phase.
+        if (connectionStore.connectLock || connectionStore.flashingInProgress || getConnectionState().isFlashing) {
+            removeTimeout("connectAttempt");
+            connectionStore.connectingTo = null;
+            useDevicesStore().setPickerDisabled(false);
+            return;
+        }
 
         // Set up event listeners for non-virtual connections
         if (!virtual) {
@@ -888,7 +898,17 @@ function closeRejectedLink() {
     rebootLinkKept = false;
     // The transports send their disconnect event before disconnect() resolves. beginConnect waits
     // for this promise, so the event cannot reach the listeners of a new attempt.
-    const closing: Promise<void> = serial.disconnect().then(() => {
+    // The wait has a limit, so a close that does not finish cannot block every later connect.
+    // If a slow close passes the limit, it can still stop the next attempt when it ends. The
+    // attempt after that one works.
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    const closing: Promise<void> = Promise.race([
+        serial.disconnect(),
+        new Promise<void>((resolve) => {
+            limit = setTimeout(resolve, REJECTED_LINK_CLOSE_LIMIT_MS);
+        }),
+    ]).then(() => {
+        clearTimeout(limit);
         if (rejectedLinkClose === closing) {
             rejectedLinkClose = null;
         }

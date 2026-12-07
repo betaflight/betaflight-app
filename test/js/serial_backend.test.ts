@@ -685,6 +685,42 @@ describe("serial_backend rejected handshake", () => {
         expect(serial.connect).not.toHaveBeenCalled();
     });
 
+    it("ends a waiting connect quietly when a flash starts during the close", async () => {
+        const finishClose = holdClose();
+        rejectHandshake();
+        serial.connect.mockClear();
+        dialogStore.open.mockClear();
+
+        connectDisconnect();
+        connectionStore.flashingInProgress = true; // the user pressed Flash
+        getConnectionState().beginDeviceReplacement(); // the flasher takes the port
+
+        finishClose();
+        await vi.waitFor(() => expect(connectionStore.connectingTo).toBeNull());
+        expect(serial.connect).not.toHaveBeenCalled();
+        expect(useDevicesStore().pickerDisabled).toBe(false);
+        expect(getConnectionState().isFlashing).toBe(true);
+        expect(dialogStore.open).not.toHaveBeenCalled();
+    });
+
+    it("starts a waiting connect after the limit when the close does not finish", async () => {
+        vi.useFakeTimers();
+        try {
+            holdClose(); // never finished
+            rejectHandshake();
+            serial.connect.mockClear();
+
+            connectDisconnect();
+            await vi.advanceTimersByTimeAsync(1999);
+            expect(serial.connect).not.toHaveBeenCalled();
+
+            await vi.advanceTimersByTimeAsync(1);
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("does not disconnect the transport when the open fails", () => {
         connectDisconnect();
         serialHandlers.connect({ detail: false }); // open failed -> onOpen(false) -> abortConnection
