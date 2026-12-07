@@ -7027,6 +7027,14 @@
     "osdUnitsSyncDone": {
         "message": "OSD units set to {{units}}"
     },
+    "osdUnitsSyncPending": {
+        "message": "OSD units changed to {{units}}. Save the OSD tab to write them to the flight controller",
+        "description": "Logged when the user accepts the OSD units change while the OSD tab has unsaved edits, so the units are saved with those edits"
+    },
+    "osdUnitsSyncFailed": {
+        "message": "Could not set the OSD units on the flight controller",
+        "description": "Logged when writing the osd_units setting to the flight controller fails"
+    },
     "osdSettingsSaved": {
         "message": "OSD settings saved"
     },
@@ -9014,7 +9022,7 @@
         "message": "Rain %"
     },
     "displayUnitsHelp": {
-        "message": "Units used throughout the Configurator, Flight Plan and the OSD. When connected to a flight controller whose OSD uses different units, you are asked whether to change them to match."
+        "message": "Units used throughout the Configurator, Flight Plan, the blackbox viewer and the OSD. On the OSD tab, if the flight controller's OSD uses different units, you are asked whether to change them to match."
     },
     "displayUnits": {
         "message": "Display units"

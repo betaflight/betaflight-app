@@ -43,6 +43,7 @@ const mocks = vi.hoisted(() => ({
         unitMode?: number | null;
         dirty?: boolean;
         fetchOsdConfig: ReturnType<typeof vi.fn>;
+        saveUnitMode: ReturnType<typeof vi.fn>;
     },
     // boardType 0 is any FC without a MAX7456 (e.g. MSP DisplayPort), which must still be offered the sync.
     fcStore: { config: { boardType: 0, uid: [1, 2, 3] } },
@@ -346,5 +347,19 @@ describe("OSD units sync", () => {
 
         expect(mocks.osdStore.saveUnitMode).not.toHaveBeenCalled();
         expect(mocks.osdStore.unitMode).toBe(1);
+        // Nothing was written yet, so the log says the tab's Save does it.
+        expect(mocks.gui_log).toHaveBeenCalledWith("osdUnitsSyncPending(displayUnitsMetric)");
+        expect(mocks.gui_log).not.toHaveBeenCalledWith("osdUnitsSyncDone(displayUnitsMetric)");
+    });
+
+    it("tells the user when writing the units fails", async () => {
+        mocks.osdStore.saveUnitMode.mockRejectedValue(new Error("MSP timeout"));
+        const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+        const { setOsdTabReady } = await loadModule();
+        await loadOsdTab(setOsdTabReady);
+
+        expect(mocks.gui_log).toHaveBeenCalledWith("osdUnitsSyncFailed");
+        expect(mocks.gui_log).not.toHaveBeenCalledWith("osdUnitsSyncDone(displayUnitsMetric)");
+        consoleError.mockRestore();
     });
 });

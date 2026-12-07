@@ -166,6 +166,7 @@ async function checkUnits({ force }: CheckRequest): Promise<void> {
     // Pending OSD tab edits keep the units with them, for the tab's own save.
     if (osdStore.dirty) {
         osdStore.unitMode = target;
+        gui_log(i18n.getMessage("osdUnitsSyncPending", { units: unitsLabel }));
         return;
     }
 
@@ -201,6 +202,7 @@ export async function offerOsdUnitsSync({ force = false } = {}): Promise<void> {
         await checkUnits(merge(request, { force: pendingForce }));
     } catch (error) {
         console.error("Failed to sync OSD units", error);
+        gui_log(i18n.getMessage("osdUnitsSyncFailed"));
     } finally {
         checking = false;
         const next = queued;

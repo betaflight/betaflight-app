@@ -21,6 +21,7 @@
 
 import type { RadioGroupItem, RadioGroupValue } from "@nuxt/ui";
 import { useDialogStore, type DialogListeners, type DialogProps, type DialogType } from "@/stores/dialog";
+import { i18n } from "@/js/localization";
 
 /** A dialog button handler; callers pass null or omit it when the button only closes. */
 type DialogCallback = (() => void) | null | undefined;
@@ -85,8 +86,8 @@ export function useDialog() {
             {
                 title,
                 text,
-                yesText: props.yesText || "Yes",
-                noText: props.noText || "No",
+                yesText: props.yesText || i18n.getMessage("yes"),
+                noText: props.noText || i18n.getMessage("no"),
                 ...props,
             },
             {

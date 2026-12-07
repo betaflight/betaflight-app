@@ -24,6 +24,8 @@ import { createPinia, setActivePinia } from "pinia";
 import { useDialog } from "../../src/composables/useDialog";
 import { useDialogStore } from "../../src/stores/dialog";
 
+vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => `i18n:${key}` } }));
+
 type Listener = (...args: unknown[]) => void;
 
 describe("useDialog", () => {
@@ -46,11 +48,16 @@ describe("useDialog", () => {
     });
 
     describe("openYesNo", () => {
-        it("opens YesNoDialog with default button labels", () => {
+        it("opens YesNoDialog with translated default button labels", () => {
             dialog.openYesNo("Title", "Body");
 
             expect(store.activeDialog?.type).toBe("YesNoDialog");
-            expect(store.activeDialog?.props).toEqual({ title: "Title", text: "Body", yesText: "Yes", noText: "No" });
+            expect(store.activeDialog?.props).toEqual({
+                title: "Title",
+                text: "Body",
+                yesText: "i18n:yes",
+                noText: "i18n:no",
+            });
         });
 
         it("passes custom labels and destructive through", () => {
