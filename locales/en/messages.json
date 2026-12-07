@@ -9010,7 +9010,7 @@
         "message": "Terrain nearby rises above your max flight height"
     },
     "preflightMaxFlightHeight": {
-        "message": "Max flight height",
+        "message": "Max flight height above launch",
         "description": "Planned maximum height above the launch point, compared with nearby airspace and terrain"
     },
     "preflightFeelsLike": {
