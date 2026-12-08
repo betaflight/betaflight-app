@@ -331,6 +331,27 @@ describe("serial facade — an open that has started and is given up", () => {
         expect(transport.disconnect).toHaveBeenCalledTimes(1);
     });
 
+    // The facade closes a given-up open on a transport that is no longer current. A connect to
+    // that transport during this close must not take the close's "disconnect" as its own.
+    it("does not give the close of a given-up open to a new open on the same transport", async () => {
+        const first = serial.connect(VIRTUAL);
+        serial.cancelPendingOpen();
+        serial._protocol = serial._protocols.find((p) => p.instance !== transport)!.instance;
+        const finishClose = holdClose(transport);
+        completeOpen(true); // the facade closes it; the close runs
+        await first;
+
+        const events = recordLifecycle();
+        const second = serial.connect(VIRTUAL);
+        finishClose(); // "disconnect" of the closed open
+        serial.cancelPendingOpen(); // the new open is still marked, so a cancel can close it
+        completeOpen(true);
+        events.stop();
+
+        await expect(second).resolves.toBe(false);
+        expect(events.seen).toEqual([]);
+    });
+
     it("does nothing when no open runs", async () => {
         const connected = serial.connect(VIRTUAL);
         completeOpen(true);
