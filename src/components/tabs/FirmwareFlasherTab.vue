@@ -796,6 +796,80 @@ export default defineComponent({
             }
         };
 
+        type CommitList = Awaited<ReturnType<typeof buildApi.loadCommits>>;
+
+        /**
+         * Fetches the commits of an unstable cloud build release, when expert mode shows them.
+         * @returns undefined when the commit list is not shown; else the commits (null when the
+         *   build server has none)
+         */
+        const fetchCommitsToShow = async (detail: TargetDetail): Promise<CommitList | undefined> => {
+            if (detail.cloudBuild !== true || !state.expertMode || detail.releaseType !== "Unstable") {
+                return undefined;
+            }
+            return buildApi.loadCommits(detail.release);
+        };
+
+        /**
+         * Shows a target detail and what came with it. It writes all the state at once, after all
+         * the fetches, so that a result for a selection that changed writes nothing.
+         * @param detail - the target detail; nothing when there is none
+         * @param commits - from fetchCommitsToShow()
+         */
+        const applyTargetDetail = (detail: TargetDetail | null | undefined, commits?: CommitList) => {
+            if (!detail) {
+                enableLoadRemoteFileButton(false);
+                return;
+            }
+
+            state.targetDetail = detail;
+
+            if (detail.cloudBuild === true) {
+                if (commits !== undefined) {
+                    if (commits) {
+                        state.commitOptions = commits.map((commit: { message: string; sha: string }) => ({
+                            label: commit.message.split("\n")[0],
+                            value: commit.sha,
+                        }));
+                    }
+                    state.commitSelectionVisible = true;
+                } else {
+                    state.commitSelectionVisible = false;
+                }
+                state.expertOptionsVisible = state.expertMode;
+                // Reset core build mode when switching to a new cloud build target
+                state.coreBuildMode = false;
+            }
+
+            if (detail.configuration && !state.isConfigLocal) {
+                setBoardConfig(detail.configuration);
+            }
+
+            enableLoadRemoteFileButton(true);
+            enableLoadFileButton(true);
+            showReleaseNotes(detail);
+        };
+
+        /** Fetches the target detail of a release, and the commits that come with it. */
+        const fetchTarget = async (target: string, releaseStr: string) => {
+            const detail = await buildApi.loadTarget(target, releaseStr);
+            const commits = detail ? await fetchCommitsToShow(detail) : undefined;
+            return { detail, commits };
+        };
+
+        /** Fetches the build options of a release: those of the build key when it has them. */
+        const fetchBuildOptions = async (releaseStr: string) => {
+            // validateBuildKey() already requires a 32-character key; the local check narrows it.
+            const buildKey = cloudBuild.state.cloudBuildKey;
+            if (buildKey && validateBuildKey()) {
+                const options = await buildApi.loadOptionsByBuildKey(releaseStr, buildKey);
+                if (options) {
+                    return options;
+                }
+            }
+            return buildApi.loadOptions(releaseStr);
+        };
+
         const selectFirmware = async (release: string | FirmwareVersionOption | undefined) => {
             // Extract release string from object if needed
             const releaseStr = typeof release === "string" ? release : release?.release;
@@ -811,106 +885,46 @@ export default defineComponent({
             }
 
             const target = boardSelection.state.selectedBoard;
-            // The selection can change during each fetch below (another board, another version).
-            // A result for a board or version that is no longer selected must not replace the
-            // state of the selected one.
-            const stillSelected = () =>
-                boardSelection.state.selectedBoard === target &&
-                boardSelection.state.selectedFirmwareVersion === releaseStr;
-
-            const loadCommitsForUnstableRelease = async (detail: TargetDetail) => {
-                const commits = await buildApi.loadCommits(detail.release);
-                if (!stillSelected()) {
-                    return;
-                }
-                if (commits) {
-                    state.commitOptions = commits.map((commit: { message: string; sha: string }) => ({
-                        label: commit.message.split("\n")[0],
-                        value: commit.sha,
-                    }));
-                }
-                state.commitSelectionVisible = true;
-            };
-
-            const handleCloudBuildConfiguration = async (detail: TargetDetail) => {
-                const expertMode = state.expertMode;
-                if (expertMode && detail.releaseType === "Unstable") {
-                    await loadCommitsForUnstableRelease(detail);
-                } else {
-                    state.commitSelectionVisible = false;
-                }
-
-                state.expertOptionsVisible = expertMode;
-                // Reset core build mode when switching to a new cloud build target
-                state.coreBuildMode = false;
-            };
-
-            const loadTargetDetail = async (detail: TargetDetail | null | undefined) => {
-                if (!detail) {
-                    enableLoadRemoteFileButton(false);
-                    return;
-                }
-
-                state.targetDetail = detail;
-
-                if (detail.cloudBuild === true) {
-                    await handleCloudBuildConfiguration(detail);
-                }
-
-                if (detail.configuration && !state.isConfigLocal) {
-                    setBoardConfig(detail.configuration);
-                }
-
-                enableLoadRemoteFileButton(true);
-                enableLoadFileButton(true);
-            };
 
             // With no board or release there is nothing to ask the build server for. The requests
             // used to go out anyway, as ".../undefined", and their 404s ended in the same state.
             if (!target || !releaseStr) {
-                await loadTargetDetail(null);
+                applyTargetDetail(null);
                 return;
             }
 
-            try {
-                const targetDetail = await buildApi.loadTarget(target, releaseStr);
-                if (!stillSelected()) {
-                    return;
-                }
-                await loadTargetDetail(targetDetail);
+            // The selection can change during each fetch below (another board, another version).
+            // A result for a board or version that is no longer selected must not replace the
+            // state of the selected one, so each fetch is followed by this check, and the state
+            // is written only after it.
+            const stillSelected = () =>
+                boardSelection.state.selectedBoard === target &&
+                boardSelection.state.selectedFirmwareVersion === releaseStr;
 
-                // Show release notes after loading target detail
-                if (targetDetail) {
-                    showReleaseNotes(targetDetail);
-                }
+            let fetched: Awaited<ReturnType<typeof fetchTarget>>;
+            try {
+                fetched = await fetchTarget(target, releaseStr);
             } catch (error) {
                 console.error("Failed to load target:", error);
-                loadFailed();
-                updateTargetQualification(null);
+                // A failure for a board or version that is no longer selected is not shown.
+                if (stillSelected()) {
+                    loadFailed();
+                    updateTargetQualification(null);
+                }
                 return;
             }
+            if (!stillSelected()) {
+                return;
+            }
+            applyTargetDetail(fetched.detail, fetched.commits);
 
             try {
-                // validateBuildKey() already requires a 32-character key; the local check narrows it.
-                const buildKey = cloudBuild.state.cloudBuildKey;
-                if (buildKey && validateBuildKey()) {
-                    const options = await buildApi.loadOptionsByBuildKey(releaseStr, buildKey);
-                    if (!stillSelected()) {
-                        return;
-                    }
-                    if (options) {
-                        buildOptions(options);
-                        return;
-                    }
+                const options = await fetchBuildOptions(releaseStr);
+                if (stillSelected()) {
+                    buildOptions(options);
                 }
-                const options = await buildApi.loadOptions(releaseStr);
-                if (!stillSelected()) {
-                    return;
-                }
-                buildOptions(options);
             } catch (error) {
                 console.error("Failed to load build options:", error);
-                return;
             }
         };
 
