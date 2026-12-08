@@ -678,7 +678,8 @@ function setConnectionTimeout() {
     // that opened but never answers MSP belongs to a still-booting FC. The normal 10s
     // wait would eat the remaining reboot window (the loop skips ticks while a
     // connection is open) and its FAILED/connectDisconnect path would end the window.
-    const duringRebootLoop = rebootReconnectTimerId !== false;
+    // With Auto-Connect off or in the flasher tab the loop does not retry: use the normal path.
+    const duringRebootLoop = rebootReconnectTimerId !== false && rebootReconnectAllowed();
 
     // disconnect after the timeout with error if we don't get IDENT data
     addTimeout(
@@ -690,7 +691,7 @@ function setConnectionTimeout() {
 
             // Re-check the loop live: it may have ended (or been cancelled) while we
             // stalled, in which case the normal failure path below owns the teardown.
-            if (rebootReconnectTimerId !== false) {
+            if (rebootReconnectTimerId !== false && rebootReconnectAllowed()) {
                 // Progress-based deadline: bytes in the last stall slice mean the FC is
                 // answering, just slowly (BLE bridges chunk MSP into small GATT frames) —
                 // grant another slice rather than restart the handshake. Only a silent

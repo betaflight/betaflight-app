@@ -253,6 +253,7 @@ Object.defineProperty(connectionStore, "connectLock", {
     get: () => getConnectionManager().busy.value,
 });
 import { useNavigationStore } from "../../src/stores/navigation";
+import { gui_log } from "../../src/js/gui_log";
 import { useConnectionStore } from "../../src/stores/connection";
 
 // Reset all mock state and bring the module to a known DISCONNECTED state
@@ -1446,6 +1447,32 @@ describe("connection_session rejected handshake inside the reboot loop", () => {
 
             expect(getConnectionState().isReconnecting).toBe(false);
             expect(infoDialogCount()).toBe(1);
+        } finally {
+            vi.advanceTimersByTime(30000); // drain the window
+            vi.useRealTimers();
+        }
+    });
+
+    it("reports a stalled user handshake when the loop does not retry (Auto-Connect off)", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = false;
+            establishConnection();
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
+            timers.addTimeout.mockClear();
+            vi.mocked(gui_log).mockClear();
+
+            connectDisconnect(); // the user presses Connect inside the reboot window
+            serialHandlers.connect({ detail: true }); // the port opens, the FC does not answer MSP
+
+            const stall = timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").at(-1);
+            expect(stall).toBeDefined();
+            (stall![1] as () => void)();
+
+            expect(gui_log).toHaveBeenCalledWith("noConfigurationReceived");
+            expect(getConnectionState().isReconnecting).toBe(false);
         } finally {
             vi.advanceTimersByTime(30000); // drain the window
             vi.useRealTimers();
