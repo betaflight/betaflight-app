@@ -342,28 +342,7 @@ class WebBluetooth extends SerialTransport {
         const closeRequests = this.closeRequestCount;
         const cancelled = () => this.openCanceled || this.closeRequestCount !== closeRequests;
 
-        let tries = 1;
-        let setup = await this.setUpLink();
-
-        // gatt.disconnect() returns before the OS drops the link. An open soon after a close can
-        // use the old link, and its setup fails when that link drops. Try again after a delay.
-        while (
-            setup !== true &&
-            tries < MAX_SETUP_TRIES &&
-            !replaced() &&
-            !cancelled() &&
-            this.closedWithin(REOPEN_WINDOW_MS)
-        ) {
-            console.log(`${this.logHead} Setup failed soon after the last close. Trying again.`);
-            this.abandonSetup();
-            // Each try waits for the try before it, so the awaits in this loop are sequential.
-            await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_DELAY_MS)); // NOSONAR typescript:S9382
-            if (replaced() || cancelled() || !this.device) {
-                break;
-            }
-            tries++;
-            setup = await this.setUpLink(); // NOSONAR typescript:S9382
-        }
+        const setup = await this.setUpWithRetries(replaced, cancelled);
 
         if (replaced()) {
             return this.endReplacedOpen(device);
@@ -424,6 +403,38 @@ class WebBluetooth extends SerialTransport {
             console.log(`${this.logHead} Failed to open bluetooth port`);
             this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: false }));
         }
+    }
+
+    /**
+     * Sets up the link. gatt.disconnect() returns before the OS drops the link. An open soon
+     * after a close can use the old link, and its setup fails when that link drops. So a setup
+     * that fails soon after a close is tried again after a delay.
+     * @param replaced - true when a newer open replaced this open
+     * @param cancelled - true when a close or a cancel came during this open
+     * @returns true when the setup is complete and the link is up; otherwise the last failure
+     */
+    private async setUpWithRetries(replaced: () => boolean, cancelled: () => boolean): Promise<unknown> {
+        let tries = 1;
+        let setup = await this.setUpLink();
+
+        while (
+            setup !== true &&
+            tries < MAX_SETUP_TRIES &&
+            !replaced() &&
+            !cancelled() &&
+            this.closedWithin(REOPEN_WINDOW_MS)
+        ) {
+            console.log(`${this.logHead} Setup failed soon after the last close. Trying again.`);
+            this.abandonSetup();
+            // Each try waits for the try before it, so the awaits in this loop are sequential.
+            await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_DELAY_MS)); // NOSONAR typescript:S9382
+            if (replaced() || cancelled() || !this.device) {
+                break;
+            }
+            tries++;
+            setup = await this.setUpLink(); // NOSONAR typescript:S9382
+        }
+        return setup;
     }
 
     /**

@@ -531,7 +531,7 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
             expect(bt.connected).toBe(true);
             expect(bt.openRequested).toBe(false);
             expect(bt.readCharacteristic).toBe(ffe1);
-            expect(device.gatt.disconnect.mock.calls.length).toBe(linkDrops);
+            expect(device.gatt.disconnect.mock.calls).toHaveLength(linkDrops);
         });
 
         it("does not close a newer open after a cancelled open that came up", async () => {
@@ -555,7 +555,7 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
 
             expect(results).toEqual([true, true]);
             expect(bt.connected).toBe(true);
-            expect(device.gatt.disconnect.mock.calls.length).toBe(linkDrops);
+            expect(device.gatt.disconnect.mock.calls).toHaveLength(linkDrops);
         });
 
         it("tries again when the old link drops during the setup", async () => {
