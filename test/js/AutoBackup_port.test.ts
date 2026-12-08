@@ -104,7 +104,8 @@ describe("AutoBackup.execute port routing", () => {
         const callback = vi.fn();
         AutoBackup.callback = callback;
 
-        AutoBackup.handleConnect(false as unknown as Event);
+        // The event that serial.connect dispatches when the port does not open.
+        AutoBackup.handleConnect(new CustomEvent("connect", { detail: false }));
 
         expect(callback).toHaveBeenCalledWith(false);
         expect(guiLog).toHaveBeenCalledWith("serialPortOpenFail");

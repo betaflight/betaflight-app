@@ -248,6 +248,25 @@ class STM32Protocol {
         }
     }
 
+    /**
+     * Asks the user for the WebUSB permission of the DFU device. On a grant the DFU device
+     * continues the flash under its lease (addedDevice → detectedUsbDevice → startFlashing).
+     * The automatic request and the fallback dialog of the flasher tab both use it.
+     * @returns true when the permission is granted, false when it is not (no device picked)
+     */
+    async grantDfuPermission(): Promise<boolean> {
+        const device = await getDfuProtocol().requestPermission();
+        if (!device) {
+            return false;
+        }
+        // The board is already attached, so a grant fires no connect event. Only WebUSB needs
+        // this dispatch: the Android Capacitor adapter emits addedDevice from requestPermission().
+        if (!getDfuProtocol().transport?.emitsAddedDeviceOnPermissionGrant) {
+            getDfuProtocol().dispatchEvent(new CustomEvent("addedDevice", { detail: device }));
+        }
+        return true;
+    }
+
     // The rebooted board is in DFU but was never authorised for WebUSB: ask for it.
     private async requestDfuPermission(): Promise<void> {
         // Device not previously authorized via WebUSB.
@@ -258,14 +277,7 @@ class STM32Protocol {
         // The flash keeps its lease while the user grants the permission: the DFU device then
         // continues it (detectedUsbDevice), and a cancel ends it (handleError).
 
-        const device = await getDfuProtocol().requestPermission();
-        if (device) {
-            // Only WebUSB needs a manual dispatch here. The Android
-            // Capacitor adapter already emits addedDevice from
-            // requestPermission().
-            if (!getDfuProtocol().transport?.emitsAddedDeviceOnPermissionGrant) {
-                getDfuProtocol().dispatchEvent(new CustomEvent("addedDevice", { detail: device }));
-            }
+        if (await this.grantDfuPermission()) {
             return;
         }
 

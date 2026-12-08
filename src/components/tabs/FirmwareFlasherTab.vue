@@ -167,7 +167,7 @@ import BuildApi from "../../js/BuildApi";
 import { hasCustomDefaultsArea } from "../../js/ConfigInserter";
 import { getTracking } from "../../js/Analytics";
 import DeviceHandler from "../../js/device_handler";
-import { getDfuProtocol, getPlatformOptions } from "../../js/platform";
+import { getPlatformOptions } from "../../js/platform";
 import { useDevicesStore } from "../../stores/devices";
 import { gui_log } from "../../js/gui_log";
 import semver from "semver";
@@ -1146,11 +1146,10 @@ export default defineComponent({
                 $t("stm32DfuPermissionRequired"),
                 async () => {
                     try {
-                        const device = await getDfuProtocol().requestPermission();
-                        if (!device) {
+                        // A grant continues the flash: addedDevice → detectedUsbDevice → startFlashing.
+                        if (!(await STM32.grantDfuPermission())) {
                             onCancel();
                         }
-                        // handleNewDevice → addedDevice → detectedUsbDevice → startFlashing
                     } catch (e) {
                         console.error(`${logHead} DFU permission request failed:`, e);
                         onCancel();
