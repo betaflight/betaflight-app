@@ -866,6 +866,41 @@ describe("connection_session BLE Save-and-Reboot reconnect", () => {
         }
     });
 
+    it("closes the kept BLE link when the user connects to another device in the window", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            serial.connected = true; // the GATT session stays open through the reboot
+
+            reinitializeConnection();
+            vi.advanceTimersByTime(1500); // the flush: app-level reset, the link is kept
+            serial.connect.mockClear();
+            serial.disconnect.mockClear();
+
+            // Before the next tick, the user picks a USB device and connects to it.
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            connectDisconnect();
+
+            expect(serial.disconnect).toHaveBeenCalledTimes(1);
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+            expect(serial.disconnect.mock.invocationCallOrder[0]).toBeLessThan(
+                serial.connect.mock.invocationCallOrder[0],
+            );
+            expect(serial.connect).toHaveBeenLastCalledWith(
+                { type: "serial", id: "/dev/ttyACM0" },
+                expect.anything(),
+                undefined,
+            );
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            expect(getConnectionState().intentionalDisconnect).toBe(false); // the close mark is consumed
+        } finally {
+            vi.advanceTimersByTime(30000); // drain
+            vi.useRealTimers();
+        }
+    });
+
     it("forces connectionValid false on reboot so the dialog waits for a real reconnect", () => {
         const connectionStore = useConnectionStore();
         vi.useFakeTimers();

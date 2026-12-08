@@ -116,6 +116,19 @@ describe("loopback mock FC", () => {
         expect(codes.slice(0, handshake.length)).toEqual(handshake);
     });
 
+    it("finishes a disconnect when the FC does not answer the arming release", async () => {
+        connectDisconnect();
+        await vi.waitFor(() => expect(useConnectionStore().connectionValid).toBe(true), { timeout: 2000 });
+        expect(useFlightControllerStore().config.armingDisabled).toBe(true); // set by the handshake
+
+        // The FC stops answering MSP_SET_ARMING_DISABLED. The release ends after its retries.
+        loopback().overrides.set(MSPCodes.MSP_SET_ARMING_DISABLED, () => null);
+        connectDisconnect();
+
+        await vi.waitFor(() => expect(serial.connected).toBe(false), { timeout: 3 * MSP.TIMEOUT + 2000 });
+        expect(useDevicesStore().pickerDisabled).toBe(false);
+    }, 10000);
+
     it("aborts the handshake when the FC reports an API version it cannot parse", async () => {
         loopback().overrides.set(MSPCodes.MSP_API_VERSION, () => []);
 

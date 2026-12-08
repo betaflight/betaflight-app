@@ -510,6 +510,21 @@ function canStartConnectionAction(address: ResolvedAddress | null): address is C
  */
 function beginConnect(address: ConnectableAddress, automatic: boolean) {
     const connectionStore = useConnectionStore();
+    // The user connects to another device while a reboot waits for its own device: the user
+    // ends the reboot, as a user disconnect does. Else the reboot cycle acts on the new link (at
+    // the flush it drops or resets the link that it takes for the rebooted one), and the new
+    // connect inherits the reboot phase and the tab that a save was going to open. A BLE link kept
+    // through the reboot is closed here: serial.connect changes the transport without closing the
+    // old one. Its close mark is consumed below.
+    const state = getConnectionState();
+    if (!automatic && state.isRebootWindowOpen && !sameAddress(address, state.rebootTarget?.address ?? null)) {
+        stopRebootReconnect();
+        releaseKeptRebootLink();
+        closeRebootDialog();
+        state.concludeReboot(false);
+        dropTabAfterReconnect();
+    }
+
     // Finish the teardown of the old link first, as if its close had already ended. The mark
     // means that we started a close and its "disconnect" event did not reach onClosed yet:
     // - the close is still running, and serial.connect drops its event (the close is replaced);
@@ -519,18 +534,6 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // listeners, so that onClosed does not see the new attempt.
     if (getConnectionState().intentionalDisconnect) {
         onClosed(true);
-    }
-
-    // The user connects to another device while a reboot waits for its own device: the user
-    // ends the reboot, as a user disconnect does. Else the reboot cycle acts on the new link (at
-    // the flush it drops or resets the link that it takes for the rebooted one), and the new
-    // connect inherits the reboot phase and the tab that a save was going to open.
-    const state = getConnectionState();
-    if (!automatic && state.isRebootWindowOpen && !sameAddress(address, state.rebootTarget?.address ?? null)) {
-        stopRebootReconnect();
-        closeRebootDialog();
-        state.concludeReboot(false);
-        dropTabAfterReconnect();
     }
 
     const lease = holdSessionLease();

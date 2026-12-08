@@ -801,22 +801,28 @@ class MspHelper {
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
 
-        MSP.send_message(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), false, () => {
-            if (target.armingDisabled) {
-                gui_log(i18n.getMessage("armingDisabled"));
-            } else {
-                gui_log(i18n.getMessage("armingEnabled"));
-                gui_log(
-                    i18n.getMessage(
-                        target.runawayTakeoffPreventionDisabled
-                            ? "runawayTakeoffPreventionDisabled"
-                            : "runawayTakeoffPreventionEnabled",
-                    ),
-                );
-            }
-
-            onCompleteCallback?.();
-        });
+        // The request always ends: after its retries it fails, and the caller continues. A legacy
+        // request does not call back on a timeout, so a disconnect from a FC that does not answer
+        // waited for ever. notifyTimeout is off: one lost request does not drop the link.
+        MSP.promise(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), {
+            notifyTimeout: false,
+        })
+            .then(() => {
+                if (target.armingDisabled) {
+                    gui_log(i18n.getMessage("armingDisabled"));
+                } else {
+                    gui_log(i18n.getMessage("armingEnabled"));
+                    gui_log(
+                        i18n.getMessage(
+                            target.runawayTakeoffPreventionDisabled
+                                ? "runawayTakeoffPreventionDisabled"
+                                : "runawayTakeoffPreventionEnabled",
+                        ),
+                    );
+                }
+            })
+            .catch((error: unknown) => console.warn("MSP_SET_ARMING_DISABLED got no answer:", error))
+            .finally(() => onCompleteCallback?.());
     }
 
     loadSerialConfig(callback?: () => void) {
