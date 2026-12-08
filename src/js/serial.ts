@@ -212,9 +212,8 @@ class Serial extends EventTarget {
      * (SerialTransport.trackClose) opens only after they end, so no event of its next link is
      * dropped. VirtualSerial closes at once and is never marked.
      */
-    _supersedeClose(): void {
-        const protocol = this._protocol;
-        if (protocol?.closing) {
+    _supersedeClose(protocol: SerialProtocol | null | undefined): void {
+        if (protocol?.closing && !this._replacedCloses.has(protocol)) {
             this._replacedCloses.add(protocol);
             // Also when more closes follow: the transport ends the mark when all have ended.
             protocol.whenClosed(() => this._replacedCloses.delete(protocol));
@@ -265,7 +264,8 @@ class Serial extends EventTarget {
      */
     _settleByEvent(instance: SerialProtocol, event: Event): boolean {
         const open = this._opens.get(instance);
-        if (!open) {
+        // The "disconnect" of a close that this open replaced is about the old link, not the open.
+        if (!open || (event.type === "disconnect" && this._replacedCloses.has(instance))) {
             return false;
         }
         const opened = event.type === "connect" && Boolean((event as CustomEvent<unknown>).detail);
@@ -373,8 +373,11 @@ class Serial extends EventTarget {
         let open: OpenRecord | undefined;
         try {
             // The transport waits for its own close before it opens. Drop the events of that close.
-            this._supersedeClose();
+            // The transport of the new link can also still close (the facade closes a given-up
+            // open on a transport that is no longer current).
+            this._supersedeClose(this._protocol);
             this._protocol = this.selectProtocol(address);
+            this._supersedeClose(this._protocol);
             const protocol = this._protocol;
             const running = protocol ? this._opens.get(protocol) : undefined;
             if (protocol && running?.abandoned) {

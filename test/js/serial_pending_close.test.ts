@@ -313,6 +313,24 @@ describe("serial facade — an open that has started and is given up", () => {
         await expect(next).resolves.toBe(true);
     });
 
+    // The open waits for the close of the old link. That close sends "disconnect", which is about
+    // the old link: the open must stay marked, so that a cancel later still closes it.
+    it("closes a given-up open that waited for the close of the old link", async () => {
+        vi.mocked(transport.disconnect).mockRestore();
+        const finishClose = holdClose(transport);
+        const closed = serial.disconnect();
+        const first = serial.connect(VIRTUAL);
+
+        finishClose(); // "disconnect" of the old link
+        await closed;
+        vi.spyOn(transport, "disconnect").mockClear().mockResolvedValue(true); // count from here
+        serial.cancelPendingOpen(); // the attempt watchdog gives the open up
+        completeOpen(true);
+
+        await expect(first).resolves.toBe(false);
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+    });
+
     it("does nothing when no open runs", async () => {
         const connected = serial.connect(VIRTUAL);
         completeOpen(true);
