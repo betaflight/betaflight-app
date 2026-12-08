@@ -513,6 +513,51 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
             expect(ffe1.startNotifications).toHaveBeenCalledTimes(2);
         });
 
+        it("does not change a newer open when it wakes after a cancel", async () => {
+            const { bt, results, ffe1, device } = await connectedThenClosed();
+            ffe1.startNotifications.mockRejectedValueOnce(GATT_ERROR);
+
+            const replacedOpen = bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
+            await vi.advanceTimersByTimeAsync(100);
+            // serial_backend gives up on the attempt, and the user presses Connect again at once.
+            bt.cancelWaitingOpens();
+            await bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
+            const linkDrops = device.gatt.disconnect.mock.calls.length;
+
+            await vi.advanceTimersByTimeAsync(1000);
+
+            await expect(replacedOpen).resolves.toBe(false);
+            expect(results).toEqual([true, true]);
+            expect(bt.connected).toBe(true);
+            expect(bt.openRequested).toBe(false);
+            expect(bt.readCharacteristic).toBe(ffe1);
+            expect(device.gatt.disconnect.mock.calls.length).toBe(linkDrops);
+        });
+
+        it("does not close a newer open after a cancelled open that came up", async () => {
+            const { bt, results, ffe1, device } = await connectedThenClosed();
+            let finishSetup!: () => void;
+            ffe1.startNotifications.mockImplementationOnce(
+                () => new Promise<undefined>((resolve) => (finishSetup = () => resolve(undefined))),
+            );
+
+            const cancelledOpen = bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
+            await vi.advanceTimersByTimeAsync(0);
+            bt.cancelWaitingOpens();
+            finishSetup();
+            // The cancelled open came up. It closes its link after 150 ms.
+            await vi.advanceTimersByTimeAsync(0);
+            await cancelledOpen;
+            await bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
+            const linkDrops = device.gatt.disconnect.mock.calls.length;
+
+            await vi.advanceTimersByTimeAsync(200);
+
+            expect(results).toEqual([true, true]);
+            expect(bt.connected).toBe(true);
+            expect(device.gatt.disconnect.mock.calls.length).toBe(linkDrops);
+        });
+
         it("tries again when the old link drops during the setup", async () => {
             const { bt, results, ffe1, device } = await connectedThenClosed();
             // Real listeners, so that the drop reaches each listener that is attached.

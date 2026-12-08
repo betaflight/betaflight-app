@@ -25,7 +25,7 @@ import { bluetoothDevices, pickCharacteristics, type BluetoothDeviceProfile } fr
 import type { SerialConnectOptions, SerialPayload } from "../serial";
 import { SerialTransport } from "./SerialTransport";
 
-/** An open within this time after a close tries again when its setup fails (see connect()). */
+/** A setup that fails within this time after a close is tried again (see connect()). */
 const REOPEN_WINDOW_MS = 5000;
 /** The delay before each new try. */
 const REOPEN_RETRY_DELAY_MS = 500;
@@ -104,6 +104,8 @@ export interface WebBluetoothSendResult {
 class WebBluetooth extends SerialTransport {
     openRequested: boolean;
     openCanceled: boolean;
+    /** Counts the opens. An open whose number is not the last one was replaced. */
+    private openGeneration = 0;
     closeRequested: boolean;
     transmitting: boolean;
     // Never written by this transport; kept for parity with the other protocols.
@@ -313,15 +315,26 @@ class WebBluetooth extends SerialTransport {
     }
 
     async connect(path: string, options: SerialConnectOptions): Promise<boolean | void> {
+        // A newer open replaces this one. This open then stops, and does not change the state of
+        // the newer open or send an event that its caller would get.
+        const generation = ++this.openGeneration;
+        const replaced = () => generation !== this.openGeneration;
+
         if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
+        if (replaced()) {
             return false;
         }
 
         this.openRequested = true;
+        // A cancel of a replaced open does not apply to this open.
+        this.openCanceled = false;
         this.closeRequested = false;
 
         // An unknown path throws here, and serial.connect() logs the rejection.
-        this.device = this.devices.find((device) => device.path === path)!.port;
+        const device = this.devices.find((listed) => listed.path === path)!.port;
+        this.device = device;
 
         console.log(`${this.logHead} Opening connection with ID: ${path}, Baud: ${options.baudRate}`);
 
@@ -334,15 +347,26 @@ class WebBluetooth extends SerialTransport {
 
         // gatt.disconnect() returns before the OS drops the link. An open soon after a close can
         // use the old link, and its setup fails when that link drops. Try again after a delay.
-        while (setup !== true && tries < MAX_SETUP_TRIES && !cancelled() && this.closedWithin(REOPEN_WINDOW_MS)) {
+        while (
+            setup !== true &&
+            tries < MAX_SETUP_TRIES &&
+            !replaced() &&
+            !cancelled() &&
+            this.closedWithin(REOPEN_WINDOW_MS)
+        ) {
             console.log(`${this.logHead} Setup failed soon after the last close. Trying again.`);
             this.abandonSetup();
-            await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_DELAY_MS));
-            if (cancelled() || !this.device) {
+            // Each try waits for the try before it, so the awaits in this loop are sequential.
+            await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_DELAY_MS)); // NOSONAR typescript:S9382
+            if (replaced() || cancelled() || !this.device) {
                 break;
             }
             tries++;
-            setup = await this.setUpLink();
+            setup = await this.setUpLink(); // NOSONAR typescript:S9382
+        }
+
+        if (replaced()) {
+            return this.endReplacedOpen(device);
         }
 
         const connectionInfo = setup === true;
@@ -379,6 +403,10 @@ class WebBluetooth extends SerialTransport {
             console.log(`${this.logHead} Connection opened with ID: ${path}, but request was canceled, disconnecting`);
             // some bluetooth dongles/dongle drivers really doesn't like to be closed instantly, adding a small delay
             setTimeout(() => {
+                if (replaced()) {
+                    this.endReplacedOpen(device);
+                    return;
+                }
                 this.openRequested = false;
                 this.openCanceled = false;
                 // disconnect() takes no callback, so this used to pass one that never ran and the
@@ -399,11 +427,28 @@ class WebBluetooth extends SerialTransport {
     }
 
     /**
+     * Ends an open that a newer open replaced. The shared state belongs to the newer open, so do
+     * not change it. Drop the link of this open only when the newer open uses another device.
+     * @param device - the device of the replaced open
+     * @returns false, the result of the replaced open
+     */
+    private endReplacedOpen(device: BleDevice): false {
+        console.log(`${this.logHead} A newer open replaced this open`);
+        if (device !== this.device) {
+            device.removeEventListener("gattserverdisconnected", this.handleDisconnect);
+            if (device.gatt?.connected) {
+                device.gatt.disconnect();
+            }
+        }
+        return false;
+    }
+
+    /**
      * Connects to the GATT server and sets up the service, the characteristics and the
      * notifications of this.device.
      * @returns true when the setup is complete and the link is up; otherwise the failure
      */
-    private async setUpLink(): Promise<true | unknown> {
+    private async setUpLink(): Promise<unknown> {
         const device = this.device!;
 
         let failure: unknown = new Error("GATT link is down");
