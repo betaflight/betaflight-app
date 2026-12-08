@@ -267,6 +267,52 @@ describe("serial facade — an open that has started and is given up", () => {
         expect(events.seen).toEqual(["connect"]);
     });
 
+    // The reboot loop starts a new retry about 1 s after it gives one up.
+    it("refuses a new open on the transport while one that was given up runs, and closes the old one", async () => {
+        const first = serial.connect(VIRTUAL);
+        const completeFirst = completeOpen;
+        serial.cancelPendingOpen();
+
+        const events = recordLifecycle();
+        await expect(serial.connect(VIRTUAL)).resolves.toBe(false);
+        expect(events.seen).toEqual(["connect"]); // the refusal: "connect" false
+        expect(transport.connect).toHaveBeenCalledTimes(1);
+
+        completeFirst(true); // the old open completes late
+        events.stop();
+        await expect(first).resolves.toBe(false);
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+        expect(events.seen).toEqual(["connect"]); // its own event was dropped
+
+        const third = serial.connect(VIRTUAL); // the transport is free again
+        completeOpen(true);
+        await expect(third).resolves.toBe(true);
+    });
+
+    it("closes an open that was given up also when another transport is current now", async () => {
+        const first = serial.connect(VIRTUAL);
+        serial.cancelPendingOpen();
+        serial._protocol = serial._protocols.find((p) => p.instance !== transport)!.instance;
+
+        completeOpen(true);
+        await first;
+
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    // A failed WebSocket open sends only "disconnect", and connect() returns no value.
+    it("settles an open at its disconnect event, so that a later cancel does not block the transport", async () => {
+        vi.mocked(transport.connect).mockImplementationOnce(async () => undefined);
+        await serial.connect(VIRTUAL);
+        transport.dispatchEvent(new CustomEvent("disconnect", { detail: false }));
+
+        serial.cancelPendingOpen();
+        const next = serial.connect(VIRTUAL);
+        completeOpen(true);
+
+        await expect(next).resolves.toBe(true);
+    });
+
     it("does nothing when no open runs", async () => {
         const connected = serial.connect(VIRTUAL);
         completeOpen(true);
