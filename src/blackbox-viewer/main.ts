@@ -426,6 +426,36 @@ export function bootstrapViewer(): () => void {
         }
     }
 
+    /**
+     * True when every workspace's pitot[0] bounds in memory match the ones just saved.
+     * PrefStorage.set() swallows quota errors, so the migration verifies its write by
+     * reading back rather than trusting set(); a mismatch means the write failed and the
+     * migration should run again on the next startup.
+     */
+    function workspacesMatch(inMemory: WorkspaceList, saved: WorkspaceList | undefined): boolean {
+        if (!saved || saved.length !== inMemory.length) {
+            return false;
+        }
+        for (let i = 0; i < inMemory.length; i++) {
+            const a = inMemory[i]?.graphConfig?.flatMap((panel) => panel.fields ?? []) ?? [];
+            const b = saved[i]?.graphConfig?.flatMap((panel) => panel.fields ?? []) ?? [];
+            if (a.length !== b.length) {
+                return false;
+            }
+            for (let j = 0; j < a.length; j++) {
+                if (a[j]?.name !== "pitot[0]") {
+                    continue;
+                }
+                const ma = a[j]?.curve?.MinMax;
+                const mb = b[j]?.curve?.MinMax;
+                if (ma?.min !== mb?.min || ma?.max !== mb?.max) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     // Store to local cache and update Workspace Selector control
     function onSwitchWorkspace(newWorkspaces: WorkspaceList, newActiveId: number) {
         prefs.set("activeWorkspace", newActiveId);
@@ -747,32 +777,37 @@ export function bootstrapViewer(): () => void {
         // syncChartUnits() rescales everything to the current units, and remember that so later
         // startups do not convert them again.
         prefs.get(PITOT_BOUNDS_MIGRATED_PREF, function (migrated) {
-            if (migrated) {
-                return;
+            if (migrated) return;
+
+            if (chartUnits.speedUnits !== 1) {
+                rescaleGraphBounds(
+                    [
+                        activeGraphConfig.getGraphs(),
+                        graphStore.graphConfig,
+                        graphStore.lastGraphConfig,
+                        ...workspaceStore.workspaceGraphConfigs.map((w) => w?.graphConfig),
+                    ],
+                    { ...chartUnits, speedUnits: 1 },
+                    chartUnits,
+                    PITOT_ONLY,
+                );
             }
-            try {
-                if (chartUnits.speedUnits !== 1) {
-                    rescaleGraphBounds(
-                        [
-                            activeGraphConfig.getGraphs(),
-                            graphStore.graphConfig,
-                            graphStore.lastGraphConfig,
-                            ...workspaceStore.workspaceGraphConfigs.map((workspace) => workspace?.graphConfig),
-                        ],
-                        { ...chartUnits, speedUnits: 1 },
-                        chartUnits,
-                        PITOT_ONLY,
-                    );
-                }
-                // Persist the migrated bounds; otherwise the next startup reads the old ones again.
-                prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
-                if (graphStore.graphConfig) {
-                    prefs.set("graphConfig", graphStore.graphConfig);
+
+            // Persist and verify. PrefStorage.set() swallows quota errors, so read back and
+            // only mark the migration done when the saved bounds really hold the migrated
+            // values. A failed write leaves the flag unset, so the next startup retries.
+            prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
+            if (graphStore.graphConfig) {
+                prefs.set("graphConfig", graphStore.graphConfig);
+            }
+
+            prefs.get("workspaceGraphConfigs", function (saved) {
+                const savedWorkspaces = saved as WorkspaceList | undefined;
+                if (!workspacesMatch(workspaceStore.workspaceGraphConfigs, savedWorkspaces)) {
+                    return; // write failed or was truncated; retry next startup
                 }
                 prefs.set(PITOT_BOUNDS_MIGRATED_PREF, true);
-            } catch (error) {
-                console.error("blackbox-viewer: failed to migrate legacy pitot bounds", error);
-            }
+            });
         });
 
         syncChartUnits();
