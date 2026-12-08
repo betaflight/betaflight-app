@@ -21,14 +21,24 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const serial = vi.hoisted(() => ({
-    connected: false,
-    connectionId: null,
-    connect: vi.fn(),
-    disconnect: vi.fn(async () => true),
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-}));
+const serial = vi.hoisted(() => {
+    // The listeners that AutoDetect registers, so that disconnect() sends the close event as
+    // the real facade does.
+    const listeners = new Map<string, (event: Event) => void>();
+    return {
+        connected: false,
+        connectionId: null,
+        connect: vi.fn(),
+        disconnect: vi.fn(async () => {
+            const onClose = listeners.get("disconnect");
+            listeners.delete("disconnect"); // registered with once
+            onClose?.(new CustomEvent("disconnect", { detail: true }));
+            return true;
+        }),
+        addEventListener: vi.fn((type: string, listener: (event: Event) => void) => listeners.set(type, listener)),
+        removeEventListener: vi.fn((type: string) => listeners.delete(type)),
+    };
+});
 
 vi.mock("../../src/js/serial", () => ({ serial }));
 const { gui_log } = vi.hoisted(() => ({ gui_log: vi.fn() }));
@@ -99,7 +109,8 @@ describe("AutoDetect.verifyBoard", () => {
         await AutoDetect.verifyBoard(() => true);
         AutoDetect.onConnect(false);
 
-        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        await vi.waitFor(() => expect(serial.disconnect).toHaveBeenCalledTimes(1));
+        expect(getConnectionManager().held.value).toBe(false);
     });
 
     it("tears down when connect throws", async () => {

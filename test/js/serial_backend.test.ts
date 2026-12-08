@@ -307,6 +307,14 @@ function establishVirtualConnection() {
     expect(serial.connect).toHaveBeenCalled();
 }
 
+// The timer registry is mocked, so the connectAttempt watchdog of a connect never fires on its
+// own. Fire the last one, as the real registry does when an open does not complete.
+function fireConnectAttemptWatchdog() {
+    const call = timers.addTimeout.mock.calls.filter((c) => c[0] === "connectAttempt").at(-1);
+    expect(call).toBeDefined();
+    (call![1] as () => void)();
+}
+
 // Granting permission from the Connect button starts two connects: the addedDevice event that
 // requestPermissionDevice() raises reaches the auto-select listener, and ConnectButton then
 // connects again when the await returns. The second open() on the same SerialPort throws
@@ -895,7 +903,10 @@ describe("serial_backend BLE Save-and-Reboot reconnect", () => {
             expect(navigationStore.tabAfterReconnect).toEqual({ tab: "ports", mode: "connected" });
 
             // The FC never answers, so the window runs out and a later connect opens the default.
+            // The retry that is opening at the end settles first: its watchdog ends it.
             vi.advanceTimersByTime(30000);
+            fireConnectAttemptWatchdog();
+            vi.advanceTimersByTime(1000);
             expect(navigationStore.tabAfterReconnect).toBeNull();
         } finally {
             vi.useRealTimers();
@@ -1645,26 +1656,29 @@ describe("serial_backend link ownership", () => {
         }
     });
 
-    it("cancels a retry that has not opened when the reboot window ends, and ends the session lease", () => {
+    it("lets a retry that is opening settle before the reboot window ends, then ends the session lease", () => {
         const connectionStore = useConnectionStore();
         vi.useFakeTimers();
         try {
             useDevicesStore().autoConnect = true;
             connectionStore.connectionValid = true;
             establishConnection();
+            const session = getConnectionManager().session;
 
             reinitializeConnection();
             serialHandlers.disconnect({ detail: true });
-            serial.connect.mockClear();
-            vi.advanceTimersByTime(1500 + 1000); // a retry starts, and its open does not complete
-            expect(serial.connect).toHaveBeenCalledTimes(1);
-            expect(connectionStore.connectingTo).not.toBeNull();
+            connectionStore.connectionValid = false;
+            vi.advanceTimersByTime(60000); // past the window, with a retry that does not open
 
-            vi.advanceTimersByTime(60000); // the window ends
+            // The window waits for the retry: the lease stays, so a late open has an owner.
+            expect(connectionStore.connectingTo).not.toBeNull();
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
+            expect(getConnectionManager().session).toBe(session);
+
+            fireConnectAttemptWatchdog(); // the retry does not open in time
+            vi.advanceTimersByTime(1000);
 
             expect(getConnectionState().isRebootWindowOpen).toBe(false);
-            expect(serial.cancelPendingOpen).toHaveBeenCalled();
-            expect(connectionStore.connectingTo).toBeNull();
             expect(getConnectionManager().held.value).toBe(false);
         } finally {
             vi.useRealTimers();

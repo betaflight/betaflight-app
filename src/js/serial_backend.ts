@@ -1770,19 +1770,17 @@ function rebootReconnect() {
             // which is exactly what stops the flasher from picking up the board.
             const waitedOut = !mayConnect && (driven || flasherOwnsPort() || ourDeviceBack);
 
+            // A retry that is still opening settles before the window ends: it opens, or its
+            // connectAttempt watchdog ends it. The window must not end first. Then the session
+            // lease ends, and the open can complete later with no owner and no listener (#5889
+            // task 9): an abort cannot stop it, because most transports do not stop an open that
+            // has started. A retry in its handshake keeps the lease (the link is open).
+            const retryOpening = Boolean(connectionStore.connectingTo) && !state.linkOpen;
+            if (!connectionStore.connectionValid && retryOpening && state.isRebootWindowOpen) {
+                return;
+            }
             if (connectionStore.connectionValid || timedOut || waitedOut) {
                 stopRebootReconnect();
-                // A retry that has not opened yet ends with the window. Else it can open after
-                // the window, when the session lease has ended, and the link has no owner (#5889
-                // task 9). A retry in its handshake keeps the lease (the link is open), so it can
-                // still complete.
-                if (
-                    !connectionStore.connectionValid &&
-                    connectionStore.connectingTo &&
-                    !getConnectionState().linkOpen
-                ) {
-                    abortConnection();
-                }
                 // The reboot window has closed (reconnected, timed out, or nothing left to wait
                 // for): concludeReboot settles to IDLE so normal selection resumes. A kept BLE
                 // link that never made it back to connected is dropped for real here.
