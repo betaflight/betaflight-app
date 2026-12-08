@@ -198,3 +198,86 @@ describe("serial facade — a connect during a close", () => {
         expect(console.error).toHaveBeenCalled();
     });
 });
+
+// Most transports cannot stop an open that has started (WebSocket onopen, WebSerial port.open).
+// A connect attempt that is given up must not leave such a link open with nobody listening.
+describe("serial facade — an open that has started and is given up", () => {
+    let transport: SerialProtocol;
+    let completeOpen: (opened: boolean) => void;
+
+    beforeEach(() => {
+        transport = virtualSlot();
+        serial._protocol = transport;
+        // An open that runs until the test completes it, and does not check a cancel.
+        vi.spyOn(transport, "connect").mockImplementation(
+            () =>
+                new Promise<boolean>((resolve) => {
+                    completeOpen = (opened) => {
+                        transport.dispatchEvent(new CustomEvent("connect", { detail: opened }));
+                        resolve(opened);
+                    };
+                }),
+        );
+        vi.spyOn(transport, "disconnect").mockResolvedValue(true);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        serial._protocol = null;
+    });
+
+    it("closes the link and drops its connect event when it completes", async () => {
+        const events = recordLifecycle();
+        const connected = serial.connect(VIRTUAL);
+
+        serial.cancelPendingOpen();
+        completeOpen(true);
+        events.stop();
+
+        await expect(connected).resolves.toBe(false);
+        expect(events.seen).toEqual([]);
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it("drops the failed result of an open that was given up, and closes nothing", async () => {
+        const events = recordLifecycle();
+        const connected = serial.connect(VIRTUAL);
+
+        serial.cancelPendingOpen();
+        completeOpen(false);
+        events.stop();
+
+        await expect(connected).resolves.toBe(false);
+        expect(events.seen).toEqual([]);
+        expect(transport.disconnect).not.toHaveBeenCalled();
+    });
+
+    it("forwards the next open normally", async () => {
+        const first = serial.connect(VIRTUAL);
+        serial.cancelPendingOpen();
+        completeOpen(true);
+        await first;
+
+        const events = recordLifecycle();
+        const second = serial.connect(VIRTUAL);
+        completeOpen(true);
+        events.stop();
+
+        await expect(second).resolves.toBe(true);
+        expect(events.seen).toEqual(["connect"]);
+    });
+
+    it("does nothing when no open runs", async () => {
+        const connected = serial.connect(VIRTUAL);
+        completeOpen(true);
+        await connected;
+
+        serial.cancelPendingOpen();
+        const events = recordLifecycle();
+        transport.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
+        events.stop();
+
+        expect(events.seen).toEqual(["disconnect"]);
+        expect(transport.disconnect).not.toHaveBeenCalled();
+    });
+});

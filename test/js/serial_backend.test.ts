@@ -1685,6 +1685,40 @@ describe("serial_backend link ownership", () => {
         }
     });
 
+    it("with Auto-Connect switched off while a retry is opening, ends the window when the retry settles", () => {
+        const connectionStore = useConnectionStore();
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = true;
+            connectionStore.connectionValid = true;
+            establishConnection();
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true });
+            vi.advanceTimersByTime(1500 + 1000); // a retry starts, and its open does not complete
+            expect(connectionStore.connectingTo).not.toBeNull();
+
+            // Nothing else will reconnect, and the device is back: the window can end.
+            useDevicesStore().autoConnect = false;
+            vi.mocked(DeviceHandler.isListedDevice).mockReturnValue(true);
+            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
+            vi.advanceTimersByTime(3000);
+            expect(getConnectionState().isRebootWindowOpen).toBe(true); // the retry still opens
+
+            fireConnectAttemptWatchdog();
+            serial.connect.mockClear();
+            vi.advanceTimersByTime(1000);
+
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            expect(getConnectionManager().held.value).toBe(false);
+            expect(serial.connect).not.toHaveBeenCalled();
+        } finally {
+            vi.mocked(DeviceHandler.isListedDevice).mockReturnValue(false);
+            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined);
+            vi.useRealTimers();
+        }
+    });
+
     it("keeps the session lease after a user disconnect until the link closes", () => {
         establishConnection();
         const session = getConnectionManager().session;

@@ -336,6 +336,9 @@ class AutoDetect {
     }
 
     private async teardown() {
+        // Give up an open that runs (the watchdog can end the probe during the open). An open
+        // that completes later is closed by the facade, so the port does not stay held.
+        serial.cancelPendingOpen();
         // Disconnect first, so the once-registered disconnect handler can fire
         try {
             await serial.disconnect();

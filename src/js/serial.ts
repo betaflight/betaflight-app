@@ -118,12 +118,21 @@ class Serial extends EventTarget {
      * the close ends (see _isStale).
      */
     _replacedCloses: WeakSet<SerialProtocol>;
+    /** An open runs: from connect() to the first "connect" event of the transport. */
+    _opening: boolean;
+    /** The running open was given up (cancelPendingOpen). If it completes, its link is closed. */
+    _openAbandoned: boolean;
+    /** The last open was given up and its "connect" event dropped. Read by connect(). */
+    _openDropped: boolean;
 
     constructor() {
         super();
         this._protocol = null;
         this._eventHandlers = {};
         this._replacedCloses = new WeakSet();
+        this._opening = false;
+        this._openAbandoned = false;
+        this._openDropped = false;
 
         this.logHead = "[SERIAL]";
 
@@ -158,6 +167,9 @@ class Serial extends EventTarget {
                     // Drop lifecycle events arriving from a non-active transport, or from a close
                     // that a newer connect has replaced. Each is about a link that is gone.
                     if (lifecycleEvents.has(eventType) && this._isStale(instance)) {
+                        return;
+                    }
+                    if (eventType === "connect" && this._endOpen(instance, event)) {
                         return;
                     }
 
@@ -200,11 +212,38 @@ class Serial extends EventTarget {
     }
 
     /**
-     * Cancels an open of the current transport that still waits for a close. Call it when the
-     * connect attempt is given up, so that the port does not open later with nobody listening.
+     * Gives up the open of the current transport. Call it when the connect attempt is given up,
+     * so that the port does not open later with nobody listening (#5889 task 9):
+     * - an open that waits for a close does not open (cancelWaitingOpens);
+     * - an open that has started completes on most transports (WebSocket, WebSerial, TCP do not
+     *   stop it). When it completes, its "connect" event is dropped and its link is closed.
      */
     cancelPendingOpen(): void {
         this._protocol?.cancelWaitingOpens();
+        if (this._opening) {
+            this._openAbandoned = true;
+        }
+    }
+
+    /**
+     * Ends the running open at its first "connect" event.
+     * @param instance - the transport that sent the event
+     * @param event - the "connect" event
+     * @returns true when the open was given up: the caller drops the event
+     */
+    _endOpen(instance: SerialProtocol, event: Event): boolean {
+        const abandoned = this._opening && this._openAbandoned;
+        this._opening = false;
+        this._openAbandoned = false;
+        if (!abandoned) {
+            return false;
+        }
+        this._openDropped = true;
+        if ((event as CustomEvent<unknown>).detail) {
+            console.warn(`${this.logHead} An open that was given up completed: closing it`);
+            void instance.disconnect();
+        }
+        return true;
     }
 
     /**
@@ -309,7 +348,14 @@ class Serial extends EventTarget {
             this._supersedeClose();
             this._protocol = this.selectProtocol(address);
             if (this._protocol) {
+                this._opening = true;
+                this._openAbandoned = false;
+                this._openDropped = false;
                 result = await this._protocol.connect(connectionPath(address), options);
+                // An open that was given up is not a connection, also when it completed.
+                if (this._openAbandoned || this._openDropped) {
+                    result = false;
+                }
             } else {
                 // This platform has no transport for the address. Fail at once, as a transport
                 // does for a path it does not know: the caller waits for the "connect" event.

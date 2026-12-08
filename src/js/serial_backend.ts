@@ -1765,16 +1765,19 @@ function rebootReconnect() {
             const ourDeviceBack = target?.device
                 ? Boolean(DeviceHandler.findDescribedDevice(target.device))
                 : DeviceHandler.isListedDevice(useDevicesStore().selected);
-            // A tab that owns the port ends the window at once rather than waiting for the
-            // device: holding it open keeps selectActivePort pinned to the serial selection,
-            // which is exactly what stops the flasher from picking up the board.
+            // A tab that owns the port ends the window without waiting for the device (after a
+            // retry that is opening settles, below): holding it open keeps selectActivePort
+            // pinned to the serial selection, which is exactly what stops the flasher from
+            // picking up the board.
             const waitedOut = !mayConnect && (driven || flasherOwnsPort() || ourDeviceBack);
 
             // A retry that is still opening settles before the window ends: it opens, or its
-            // connectAttempt watchdog ends it. The window must not end first. Then the session
-            // lease ends, and the open can complete later with no owner and no listener (#5889
-            // task 9): an abort cannot stop it, because most transports do not stop an open that
-            // has started. A retry in its handshake keeps the lease (the link is open).
+            // connectAttempt watchdog (10 s, 20 s for a manual target) ends it. If the window
+            // ended first, the session lease would end while the open runs, and an open that
+            // completes then has no owner (#5889 task 9). This also delays a window that Auto-
+            // Connect off or the flasher tab ends. A retry in its handshake keeps the lease (the
+            // link is open). An open that completes after its watchdog is a separate case: the
+            // transport must close it (serial.cancelPendingOpen).
             const retryOpening = Boolean(connectionStore.connectingTo) && !state.linkOpen;
             if (!connectionStore.connectionValid && retryOpening && state.isRebootWindowOpen) {
                 return;

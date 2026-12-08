@@ -29,6 +29,7 @@ const serial = vi.hoisted(() => {
         connected: false,
         connectionId: null,
         connect: vi.fn(),
+        cancelPendingOpen: vi.fn(),
         disconnect: vi.fn(async () => {
             const onClose = listeners.get("disconnect");
             listeners.delete("disconnect"); // registered with once
@@ -111,6 +112,7 @@ describe("AutoDetect.verifyBoard", () => {
 
         await vi.waitFor(() => expect(serial.disconnect).toHaveBeenCalledTimes(1));
         expect(getConnectionManager().held.value).toBe(false);
+        expect(gui_log.mock.calls.filter((c) => c[0] === "firmwareFlasherBoardVerificationFail")).toHaveLength(1);
     });
 
     it("tears down when connect throws", async () => {
