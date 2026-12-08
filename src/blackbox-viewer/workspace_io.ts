@@ -25,8 +25,13 @@ import type { GraphPanelConfig } from "./stores/graph";
 import type { WorkspaceList } from "./stores/workspace";
 import { LEGACY_CHART_UNITS, parseChartUnits, rescaleGraphBounds, type ChartUnits } from "./display_units";
 
-// Version 2 files may carry `chartUnits`: optional, so older viewers, which ignore it, still import them.
-const WORKSPACE_EXPORT_VERSION = 2;
+// Version 3 files carry pitot[0] bounds in chartUnits like every other unit-sensitive field.
+// Version 2 and earlier stored them in m/s regardless of the recorded speedUnits.
+const WORKSPACE_EXPORT_VERSION = 3;
+/** The last version whose pitot[0] bounds were stored in m/s. */
+
+/** Fields whose bounds older files stored in different units from the rest; migrated before the rescale. */
+const PITOT_ONLY: ReadonlySet<string> = new Set(["pitot[0]"]);
 
 /** The pre-title format: one graph config per slot. */
 interface LegacyWorkspaces {
@@ -206,7 +211,13 @@ export async function loadWorkspaces(
 
     const isVersioned = isPlainObject(tmp) && (Object.hasOwn(tmp, "version") || Object.hasOwn(tmp, "workspaces"));
     const isLegacy = isPlainObject(tmp) && Array.isArray(tmp.graphConfig);
-    if (isVersioned && (tmp.version !== WORKSPACE_EXPORT_VERSION || !isWorkspaceList(tmp.workspaces))) {
+    if (
+        isVersioned &&
+        (typeof tmp.version !== "number" ||
+            tmp.version < 1 ||
+            tmp.version > WORKSPACE_EXPORT_VERSION ||
+            !isWorkspaceList(tmp.workspaces))
+    ) {
         reportInvalidWorkspace(new Error("Invalid workspace file structure"));
         return;
     }
@@ -246,11 +257,17 @@ export async function loadWorkspaces(
             workspaces = upgradeWorkspaceFormat(workspaces);
         }
         if (chartUnits) {
-            rescaleGraphBounds(
-                (workspaces as WorkspaceList).map((workspace) => workspace?.graphConfig),
-                fileUnits,
-                chartUnits(),
-            );
+            const configs = (workspaces as WorkspaceList).map((workspace) => workspace?.graphConfig);
+
+            // Files older than v3 hold pitot[0] bounds in m/s while chartUnits records the units
+            // of every other field. Convert them to the recorded units first, so the rescale below
+            // keeps the raw range they stood for.
+            const fileVersion = isVersioned ? (tmp.version as number) : 1;
+            if (fileVersion < 3 && fileUnits.speedUnits !== 1) {
+                rescaleGraphBounds(configs, { ...fileUnits, speedUnits: 1 }, fileUnits, PITOT_ONLY);
+            }
+
+            rescaleGraphBounds(configs, fileUnits, chartUnits());
         }
     } catch (error) {
         reportInvalidWorkspace(error);

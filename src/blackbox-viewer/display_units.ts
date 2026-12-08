@@ -139,11 +139,16 @@ const UNIT_FACTORS = new Map<string, (units: ChartUnits) => number>([
  * Graph bounds are stored in chart units, and the grapher turns them back into raw values with the current
  * units. When those change, convert the stored bounds so they keep the raw range they stood for. Configs
  * share field objects (a saved workspace is the active config), so each range is converted only once.
+ *
+ * When `onlyFieldNames` is given, only fields whose names are in the set are rescaled. Used for the
+ * one-time migration of legacy pitot[0] bounds, which older files stored in m/s while charting every
+ * other field in `from`.
  */
 export function rescaleGraphBounds(
     configs: ReadonlyArray<GraphPanelConfig[] | null | undefined>,
     from: ChartUnits,
     to: ChartUnits,
+    onlyFieldNames?: ReadonlySet<string>,
 ): void {
     const seen = new WeakSet<object>();
     const rescale = (range: { min?: number; max?: number } | undefined, ratio: number) => {
@@ -162,6 +167,9 @@ export function rescaleGraphBounds(
     for (const graphs of configs) {
         for (const graph of graphs ?? []) {
             for (const field of graph.fields ?? []) {
+                if (onlyFieldNames && !onlyFieldNames.has(field.name)) {
+                    continue;
+                }
                 const factor = UNIT_FACTORS.get(field.name);
                 if (!factor) {
                     continue;
