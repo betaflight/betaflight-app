@@ -889,6 +889,12 @@ export default defineComponent({
             // the fetches: until the new one arrives (or when a fetch fails), Load Online must not
             // build the release that was selected before.
             state.targetDetail = null;
+            // The board config from the build server comes with the target detail, so it goes with
+            // it: a new release without a configuration, or a failed fetch, must not leave the config
+            // of the previous selection to be written into the next flash. A local config file stays.
+            if (!state.isConfigLocal) {
+                clearBoardConfig();
+            }
 
             // With no board or release there is nothing to ask the build server for. The requests
             // used to go out anyway, as ".../undefined", and their 404s ended in the same state.
