@@ -205,6 +205,7 @@ function openRebootWindow(target: RebootTarget = snapshotRebootTarget()) {
 const sessionHooks: SessionHooks = {
     abort: (messageKey) => abortConnection(messageKey),
     startHandshakeTimeout: () => setConnectionTimeout(),
+    stopHandshakeTimeout: () => removeTimeout("connecting"),
     disconnect: () => connectDisconnect(),
     onLinkTimeout: () => handleConnectionTimeout(),
     dropTabAfterReconnect: () => dropTabAfterReconnect(),
@@ -218,11 +219,30 @@ function connectHandler(event: Event) {
     // this flag to decide whether the failure reaches the user.
     const { detail } = event as CustomEvent<unknown>;
     if (detail) {
+        removeTimeout("connectAttempt"); // the link opened: the pre-open watchdog is not needed
         getConnectionState().setLinkOpen(true);
         // Fresh handshake, fresh progress signal for the stall watchdog.
         rebootHandshakeSawTraffic = false;
     }
     onOpen(detail, sessionHooks);
+}
+
+// The virtual link is up at once: the virtual FC needs no MSP handshake.
+function openVirtual() {
+    removeTimeout("connectAttempt");
+    getConnectionState().setLinkOpen(true);
+    onOpenVirtual(sessionHooks);
+}
+
+/**
+ * Tears down the UI of the connection. First it ends the operation inside the session (the OSD
+ * font upload), because the link is gone. switchTab is silently rejected while an operation lease
+ * is held, which would leave a blank content area. This ends only a child lease of the session,
+ * never the lease of another owner. The session lease stays for a reboot window.
+ */
+function teardownSessionUi() {
+    getConnectionManager().endSessionOperation();
+    teardownConnectionUi();
 }
 
 function disconnectHandler(event: Event) {
@@ -417,7 +437,7 @@ function disconnectForReboot() {
 // close of the link (closeSessionLink). The GATT session stays open underneath.
 function resetAppConnectionState() {
     resetConnection();
-    teardownConnectionUi();
+    teardownSessionUi();
     getConnectionState().setLinkOpen(false);
 }
 
@@ -558,7 +578,7 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
         getConnectionState().attemptStarted(automatic);
     }
 
-    void lease.connect(address, { baudRate: DEFAULT_BAUDS }, virtual ? () => onOpenVirtual(sessionHooks) : undefined);
+    void lease.connect(address, { baudRate: DEFAULT_BAUDS }, virtual ? openVirtual : undefined);
     console.log("Press Ctrl+I to open CLI panel");
 }
 
@@ -628,7 +648,7 @@ function finishClose() {
         }
     }
 
-    teardownConnectionUi();
+    teardownSessionUi();
 
     getConnectionState().setLinkOpen(false);
 }
@@ -647,7 +667,7 @@ function finishUnexpectedDisconnect() {
     // against a still-"connected" state.
     getConnectionState().setLinkOpen(false);
 
-    teardownConnectionUi();
+    teardownSessionUi();
 }
 
 // Drop a connection whose MSP handshake stalled during the reboot retry loop, without

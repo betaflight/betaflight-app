@@ -51,7 +51,6 @@ import BuildApi from "./BuildApi";
 import { serial } from "./serial";
 import { describeAddress } from "./device_address";
 import { getConnectionState, State as ConnPhase } from "./connection_state";
-import { getConnectionManager } from "./connection_manager";
 import { ispConnected } from "./utils/connection";
 import { unmountVueTab } from "./vue_tab_mounter";
 import { selectDefaultTabWhenConnected, switchTab } from "./tab_switch";
@@ -60,7 +59,7 @@ import { useDevicesStore } from "../stores/devices";
 import { useDialogStore } from "../stores/dialog";
 import { isMspCancelled } from "./msp/mspErrors";
 import { TABS } from "./tab_adapters";
-import { addTimeout, removeTimeout } from "./timers";
+import { addTimeout } from "./timers";
 import { showCliPanel } from "./cli_panel";
 import {
     DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED,
@@ -91,6 +90,8 @@ export interface SessionHooks {
     abort(messageKey?: string): void;
     /** Starts the handshake timeout again. */
     startHandshakeTimeout(): void;
+    /** Stops the handshake timeout: the handshake is done, or waits for the user. */
+    stopHandshakeTimeout(): void;
     /** Disconnects (the handshake ends the session, for example after a reset to custom defaults). */
     disconnect(): void;
     /** MSP.onTimeout: a request used all of its retries. */
@@ -202,11 +203,6 @@ export function teardownConnectionUi() {
     const navigationStore = useNavigationStore();
     connectionStore.connectedTo = null;
     navigationStore.allowedTabs = [...DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED];
-    // End the operation inside the session (the OSD font upload): the link is gone. switchTab is
-    // silently rejected while an operation lease is held, which would leave a blank content area
-    // after unmountVueTab(). This ends only a child lease of the session, never the lease of
-    // another owner. The session lease stays for a reboot window.
-    getConnectionManager().endSessionOperation();
 
     // allowedTabs (set above) must already include "landing"/"firmware_flasher" before this,
     // or switchTab silently rejects the disconnected tab.
@@ -313,8 +309,6 @@ export function onOpen(openInfo: unknown, hooksOfSession: SessionHooks) {
     if (openInfo) {
         connectionStore.virtualMode = false;
 
-        removeTimeout("connectAttempt"); // port opened — pre-open watchdog no longer needed
-
         connectionStore.connectedTo = connectionStore.connectingTo;
         connectionStore.connectingTo = null;
 
@@ -389,7 +383,6 @@ export function onOpen(openInfo: unknown, hooksOfSession: SessionHooks) {
 export function onOpenVirtual(hooksOfSession: SessionHooks) {
     session = hooksOfSession;
     const fcStore = useFlightControllerStore();
-    removeTimeout("connectAttempt"); // virtual link is up — pre-open watchdog no longer needed
     const connectionStore = useConnectionStore();
     connectionStore.connectedTo = connectionStore.connectingTo;
     connectionStore.connectingTo = null;
@@ -402,8 +395,6 @@ export function onOpenVirtual(hooksOfSession: SessionHooks) {
     const connectedTo = connectionStore.connectedTo;
     connectionStore.virtualApiVersion =
         connectedTo?.type === "virtual" ? connectedTo.apiVersion : useDevicesStore().virtualApiVersion;
-
-    getConnectionState().setLinkOpen(true);
 
     // Set connection timestamp for virtual connections
     connectionTimestamp = Date.now();
@@ -463,7 +454,7 @@ function processCustomDefaults() {
             },
         );
 
-        removeTimeout("connecting"); // kill connecting timer
+        hooks().stopHandshakeTimeout();
     } else {
         void checkReportProblems();
     }
@@ -681,7 +672,7 @@ function connectCli() {
 }
 
 function onConnect() {
-    removeTimeout("connecting"); // kill connecting timer
+    hooks().stopHandshakeTimeout();
 
     // A connection is now established: any pending save/reboot reconnect has completed.
     // Reaching a ready state (CONNECTED/CLI, dispatched right after this in
