@@ -22,7 +22,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { serialDevices, vendorIdNames } from "./devices";
 import { useAppInfoStore } from "../../stores/appInfo";
-import { SerialTransport } from "./SerialTransport";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
 
 const logHead = "[TAURI SERIAL]";
 
@@ -217,6 +217,13 @@ function parseId(value: unknown): number | undefined {
  * Tauri shell. The plugin exposes a stable command interface via `invoke`.
  */
 class TauriSerial extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+        serialOptions: true,
+        backupSupported: true,
+    };
+
     openRequested: boolean;
     openCanceled: boolean;
     closeRequested: boolean;

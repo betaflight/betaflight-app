@@ -23,7 +23,7 @@ import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { hexStringToUint8Array, uint8ArrayToHexString } from "../utils/bytes";
 import { registerListeners, removeListeners } from "./capacitorListeners";
 import type { SerialConnectOptions } from "../serial";
-import { SerialTransport } from "./SerialTransport";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
 
 /**
  * A USB device as the native plugin reports it (`createDeviceInfo` in
@@ -137,6 +137,13 @@ function nativeSerial(): BetaflightSerialPlugin {
  * on Android devices using USB OTG
  */
 class CapacitorSerial extends SerialTransport {
+    // No serialOptions: the plugin opens the port with a baud rate only. No backupSupported: a
+    // close of the port on Android loses the device.
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+    };
+
     readonly link: string;
     readonly monitorDevices: boolean;
     openRequested: boolean;
