@@ -42,7 +42,7 @@ import { defaultHuffmanTree, defaultHuffmanLenIndex } from "../default_huffman_t
 import { updateTabList } from "../utils/updateTabList";
 import { showErrorDialog } from "../utils/showErrorDialog";
 import { OSD } from "../../components/tabs/osd/osd";
-import { reinitializeConnection } from "../serial_backend";
+import { reinitializeConnection } from "../connection_session";
 import type { MspCallback, MspFrame, MspResponse } from "../msp";
 import type { CurrentMeterConfig, LedStripEntry } from "../../stores/fc.types";
 import type Features from "../Features";

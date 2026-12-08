@@ -24,7 +24,7 @@ vi.mock("../../src/js/platform", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/platform")>()),
     getPlatformOptions: () => ({ serial: false, bluetooth: false, usb: false, tcp: false }),
 }));
-vi.mock("../../src/js/serial_backend", () => ({ __esModule: true, connectDisconnect, disconnect: vi.fn() }));
+vi.mock("../../src/js/connection_session", () => ({ __esModule: true, connectDisconnect, disconnect: vi.fn() }));
 vi.mock("../../src/js/localization", () => ({ __esModule: true, i18n: { getMessage: (key: string) => key } }));
 vi.mock("../../src/js/utils/isExpertModeEnabled", () => ({
     __esModule: true,

@@ -38,7 +38,7 @@ stubWebDeviceApis("serial");
 
 const { DEFAULT_IDENTITY, LoopbackFc } = await import("./loopbackFc");
 const { serial } = await import("../../src/js/serial");
-const { connectDisconnect } = await import("../../src/js/serial_backend");
+const { connectDisconnect } = await import("../../src/js/connection_session");
 const { default: MSP } = await import("../../src/js/msp");
 const { default: MSPCodes } = await import("../../src/js/msp/MSPCodes");
 const { getConnectionState, State } = await import("../../src/js/connection_state");

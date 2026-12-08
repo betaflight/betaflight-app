@@ -68,7 +68,7 @@ vi.mock("../../src/js/timers", () => ({
     removeTimeout: timers.removeTimeout,
 }));
 
-vi.mock("../../src/js/serial_backend", () => ({
+vi.mock("../../src/js/connection_session", () => ({
     __esModule: true,
     connectDisconnect,
     disconnect,
