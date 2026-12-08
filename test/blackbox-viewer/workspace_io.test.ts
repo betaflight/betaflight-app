@@ -112,7 +112,7 @@ describe("Blackbox workspace export", () => {
 
         const [, serialized] = fileSystem.writeFile.mock.calls[0];
         expect(JSON.parse(serialized as string)).toEqual({
-            version: 2,
+            version: 3,
             workspaces,
             headerLayout: {
                 hiddenGroups: ["Rates"],
@@ -183,7 +183,7 @@ describe("Blackbox workspace import", () => {
         [
             "malformed versioned wrappers",
             {
-                version: 2,
+                version: 3,
                 workspaces: {},
                 headerLayout: { hiddenGroups: [], hiddenFields: [], paneOrder: [] },
             },
@@ -191,16 +191,16 @@ describe("Blackbox workspace import", () => {
         [
             "malformed versioned workspace slots",
             {
-                version: 2,
+                version: 3,
                 workspaces: [null, { title: "Bad", graphConfig: {} }],
                 headerLayout: { hiddenGroups: ["PID Settings"], hiddenFields: [], paneOrder: [] },
             },
         ],
-        ["unsupported workspace export versions", { version: 3, workspaces: [null] }],
+        ["unsupported workspace export versions", { version: 4, workspaces: [null] }],
         [
             "invalid header layout metadata",
             {
-                version: 2,
+                version: 3,
                 workspaces: [null, { title: "Imported", graphConfig: [] }],
                 headerLayout: "invalid",
             },
@@ -208,14 +208,14 @@ describe("Blackbox workspace import", () => {
         [
             "a null graph panel, with a header layout that must not be applied",
             {
-                version: 2,
+                version: 3,
                 workspaces: [null, { title: "Bad", graphConfig: [null] }],
                 headerLayout: { hiddenGroups: ["PID Settings"], hiddenFields: [], paneOrder: [] },
             },
         ],
         [
             "graph fields that are not a list of objects",
-            { version: 2, workspaces: [null, { title: "Bad", graphConfig: [{ label: "x", fields: [null] }] }] },
+            { version: 3, workspaces: [null, { title: "Bad", graphConfig: [{ label: "x", fields: [null] }] }] },
         ],
         ["a null panel in the original graphConfig format", { graphConfig: [[null]] }],
         ...[
@@ -225,7 +225,7 @@ describe("Blackbox workspace import", () => {
         ].map(([description, curve]): [string, unknown] => [
             `a field with ${description}`,
             {
-                version: 2,
+                version: 3,
                 workspaces: [
                     null,
                     { title: "Bad", graphConfig: [{ label: "GPS", fields: [{ name: "GPS_speed", curve }] }] },
@@ -236,7 +236,7 @@ describe("Blackbox workspace import", () => {
         [
             "a field whose name is not a string",
             {
-                version: 2,
+                version: 3,
                 workspaces: [
                     null,
                     { title: "Bad", graphConfig: [{ label: "GPS", fields: [{ name: { toString: null } }] }] },
@@ -246,12 +246,12 @@ describe("Blackbox workspace import", () => {
         ],
         [
             "a field without a name",
-            { version: 2, workspaces: [null, { title: "Bad", graphConfig: [{ label: "GPS", fields: [{}] }] }] },
+            { version: 3, workspaces: [null, { title: "Bad", graphConfig: [{ label: "GPS", fields: [{}] }] }] },
         ],
         [
             "a field default with a malformed range",
             {
-                version: 2,
+                version: 3,
                 workspaces: [
                     null,
                     {
@@ -261,7 +261,7 @@ describe("Blackbox workspace import", () => {
                 ],
             },
         ],
-        ["malformed chart units", { version: 2, workspaces: [null], chartUnits: { speedUnits: 9, altitudeUnits: 1 } }],
+        ["malformed chart units", { version: 3, workspaces: [null], chartUnits: { speedUnits: 9, altitudeUnits: 1 } }],
         ["unsupported object payloads", { title: "Not a workspace file" }],
         ["malformed raw workspace slots", [null, { title: "Bad", graphConfig: {} }]],
         ["malformed original graphConfig slots", { graphConfig: [null, {}] }],
@@ -273,7 +273,7 @@ describe("Blackbox workspace import", () => {
         const importedWorkspaces = [null, { title: "Imported", graphConfig: [] }];
         await expectRejectedImport(
             {
-                version: 2,
+                version: 3,
                 workspaces: importedWorkspaces,
                 headerLayout: { hiddenGroups: [] },
             },
@@ -289,7 +289,7 @@ describe("Blackbox workspace import", () => {
         const workspaces = [null, { title: "Freestyle", graphConfig: [{ label: "Motors" }] }];
         const file = textFile(
             JSON.stringify({
-                version: 2,
+                version: 3,
                 workspaces,
                 headerLayout: {
                     hiddenGroups: ["PID Settings"],
@@ -314,7 +314,7 @@ describe("Blackbox workspace import", () => {
         const workspaces = [null, { title: "No metadata", graphConfig: [] }];
         localStorage.setItem("bbv-hidden-groups", JSON.stringify(["Rates"]));
 
-        const { workspaceStore, onSwitchWorkspace } = await importWorkspacePayload({ version: 2, workspaces });
+        const { workspaceStore, onSwitchWorkspace } = await importWorkspacePayload({ version: 3, workspaces });
 
         expect(workspaceStore.workspaceGraphConfigs).toEqual(workspaces);
         expect(onSwitchWorkspace).toHaveBeenCalledWith(workspaces, 1);
@@ -324,7 +324,7 @@ describe("Blackbox workspace import", () => {
     it("drops invalid and duplicate header layout entries", async () => {
         const file = textFile(
             JSON.stringify({
-                version: 2,
+                version: 3,
                 workspaces: [],
                 headerLayout: {
                     hiddenGroups: ["Rates", 7, "Rates", null],
@@ -397,7 +397,7 @@ describe("Blackbox workspace import of a file claiming both formats", () => {
         const alert = vi.spyOn(globalThis, "alert").mockImplementation(() => {});
         const workspaces = [null, { title: "Both", graphConfig: [] }];
 
-        const { workspaceStore } = await importWorkspacePayload({ version: 2, workspaces, graphConfig: [] });
+        const { workspaceStore } = await importWorkspacePayload({ version: 3, workspaces, graphConfig: [] });
 
         expect(workspaceStore.workspaceGraphConfigs).toEqual(workspaces);
         expect(alert).toHaveBeenCalledWith("Old Workspace format. Upgrading...");
@@ -432,7 +432,7 @@ describe("Blackbox workspace units", () => {
         await saveWorkspaces(speedWorkspaces(36), undefined, KMH_M);
 
         const [, serialized] = fileSystem.writeFile.mock.calls[0];
-        expect(JSON.parse(serialized as string)).toMatchObject({ version: 2, chartUnits: KMH_M });
+        expect(JSON.parse(serialized as string)).toMatchObject({ version: 3, chartUnits: KMH_M });
     });
 
     it("writes the bounds and units as they were when export was asked for, whatever changes in the dialog", async () => {
@@ -457,7 +457,7 @@ describe("Blackbox workspace units", () => {
         const file = {
             text: async () => {
                 units = MPH_FT; // changed in Options while the file was read
-                return JSON.stringify({ version: 2, workspaces: speedWorkspaces(36), chartUnits: KMH_M });
+                return JSON.stringify({ version: 3, workspaces: speedWorkspaces(36), chartUnits: KMH_M });
             },
         };
 
@@ -468,7 +468,7 @@ describe("Blackbox workspace units", () => {
 
     it("converts imported bounds from the file's units to the viewer's", async () => {
         const workspaceStore = emptyStore();
-        const file = textFile(JSON.stringify({ version: 2, workspaces: speedWorkspaces(36), chartUnits: KMH_M }));
+        const file = textFile(JSON.stringify({ version: 3, workspaces: speedWorkspaces(36), chartUnits: KMH_M }));
 
         await loadWorkspaces(file, workspaceStore, vi.fn(), () => MPH_FT);
 
@@ -482,7 +482,7 @@ describe("Blackbox workspace units", () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
         const file = textFile(
             JSON.stringify({
-                version: 2,
+                version: 3,
                 workspaces: speedWorkspaces(36),
                 headerLayout: { hiddenGroups: ["PID Settings"], hiddenFields: [], paneOrder: [] },
             }),
@@ -509,7 +509,7 @@ describe("Blackbox workspace units", () => {
         ];
 
         await loadWorkspaces(
-            textFile(JSON.stringify({ version: 2, workspaces, chartUnits: KMH_M })),
+            textFile(JSON.stringify({ version: 3, workspaces, chartUnits: KMH_M })),
             workspaceStore,
             vi.fn(),
             () => MPH_FT,
@@ -522,7 +522,7 @@ describe("Blackbox workspace units", () => {
     });
 
     it("reads a file without units as the old defaults, m/s and metres", async () => {
-        for (const payload of [{ version: 2, workspaces: speedWorkspaces(10) }, speedWorkspaces(10)]) {
+        for (const payload of [{ version: 3, workspaces: speedWorkspaces(10) }, speedWorkspaces(10)]) {
             const workspaceStore = emptyStore();
 
             await loadWorkspaces(textFile(JSON.stringify(payload)), workspaceStore, vi.fn(), () => KMH_M);
