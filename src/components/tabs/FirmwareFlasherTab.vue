@@ -148,7 +148,7 @@ import WikiButton from "../elements/WikiButton.vue";
 import { i18n } from "../../js/localization";
 import { useDialog } from "@/composables/useDialog";
 import { useCloudBuild } from "../../composables/useCloudBuild";
-import { requireTargetReleases, useBoardSelection } from "../../composables/useBoardSelection";
+import { useBoardSelection } from "../../composables/useBoardSelection";
 import { useFirmwareFlashing, cleanUnifiedConfigFile } from "../../composables/useFirmwareFlashing";
 import { get as getConfig, set as setConfig } from "../../js/ConfigStorage";
 import { get as getStorage, set as setStorage } from "../../js/SessionStorage";
@@ -811,9 +811,18 @@ export default defineComponent({
             }
 
             const target = boardSelection.state.selectedBoard;
+            // The selection can change during each fetch below (another board, another version).
+            // A result for a board or version that is no longer selected must not replace the
+            // state of the selected one.
+            const stillSelected = () =>
+                boardSelection.state.selectedBoard === target &&
+                boardSelection.state.selectedFirmwareVersion === releaseStr;
 
             const loadCommitsForUnstableRelease = async (detail: TargetDetail) => {
                 const commits = await buildApi.loadCommits(detail.release);
+                if (!stillSelected()) {
+                    return;
+                }
                 if (commits) {
                     state.commitOptions = commits.map((commit: { message: string; sha: string }) => ({
                         label: commit.message.split("\n")[0],
@@ -865,6 +874,9 @@ export default defineComponent({
 
             try {
                 const targetDetail = await buildApi.loadTarget(target, releaseStr);
+                if (!stillSelected()) {
+                    return;
+                }
                 await loadTargetDetail(targetDetail);
 
                 // Show release notes after loading target detail
@@ -883,12 +895,18 @@ export default defineComponent({
                 const buildKey = cloudBuild.state.cloudBuildKey;
                 if (buildKey && validateBuildKey()) {
                     const options = await buildApi.loadOptionsByBuildKey(releaseStr, buildKey);
+                    if (!stillSelected()) {
+                        return;
+                    }
                     if (options) {
                         buildOptions(options);
                         return;
                     }
                 }
                 const options = await buildApi.loadOptions(releaseStr);
+                if (!stillSelected()) {
+                    return;
+                }
                 buildOptions(options);
             } catch (error) {
                 console.error("Failed to load build options:", error);
@@ -1396,8 +1414,7 @@ export default defineComponent({
 
                 if (boardTarget) {
                     try {
-                        const targetReleases = await requireTargetReleases(buildApi, boardTarget);
-                        await populateReleases({ target: boardTarget, releases: targetReleases.releases });
+                        await boardSelection.loadReleases(boardTarget);
                     } catch (error) {
                         console.error(
                             `${logHead} Failed to load target releases when hiding development releases:`,

@@ -56,6 +56,13 @@ let mspHelper: MspHelper | null = null;
  */
 const PROBE_TIMEOUT_MS = 15000;
 
+/**
+ * The longest time that the probe waits for its close before it ends the lease. A close can stall
+ * (for example a native BLE disconnect). The transport still tracks that close: a new open on it
+ * waits until the close ends, so the link state stays defined.
+ */
+const CLOSE_TIMEOUT_MS = 5000;
+
 class AutoDetect {
     targetAvailable = false;
     cloudBuildOptions?: string[];
@@ -340,12 +347,22 @@ class AutoDetect {
         // that completes later is closed by the facade, so the port does not stay held.
         serial.cancelPendingOpen();
         // Disconnect first, so the once-registered disconnect handler can fire
+        let closeTimer: ReturnType<typeof setTimeout> | undefined;
         try {
-            await serial.disconnect();
+            const closeTimedOut = new Promise<boolean>((resolve) => {
+                closeTimer = setTimeout(() => resolve(true), CLOSE_TIMEOUT_MS);
+            });
+            if (await Promise.race([serial.disconnect().then(() => false), closeTimedOut])) {
+                console.warn(`Board probe close did not end in ${CLOSE_TIMEOUT_MS} ms: the probe ends now`);
+                // The close event did not come, so the once listener is still registered. Remove
+                // it, or the close of a later link runs this probe's onClosed.
+                serial.removeEventListener("disconnect", this.boundHandleDisconnect);
+            }
         } catch (error) {
             // Log the error with context but continue to run cleanup
             console.error("Serial disconnection failed:", error);
         } finally {
+            clearTimeout(closeTimer);
             // Remove event listeners using stored references (disconnect listener is once-registered and already removed)
             serial.removeEventListener("receive", this.boundHandleSerialReceive);
             serial.removeEventListener("connect", this.boundHandleConnect);
