@@ -221,7 +221,6 @@ vi.mock("../../src/components/eventBus", () => ({
 }));
 
 import {
-    cancelRebootReconnect,
     connectDisconnect,
     disconnect,
     initializeSerialBackend,
@@ -939,26 +938,6 @@ describe("serial_backend BLE Save-and-Reboot reconnect", () => {
         }
     });
 
-    it("drops the tab a save was reopening when the reboot reconnect is abandoned unconnected", () => {
-        const navigationStore = useNavigationStore();
-        vi.useFakeTimers();
-        try {
-            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
-            useDevicesStore().autoConnect = true;
-            establishConnection();
-            navigationStore.tabAfterReconnect = { tab: "ports", mode: "connected" };
-
-            reinitializeConnection();
-            cancelRebootReconnect();
-
-            expect(getConnectionState().isRebootWindowOpen).toBe(false);
-            expect(navigationStore.tabAfterReconnect).toBeNull();
-        } finally {
-            vi.advanceTimersByTime(30000);
-            vi.useRealTimers();
-        }
-    });
-
     it("drops the tab a save was reopening when the reconnect lands in a CLI-only session", () => {
         const navigationStore = useNavigationStore();
         navigationStore.tabAfterReconnect = { tab: "backups", mode: "loggedin" };
@@ -970,17 +949,6 @@ describe("serial_backend BLE Save-and-Reboot reconnect", () => {
 
         expect(getConnectionState().state).toBe("CLI");
         expect(navigationStore.tabAfterReconnect).toBeNull();
-    });
-
-    it("keeps the tab a save was reopening when the reconnect is abandoned on a live link", () => {
-        const navigationStore = useNavigationStore();
-        const connectionStore = useConnectionStore();
-        navigationStore.tabAfterReconnect = { tab: "ports", mode: "connected" };
-        connectionStore.connectionValid = true;
-
-        cancelRebootReconnect();
-
-        expect(navigationStore.tabAfterReconnect).toEqual({ tab: "ports", mode: "connected" });
     });
 
     it("an intentional disconnect during the reboot window cancels the reconnect retry", () => {

@@ -1643,22 +1643,6 @@ export function prepareRebootReconnect() {
     openRebootWindow();
 }
 
-/**
- * Abandon a reconnect cycle in progress (a tab leaving, a flow cancelling its own reboot).
- * Stops the timers and settles the window; harmless when no reboot is running.
- */
-export function cancelRebootReconnect() {
-    const connectionStore = useConnectionStore();
-    stopRebootReconnect();
-    if (getConnectionState().isRebootWindowOpen) {
-        getConnectionState().concludeReboot(connectionStore.connectionValid);
-    }
-    // Abandoned without a connection, nothing will reopen the tab a save was heading for.
-    if (!connectionStore.connectionValid) {
-        dropTabAfterReconnect();
-    }
-}
-
 // A reboot window that ends without a reconnect (timed out, Auto-Connect off, board unplugged)
 // drops the tab a save-and-reboot was heading for, so a later, unrelated connect opens the
 // remembered tab or Setup instead of jumping to it.

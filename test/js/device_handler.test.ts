@@ -377,6 +377,20 @@ describe("DeviceHandler.selectActivePort — open manual link", () => {
         expect(devices().selected).toEqual({ type: "manual" });
     });
 
+    // A refused retry inside the window sets the phase to FAILED until the next tick.
+    it("keeps the manual selection between two failed retries of a reboot", () => {
+        devices().selected = { type: "manual" };
+        getConnectionState().requestReboot(20000, {
+            address: { type: "manual", target: "tcp://192.168.4.1:5761" },
+            device: null,
+        });
+        getConnectionState().setPhase("FAILED");
+        useConnectionStore().connectedTo = null;
+        devices().lists.serial = [FC];
+
+        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual({ type: "manual" });
+    });
+
     it("selects the added device once the manual link is closed", () => {
         devices().selected = { type: "manual" };
         useConnectionStore().connectedTo = null;
