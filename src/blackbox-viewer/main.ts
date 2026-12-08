@@ -478,11 +478,11 @@ export function bootstrapViewer(): () => void {
         if (!savedConfig) {
             return false;
         }
-        const memPitot = inMemory.flatMap((panel) => panel.fields ?? []).find((field) => field.name === "pitot[0]")
-            ?.curve?.MinMax;
-        const savedPitot = savedConfig.flatMap((panel) => panel.fields ?? []).find((field) => field.name === "pitot[0]")
-            ?.curve?.MinMax;
-        return memPitot?.min === savedPitot?.min && memPitot?.max === savedPitot?.max;
+        const memPitot = inMemory.flatMap((panel) => panel.fields ?? []).filter((field) => field.name === "pitot[0]");
+        const savedPitot = savedConfig.flatMap((panel) => panel.fields ?? []).filter((field) => field.name === "pitot[0]");
+        return memPitot.length === savedPitot.length && memPitot.every((field, i) =>
+            field.curve?.MinMax?.min === savedPitot[i]?.curve?.MinMax?.min &&
+            field.curve?.MinMax?.max === savedPitot[i]?.curve?.MinMax?.max);
     }
 
     // Store to local cache and update Workspace Selector control
