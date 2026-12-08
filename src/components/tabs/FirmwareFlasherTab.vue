@@ -800,14 +800,21 @@ export default defineComponent({
 
         /**
          * Fetches the commits of an unstable cloud build release, when expert mode shows them.
+         * The commit list is optional: when its fetch fails, the release stays buildable at its
+         * default commit, with an empty list.
          * @returns undefined when the commit list is not shown; else the commits (null when the
-         *   build server has none)
+         *   build server has none, or the fetch failed)
          */
         const fetchCommitsToShow = async (detail: TargetDetail): Promise<CommitList | undefined> => {
             if (detail.cloudBuild !== true || !state.expertMode || detail.releaseType !== "Unstable") {
                 return undefined;
             }
-            return buildApi.loadCommits(detail.release);
+            try {
+                return await buildApi.loadCommits(detail.release);
+            } catch (error) {
+                console.error("Failed to load commits:", error);
+                return null;
+            }
         };
 
         /**
@@ -895,6 +902,10 @@ export default defineComponent({
             if (!state.isConfigLocal) {
                 clearBoardConfig();
             }
+            // A commit belongs to the release it was picked for (also a custom PR or branch entry).
+            // Without a pick, the build server builds the release at its default commit.
+            state.selectedCommit = undefined;
+            state.commitOptions = [];
 
             // With no board or release there is nothing to ask the build server for. The requests
             // used to go out anyway, as ".../undefined", and their 404s ended in the same state.
