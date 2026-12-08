@@ -264,6 +264,13 @@ export async function loadWorkspaces(
             }
 
             rescaleGraphBounds(configs, fileUnits, chartUnits());
+            // After the rescale, every non-null workspace's bounds are in the viewer's units,
+            // so mark them so no later startup migrates them again.
+            for (const workspace of workspaces as WorkspaceList) {
+                if (workspace) {
+                    workspace.pitotBoundsMigrated = true;
+                }
+            }
         }
     } catch (error) {
         reportInvalidWorkspace(error);

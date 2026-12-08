@@ -24,7 +24,7 @@ import "./vendor";
 import { MapGrapher } from "./graph_map";
 import { FlightLogGrapher } from "./grapher";
 import { loadConfigurationFile, ConfigurationDefaults } from "./configuration";
-import { GraphConfig, type GraphPanelConfig } from "./graph_config";
+import { GraphConfig, type GraphPanelConfig, type StoredGraphConfig } from "./graph_config";
 import { bindGraphTouch } from "./graph_touch";
 import { SeekBar } from "./seekbar";
 import ctzsnoozeWorkspace from "./ws_ctzsnooze.json";
@@ -389,10 +389,15 @@ export function bootstrapViewer(): () => void {
     function newGraphConfig(newConfig: GraphPanelConfig[], noRedraw?: boolean) {
         graphStore.lastGraphConfig = graphStore.graphConfig; // Remember the last configuration.
         graphStore.graphConfig = newConfig;
+        // A config the user just created is already in the current units: nothing to migrate.
+        graphStore.graphConfigPitotBoundsMigrated = true;
         activeGraphConfig.setRedrawChart(!noRedraw);
         activeGraphConfig.adaptGraphs(loadedFlightLog(), newConfig);
 
-        prefs.set("graphConfig", newConfig);
+        prefs.set("graphConfig", {
+            graphConfig: newConfig,
+            pitotBoundsMigrated: true,
+        } satisfies StoredGraphConfig);
     }
 
     /** The units the graph bounds in memory and in storage are in; set from storage at startup. */
@@ -422,21 +427,26 @@ export function bootstrapViewer(): () => void {
         prefs.set(CHART_UNITS_PREF, units);
         prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
         if (graphStore.graphConfig) {
-            prefs.set("graphConfig", graphStore.graphConfig);
+            prefs.set("graphConfig", {
+                graphConfig: graphStore.graphConfig,
+                pitotBoundsMigrated: graphStore.graphConfigPitotBoundsMigrated,
+            } satisfies StoredGraphConfig);
         }
     }
 
     /**
-     * True when every workspace's pitot[0] bounds in memory match the ones just saved.
-     * PrefStorage.set() swallows quota errors, so the migration verifies its write by
-     * reading back rather than trusting set(); a mismatch means the write failed and the
-     * migration should run again on the next startup.
+     * True when every workspace's pitot[0] bounds and migration flag in memory match
+     * what was saved. A mismatch means the write failed, so the migration runs again
+     * on the next startup for the workspaces still unmarked.
      */
-    function workspacesMatch(inMemory: WorkspaceList, saved: WorkspaceList | undefined): boolean {
+    function workspacesMatchMigrated(inMemory: WorkspaceList, saved: WorkspaceList | undefined): boolean {
         if (!saved || saved.length !== inMemory.length) {
             return false;
         }
         for (let i = 0; i < inMemory.length; i++) {
+            if ((inMemory[i]?.pitotBoundsMigrated ?? false) !== (saved[i]?.pitotBoundsMigrated ?? false)) {
+                return false;
+            }
             const a = inMemory[i]?.graphConfig?.flatMap((panel) => panel.fields ?? []) ?? [];
             const b = saved[i]?.graphConfig?.flatMap((panel) => panel.fields ?? []) ?? [];
             if (a.length !== b.length) {
@@ -454,6 +464,25 @@ export function bootstrapViewer(): () => void {
             }
         }
         return true;
+    }
+
+    /** True when the persisted graphConfig's pitot[0] bounds match memory. */
+    function graphConfigMatchesMigrated(
+        inMemory: GraphPanelConfig[] | null | undefined,
+        saved: StoredGraphConfig | GraphPanelConfig[] | undefined,
+    ): boolean {
+        const savedConfig = Array.isArray(saved) ? saved : saved?.graphConfig;
+        if (!inMemory) {
+            return savedConfig == null;
+        }
+        if (!savedConfig) {
+            return false;
+        }
+        const memPitot = inMemory.flatMap((panel) => panel.fields ?? []).find((field) => field.name === "pitot[0]")
+            ?.curve?.MinMax;
+        const savedPitot = savedConfig.flatMap((panel) => panel.fields ?? []).find((field) => field.name === "pitot[0]")
+            ?.curve?.MinMax;
+        return memPitot?.min === savedPitot?.min && memPitot?.max === savedPitot?.max;
     }
 
     // Store to local cache and update Workspace Selector control
@@ -485,10 +514,15 @@ export function bootstrapViewer(): () => void {
     }
 
     // Save current config
+    // Save current config
     function onSaveWorkspace(id: number, title: string) {
+        const currentGraphConfig = graphStore.graphConfig;
+        if (!currentGraphConfig) {
+            return;
+        }
         workspaceStore.workspaceGraphConfigs[id] = {
-            title: title,
-            graphConfig: graphStore.graphConfig,
+            title,
+            graphConfig: currentGraphConfig,
         };
         onSwitchWorkspace(workspaceStore.workspaceGraphConfigs, id);
     }
@@ -760,10 +794,14 @@ export function bootstrapViewer(): () => void {
         });
 
         prefs.get("graphConfig", function (item) {
-            const saved = GraphConfig.load(item as GraphPanelConfig[] | null);
+            const stored = item as StoredGraphConfig | GraphPanelConfig[] | null;
+            const saved = GraphConfig.load(stored);
             if (saved) {
                 graphStore.graphConfig = saved;
             }
+            graphStore.graphConfigPitotBoundsMigrated = Array.isArray(stored)
+                ? false
+                : (stored?.pitotBoundsMigrated ?? false);
         });
 
         // Only once the workspaces and the saved graphConfig are in: converting before either loads would
@@ -772,41 +810,86 @@ export function bootstrapViewer(): () => void {
             chartUnits = parseChartUnits(units) ?? LEGACY_CHART_UNITS;
         });
 
-        // Preferences saved before pitot[0] was in UNIT_FACTORS hold its bounds in m/s while
-        // chartUnits records the units of every other field. Normalise them once before
-        // syncChartUnits() rescales everything to the current units, and remember that so later
-        // startups do not convert them again.
-        prefs.get(PITOT_BOUNDS_MIGRATED_PREF, function (migrated) {
-            if (migrated) return;
+        /**
+         * Migrate each workspace's pitot[0] bounds from m/s once, marking it in the same
+         * object. A failed write leaves only that workspace unmarked, so the next startup
+         * retries it and never re-converts one already marked.
+         */
+        function migrateWorkspacePitotBounds(workspaces: WorkspaceList): boolean {
+            let changed = false;
+            for (const workspace of workspaces) {
+                if (!workspace || workspace.pitotBoundsMigrated) {
+                    continue;
+                }
+                if (chartUnits.speedUnits !== 1) {
+                    rescaleGraphBounds(
+                        [workspace.graphConfig],
+                        { ...chartUnits, speedUnits: 1 },
+                        chartUnits,
+                        PITOT_ONLY,
+                    );
+                }
+                workspace.pitotBoundsMigrated = true;
+                changed = true;
+            }
+            return changed;
+        }
 
+        /**
+         * Migrate the persisted graphConfig's pitot[0] bounds from m/s once, marking it on
+         * the store so syncChartUnits() writes the marker back.
+         */
+        function migrateGraphConfigPitotBounds(): boolean {
+            if (!graphStore.graphConfig || graphStore.graphConfigPitotBoundsMigrated) {
+                return false;
+            }
             if (chartUnits.speedUnits !== 1) {
                 rescaleGraphBounds(
-                    [
-                        activeGraphConfig.getGraphs(),
-                        graphStore.graphConfig,
-                        graphStore.lastGraphConfig,
-                        ...workspaceStore.workspaceGraphConfigs.map((w) => w?.graphConfig),
-                    ],
+                    [graphStore.graphConfig, graphStore.lastGraphConfig, activeGraphConfig.getGraphs()],
                     { ...chartUnits, speedUnits: 1 },
                     chartUnits,
                     PITOT_ONLY,
                 );
             }
+            graphStore.graphConfigPitotBoundsMigrated = true;
+            return true;
+        }
 
-            // Persist and verify. PrefStorage.set() swallows quota errors, so read back and
-            // only mark the migration done when the saved bounds really hold the migrated
-            // values. A failed write leaves the flag unset, so the next startup retries.
-            prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
-            if (graphStore.graphConfig) {
-                prefs.set("graphConfig", graphStore.graphConfig);
+        prefs.get(PITOT_BOUNDS_MIGRATED_PREF, function (migrated) {
+            if (migrated) {
+                return;
             }
 
-            prefs.get("workspaceGraphConfigs", function (saved) {
-                const savedWorkspaces = saved as WorkspaceList | undefined;
-                if (!workspacesMatch(workspaceStore.workspaceGraphConfigs, savedWorkspaces)) {
-                    return; // write failed or was truncated; retry next startup
-                }
-                prefs.set(PITOT_BOUNDS_MIGRATED_PREF, true);
+            const workspacesChanged = migrateWorkspacePitotBounds(workspaceStore.workspaceGraphConfigs);
+            const graphConfigChanged = migrateGraphConfigPitotBounds();
+
+            if (workspacesChanged) {
+                prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
+            }
+            if (graphConfigChanged && graphStore.graphConfig) {
+                prefs.set("graphConfig", {
+                    graphConfig: graphStore.graphConfig,
+                    pitotBoundsMigrated: true,
+                } satisfies StoredGraphConfig);
+            }
+
+            // PrefStorage.set() swallows quota errors, so read back before trusting the
+            // global shortcut. A failed write leaves the per-workspace markers unset and
+            // only the workspaces still unmarked are migrated again next startup.
+            prefs.get("workspaceGraphConfigs", function (savedWorkspaces) {
+                prefs.get("graphConfig", function (savedGraphConfig) {
+                    const workspacesOk = workspacesMatchMigrated(
+                        workspaceStore.workspaceGraphConfigs,
+                        savedWorkspaces as WorkspaceList | undefined,
+                    );
+                    const graphConfigOk = graphConfigMatchesMigrated(
+                        graphStore.graphConfig,
+                        savedGraphConfig as StoredGraphConfig | GraphPanelConfig[] | undefined,
+                    );
+                    if (workspacesOk && graphConfigOk) {
+                        prefs.set(PITOT_BOUNDS_MIGRATED_PREF, true);
+                    }
+                });
             });
         });
 

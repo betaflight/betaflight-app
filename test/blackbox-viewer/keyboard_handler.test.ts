@@ -85,7 +85,7 @@ describe("createKeydownHandler", () => {
     });
 
     it("switches to a stored workspace with a digit, and saves one with Shift", () => {
-        ctx.workspaceStore.workspaceGraphConfigs[2] = { title: "Tune", graphConfig: null };
+        ctx.workspaceStore.workspaceGraphConfigs[2] = { title: "Tune", graphConfig: [] };
         press(key("Digit2", "2"));
         expect(ctx.onSwitchWorkspace).toHaveBeenCalledWith(ctx.workspaceStore.workspaceGraphConfigs, 2);
         press(key("Digit5", "5"));

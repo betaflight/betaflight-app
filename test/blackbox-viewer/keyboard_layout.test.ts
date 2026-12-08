@@ -265,7 +265,7 @@ describe("Keyboard Handler - Layout Independence", () => {
 
     describe('Digit keys - Use event.code.startsWith("Digit") (unchanged)', () => {
         it("should handle workspace switch on digit 1", () => {
-            mockCtx.workspaceStore.workspaceGraphConfigs[1] = { title: "Test", graphConfig: null };
+            mockCtx.workspaceStore.workspaceGraphConfigs[1] = { title: "Test", graphConfig: [] };
 
             const event = createKeyboardEvent("1", "Digit1");
 
@@ -276,7 +276,7 @@ describe("Keyboard Handler - Layout Independence", () => {
         });
 
         it("should handle workspace switch on digit 5", () => {
-            mockCtx.workspaceStore.workspaceGraphConfigs[5] = { title: "Test", graphConfig: null };
+            mockCtx.workspaceStore.workspaceGraphConfigs[5] = { title: "Test", graphConfig: [] };
 
             const event = createKeyboardEvent("5", "Digit5");
 
