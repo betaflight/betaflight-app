@@ -169,7 +169,10 @@ export function createFlasherState(flashing: Readonly<Ref<boolean>> = ref(false)
         flashManualBaudRate: 256000,
         // Dialog states
         dialogUnstableFirmwareAcknowledgementCheckbox: false,
-        /** True while a flash runs: from the Flash click until the flash ends. */
+        /**
+         * True while a flash runs: from the Flash click until the flash ends. Read-only: it reads
+         * the flash lease (a write has no effect). The flash takes and ends its lease.
+         */
         flashingInProgress: flashing,
         lastFlashResultText: "",
         lastFlashResultClass: "",

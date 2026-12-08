@@ -714,26 +714,35 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
     /**
      * Exit DFU mode
      */
-    const exitDfu = async (options: { dfuExitButtonDisabled?: boolean; connectLock?: boolean } = {}) => {
-        const { dfuExitButtonDisabled, connectLock } = options;
-
-        if (!dfuExitButtonDisabled && !connectLock) {
-            try {
-                console.log(`${logHead} Closing DFU`);
-                const device = await getDfuProtocol().requestPermission();
-                if (device) {
-                    await getDfuProtocol().connect(device.path, firmwareState.parsedHex, {
-                        exitDfu: true,
-                        flashingMessage,
-                        flashProgress,
-                        flashMessageTypes: FLASH_MESSAGE_TYPES,
-                    });
-                } else {
-                    console.log(`${logHead} No DFU device selected`);
-                }
-            } catch (e) {
-                console.log(`${logHead} Exiting DFU failed: ${errorMessageOf(e)}`);
+    const exitDfu = async (options: { dfuExitButtonDisabled?: boolean } = {}) => {
+        if (options.dfuExitButtonDisabled) {
+            return;
+        }
+        // The DFU exit uses the USB link like a flash, so it holds an operation lease: a flash or
+        // a probe cannot start during it. The DFU protocol releases the lease when it ends.
+        const lease = getConnectionManager().acquireOperation("dfu_exit");
+        if (!lease) {
+            console.log(`${logHead} DFU exit refused: another operation holds the link`);
+            return;
+        }
+        try {
+            console.log(`${logHead} Closing DFU`);
+            const device = await getDfuProtocol().requestPermission();
+            if (device) {
+                await getDfuProtocol().connect(device.path, firmwareState.parsedHex, {
+                    exitDfu: true,
+                    flashingMessage,
+                    flashProgress,
+                    flashMessageTypes: FLASH_MESSAGE_TYPES,
+                    lease,
+                });
+            } else {
+                console.log(`${logHead} No DFU device selected`);
+                lease.release();
             }
+        } catch (e) {
+            console.log(`${logHead} Exiting DFU failed: ${errorMessageOf(e)}`);
+            lease.release();
         }
     };
 

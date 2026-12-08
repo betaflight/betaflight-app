@@ -359,8 +359,8 @@ export default defineComponent({
             }
 
             // Capture terminal flash results for persistence (VALID = success, INVALID = failure)
-            // Must check flashProgressValue because flashProgress(100) clears flashingInProgress
-            // before the final flashingMessage call arrives.
+            // Must check flashProgressValue too: the flash lease (flashingInProgress) can end
+            // before the final message arrives.
             if (
                 (state.flashingInProgress || state.flashProgressValue > 0) &&
                 (type === FLASH_MESSAGE_TYPES.VALID || type === FLASH_MESSAGE_TYPES.INVALID)
@@ -1537,7 +1537,6 @@ export default defineComponent({
         const handleExitDfu = async () => {
             await firmwareFlashing.exitDfu({
                 dfuExitButtonDisabled: state.dfuExitButtonDisabled,
-                connectLock: connectionStore.connectLock,
             });
         };
 
@@ -1797,7 +1796,8 @@ export default defineComponent({
                     // The restore owns the link until it ends: no tab change, connect or probe.
                     const lease = getConnectionManager().acquireOperation("backup_restore");
                     if (!lease) {
-                        gui_log(i18n.getMessage("tabSwitchWaitForOperation"));
+                        gui_log($t("tabSwitchWaitForOperation"));
+                        dialog.openInfo($t("warningTitle"), $t("tabSwitchWaitForOperation"), () => {});
                         return;
                     }
                     restoreLease = lease;

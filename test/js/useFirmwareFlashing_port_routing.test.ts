@@ -61,9 +61,8 @@ const firmware: ParsedHex = {
     start_linear_address: 0,
 };
 
-function flash(address: DeviceAddress | null) {
-    useDevicesStore().select(address);
-    const flashing = useFirmwareFlashing({
+function flasher() {
+    return useFirmwareFlashing({
         flashingMessage: vi.fn(),
         flashProgress: vi.fn(),
         FLASH_MESSAGE_TYPES: {
@@ -77,6 +76,11 @@ function flash(address: DeviceAddress | null) {
         },
         $t: (key) => key,
     });
+}
+
+function flash(address: DeviceAddress | null) {
+    useDevicesStore().select(address);
+    const flashing = flasher();
     flashing.firmwareState.parsedHex = firmware;
     // A flash runs under the operation lease that the tab takes at the Flash click.
     flashing.startFlashing({ config: {}, lease: getConnectionManager().acquireOperation("firmware_flasher") });
@@ -123,5 +127,45 @@ describe("useFirmwareFlashing port routing", () => {
 
         expect(dfuRequestPermission).toHaveBeenCalled();
         expect(stm32Connect).not.toHaveBeenCalled();
+    });
+
+    describe("DFU exit", () => {
+        const exitDfu = () => flasher().exitDfu();
+
+        it("holds its own operation lease and passes it to the DFU protocol", async () => {
+            dfuRequestPermission.mockResolvedValueOnce({ path: "usb_1" } as never);
+
+            await exitDfu();
+
+            const lease = dfuConnect.mock.calls[0][2].lease;
+            expect(lease.owner).toBe("dfu_exit");
+            // The DFU protocol ends it when the exit ends (mocked here, so it is still held).
+            expect(getConnectionManager().operation).toBe(lease);
+            lease.release();
+        });
+
+        it("ends its lease when no DFU device is picked", async () => {
+            await exitDfu();
+
+            expect(dfuConnect).not.toHaveBeenCalled();
+            expect(getConnectionManager().busy.value).toBe(false);
+        });
+
+        it("ends its lease when the DFU request fails", async () => {
+            dfuRequestPermission.mockRejectedValueOnce(new Error("blocked"));
+
+            await exitDfu();
+
+            expect(getConnectionManager().busy.value).toBe(false);
+        });
+
+        it("does not start while a flash holds the link", async () => {
+            const flashLease = getConnectionManager().acquireOperation("firmware_flasher");
+
+            await exitDfu();
+
+            expect(dfuRequestPermission).not.toHaveBeenCalled();
+            expect(getConnectionManager().operation).toBe(flashLease);
+        });
     });
 });

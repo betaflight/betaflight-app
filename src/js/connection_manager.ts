@@ -90,8 +90,9 @@ class OwnedLease implements Lease {
 }
 
 /**
- * The owner of the transitional lock. Until the flasher and the OSD tab take their own leases
- * (#5889 task 9, steps 2 and 3), a write of connectionStore.connectLock takes or ends this lease.
+ * The owner of the transitional lock. Until the OSD tab takes its own lease (#5889 task 9,
+ * step 3), a write of connectionStore.connectLock takes or ends this lease. The flash holds its
+ * own operation lease.
  */
 const LEGACY_LOCK_OWNER = "connectLock";
 
@@ -200,7 +201,7 @@ export class ConnectionManager {
     }
 
     /**
-     * Transitional (#5889 task 9, until steps 2 and 3): the setter of connectionStore.connectLock.
+     * Transitional (#5889 task 9, until step 3, the OSD tab): the setter of connectionStore.connectLock.
      * True takes an operation lease, a child lease of the session when one is held. False ends that
      * lease only, never the lease of another owner.
      * @param locked - the value written to connectLock

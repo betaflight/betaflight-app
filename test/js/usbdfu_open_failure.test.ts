@@ -275,6 +275,21 @@ describe("DFU open failure diagnostics", () => {
         lease?.release();
     });
 
+    it("ends the lease of a duplicate connect that is not the lease of the session in progress", async () => {
+        __resetConnectionManagerForTests();
+        // A DFU exit is in progress with its own lease; a flash asks to connect.
+        const exitLease = getConnectionManager().acquireOperation("dfu_exit");
+        const dfu = createDfu(new FailingOpenTransport(accessDenied()), { lease: exitLease });
+        dfu._connecting = true;
+        exitLease?.release();
+        const flashLease = getConnectionManager().acquireOperation("firmware_flasher");
+
+        await dfu.connect("usb_test", null, { ...recordFlasherHooks().hooks, flashMessageTypes, lease: flashLease });
+
+        expect(flashLease?.released).toBe(true);
+        expect(getConnectionManager().busy.value).toBe(false);
+    });
+
     it("releases the caller's flasher when a connect is ignored because another is in progress", async () => {
         const inProgress = recordFlasherHooks();
         const ignored = recordFlasherHooks();

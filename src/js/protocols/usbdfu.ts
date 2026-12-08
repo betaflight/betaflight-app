@@ -362,9 +362,12 @@ export class UsbDfuProtocol extends EventTarget {
     ): Promise<void> {
         if (this._connecting) {
             console.warn(`${this.logHead} Connect already in progress, ignoring duplicate call`);
-            // Release the caller's flasher UI for this request. The session in progress keeps its
-            // own options and its lease (the same flash lease when the same flash asked twice), so
-            // this does not touch it.
+            // This request ends here. End its lease, unless it is the lease of the session in
+            // progress (the same flash asked twice). The session in progress keeps its own
+            // options and its lease.
+            if (options?.lease && options.lease !== this.options?.lease) {
+                options.lease.release();
+            }
             options?.resetFlashingState?.();
             return;
         }
