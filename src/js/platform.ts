@@ -130,8 +130,9 @@ export function createSerialTransports(): TransportSlot[] {
 }
 
 /**
- * Whether DFU goes through a native transport. Android's system webview, WebKitGTK and WKWebView
- * have no WebUSB. WebView2 (Tauri on Windows) and Chromium have it.
+ * The DFU transport of this platform. Android's system webview, WebKitGTK and WKWebView have no
+ * WebUSB, so they use a native transport. WebView2 (Tauri on Windows) and Chromium have WebUSB.
+ * A browser without WebUSB gets the WebUSB transport too, but it has no DFU device type.
  */
 function dfuTransport(): "capacitor" | "tauri" | "webusb" {
     if (shell() === "android") {
@@ -178,7 +179,7 @@ export function getPlatformOptions(): PlatformOptions {
         options = Object.freeze({
             serial: slots.has("serial"),
             bluetooth: slots.has("bluetooth"),
-            usb: shell() !== "browser" || hasWebUsb(),
+            usb: dfuTransport() !== "webusb" || hasWebUsb(),
             tcp: shell() === "tauri",
         });
     }

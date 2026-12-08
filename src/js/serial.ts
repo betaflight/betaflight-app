@@ -273,15 +273,23 @@ class Serial extends EventTarget {
     }
 
     /**
-     * Whether a manual target can be opened here, judged by its scheme. A browser has no raw
-     * sockets, so a tcp:// address (SITL, the Betaflight bridge) is unreachable from one
-     * however it is routed, and offering it only produces a connection that always fails.
+     * Whether a manual target can be opened here. Two cases fail:
+     * - A target that routes to a slot this platform does not have. For example, a browser without
+     *   Web Serial has no serial slot, so a path such as COM3 or a host with no scheme cannot open.
+     * - A raw tcp:// target where the "tcp" slot is a WebSocket. A browser has no raw sockets, so
+     *   SITL and the Betaflight bridge are unreachable from one however the target is routed.
      * @param target - a manual target (URL or bare host[:port])
      * @returns true when a transport on this platform understands it
      */
     canOpen(target: string): boolean {
+        if (typeof target !== "string" || target === "") {
+            return true;
+        }
+        if (!this.selectProtocol({ type: "manual", target })) {
+            return false;
+        }
         // In a browser the "tcp" slot is a WebSocket, which opens ws:// and wss:// only.
-        return !isRawTcpTarget(typeof target === "string" ? target : "") || this.capabilitiesOf("tcp").rawTcp;
+        return !isRawTcpTarget(target) || this.capabilitiesOf("tcp").rawTcp;
     }
 
     /**
@@ -300,8 +308,14 @@ class Serial extends EventTarget {
             // The transport waits for its own close before it opens. Drop the events of that close.
             this._supersedeClose();
             this._protocol = this.selectProtocol(address);
-            // An address with no slot on this platform throws here, and is logged below.
-            result = await this._protocol!.connect(connectionPath(address), options);
+            if (this._protocol) {
+                result = await this._protocol.connect(connectionPath(address), options);
+            } else {
+                // This platform has no transport for the address. Fail at once, as a transport
+                // does for a path it does not know: the caller waits for the "connect" event.
+                console.error(`${this.logHead} No transport on this platform for '${describeAddress(address)}'`);
+                this.dispatchEvent(new CustomEvent("connect", { detail: false }));
+            }
         } catch (error) {
             console.error(
                 `${this.logHead} Error during connection to '${describeAddress(address)}' with protocol '${this._protocol?.constructor?.name || "undefined"}':`,

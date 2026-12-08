@@ -28,6 +28,7 @@ const platform = vi.hoisted(() => ({
     isTauri: true,
     isTauriMacOS: false,
     webBluetooth: true,
+    webSerial: true,
 }));
 
 // The platform registry (src/js/platform.ts) reads these to choose the slots.
@@ -35,7 +36,7 @@ vi.mock("../../src/js/utils/checkCompatibility", () => ({
     isAndroid: () => false,
     isTauri: () => platform.isTauri,
     isTauriMacOS: () => platform.isTauriMacOS,
-    hasWebSerial: () => true,
+    hasWebSerial: () => platform.webSerial,
     hasWebBluetooth: () => platform.webBluetooth,
     hasWebUsb: () => true,
 }));
@@ -84,16 +85,17 @@ const slot = (address: ConnectableAddress): string | undefined => serial.selectP
 /**
  * Rebuilds the serial singleton on the given platform. It builds its slot table at module load,
  * so the modules have to be reset for a changed platform to take effect.
- * @param {{macos?: boolean, tauri?: boolean, webBluetooth?: boolean}} on - the platform to
- *   report. `tauri` and `webBluetooth` default to true (Tauri on Windows, or a Chromium
- *   browser); `macos` defaults to false.
+ * @param {{macos?: boolean, tauri?: boolean, webBluetooth?: boolean, webSerial?: boolean}} on -
+ *   the platform to report. `tauri`, `webBluetooth` and `webSerial` default to true (Tauri on
+ *   Windows, or a Chromium browser); `macos` defaults to false.
  * @returns {void}
  */
-function usePlatform(on: { macos?: boolean; tauri?: boolean; webBluetooth?: boolean } = {}): void {
+function usePlatform(on: { macos?: boolean; tauri?: boolean; webBluetooth?: boolean; webSerial?: boolean } = {}): void {
     beforeEach(async () => {
         platform.isTauri = on.tauri ?? true;
         platform.isTauriMacOS = on.macos ?? false;
         platform.webBluetooth = on.webBluetooth ?? true;
+        platform.webSerial = on.webSerial ?? true;
         vi.resetModules();
         ({ serial } = await import("../../src/js/serial"));
     });
@@ -255,6 +257,21 @@ describe("serial.canOpen — which manual targets a platform understands", () =>
             expect(serial.canOpen("")).toBe(true);
             // A caller in JavaScript can still pass undefined.
             expect(serial.canOpen(undefined as unknown as string)).toBe(true);
+        });
+    });
+
+    // Firefox and Safari: no Web Serial, so no serial slot.
+    describe("in a browser without Web Serial", () => {
+        usePlatform({ tauri: false, webSerial: false });
+
+        it("rejects a target that routes to the missing serial slot", () => {
+            expect(serial.canOpen("COM3")).toBe(false);
+            expect(serial.canOpen("/dev/ttyUSB0")).toBe(false);
+            expect(serial.canOpen("192.168.4.1")).toBe(false);
+        });
+
+        it("accepts a WebSocket target", () => {
+            expect(serial.canOpen("ws://192.168.4.1")).toBe(true);
         });
     });
 
@@ -449,5 +466,28 @@ describe("serial.connect and takeNativePort — opened with the address's path",
 
         await expect(serial.takeNativePort({ type: "serial", id: "serial_9" })).resolves.toBeUndefined();
         expect(disconnect).not.toHaveBeenCalled();
+    });
+});
+
+describe("serial.connect — an address this platform has no transport for", () => {
+    usePlatform({ tauri: false, webSerial: false });
+
+    // serial_backend waits for the "connect" event, so the failure must come as one, at once.
+    it("fails at once with a connect event, and does not throw", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const events: unknown[] = [];
+        const listener = (event: Event) => events.push((event as CustomEvent).detail);
+        serial.addEventListener("connect", listener);
+        const callback = vi.fn();
+
+        try {
+            await expect(serial.connect(manual("COM3"), undefined, callback)).resolves.toBe(false);
+        } finally {
+            serial.removeEventListener("connect", listener);
+            vi.restoreAllMocks();
+        }
+
+        expect(events).toEqual([false]);
+        expect(callback).toHaveBeenCalledWith(false);
     });
 });
