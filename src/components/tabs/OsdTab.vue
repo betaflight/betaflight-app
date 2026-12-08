@@ -736,7 +736,7 @@ const uploadProgress = ref(0);
 const uploadProgressLabel = ref("");
 const { isSaving, runSave } = useSaving();
 const { reboot } = useReboot();
-const { rebootAfterFontUpload } = useOsdFontUpload();
+const { runUnderUploadLease, rebootAfterFontUpload } = useOsdFontUpload();
 const logoImageSizeParams = {
     logoWidthPx: FONT.constants.SIZES.CHAR_WIDTH * 24,
     logoHeightPx: FONT.constants.SIZES.CHAR_HEIGHT * 4,
@@ -1687,12 +1687,10 @@ function confirmFontUpload() {
 }
 
 async function flashFont() {
-    if (connectionStore.connectLock) {
-        return;
-    }
+    await runUnderUploadLease(uploadFont);
+}
 
-    connectionStore.connectLock = true;
-
+async function uploadFont() {
     // Wait for any background load (avoid uploading a partially replaced font).
     // Give up if the selected preset is still not the loaded font.
     await fontPresetLoad;
@@ -1700,7 +1698,6 @@ async function flashFont() {
     if (presetFont && FONT.data?.loaded_font_file !== presetFont.file) {
         console.error(`Font preset ${presetFont.file} is not loaded, cannot upload`);
         uploadProgressLabel.value = i18n.getMessage("osdSetupUploadingFontFailed");
-        connectionStore.connectLock = false;
         return;
     }
 
@@ -1717,17 +1714,13 @@ async function flashFont() {
             updatePreviewBuffer();
         } catch (err) {
             console.error("User cancelled custom font selection or error occurred", err);
-            connectionStore.connectLock = false;
             return; // Cancel the upload process
         }
     }
 
     // Warn before uploading a font (built-in or user supplied) that does not match the OSD's font mode.
-    if (FONT.isSmallFont() !== isFbOsdSmallFont.value) {
-        if (!confirmFontUpload()) {
-            connectionStore.connectLock = false;
-            return;
-        }
+    if (FONT.isSmallFont() !== isFbOsdSmallFont.value && !confirmFontUpload()) {
+        return;
     }
 
     uploadProgress.value = 0;
@@ -1757,8 +1750,6 @@ async function flashFont() {
     } catch (err) {
         console.error("Font upload failed:", err);
         uploadProgressLabel.value = i18n.getMessage("osdSetupUploadingFontFailed");
-    } finally {
-        connectionStore.connectLock = false;
     }
 }
 
