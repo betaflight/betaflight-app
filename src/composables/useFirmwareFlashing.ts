@@ -28,6 +28,7 @@ import read_hex_file from "../js/workers/hex_parser";
 import STM32 from "../js/protocols/webstm32";
 import ESP32 from "../js/protocols/esp32";
 import DeviceHandler from "../js/device_handler";
+import { getDfuProtocol } from "../js/platform";
 import { getConnectionState } from "../js/connection_state";
 import type { ParsedHex } from "../js/workers/hex_parser";
 import type { STM32FlashOptions } from "../js/protocols/webstm32";
@@ -413,7 +414,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             tracking?.sendEvent(tracking.EVENT_CATEGORIES.FLASHING, "DFU Flashing", {
                 filename: filename || null,
             });
-            void DeviceHandler.dfuProtocol.connect(selection.id, firmware, flashing_options);
+            void getDfuProtocol().connect(selection.id, firmware, flashing_options);
         } else if (selection?.type === "serial" && DeviceHandler.isListedDevice(selection)) {
             if (noRebootSequence) {
                 flashing_options.no_reboot = true;
@@ -435,7 +436,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         } else {
             console.log(`${logHead} No valid port detected, asking for permissions`);
 
-            DeviceHandler.dfuProtocol
+            getDfuProtocol()
                 .requestPermission()
                 .then((device) => {
                     // requestPermission() resolves null when the user cancels the chooser;
@@ -443,7 +444,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                     if (!device) {
                         throw new Error("No DFU device selected");
                     }
-                    DeviceHandler.dfuProtocol.connect(device.path, firmware, flashing_options);
+                    getDfuProtocol().connect(device.path, firmware, flashing_options);
                 })
                 .catch((error) => {
                     console.error("Permission request failed", error);
@@ -691,9 +692,9 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         if (!dfuExitButtonDisabled && !connectLock) {
             try {
                 console.log(`${logHead} Closing DFU`);
-                const device = await DeviceHandler.dfuProtocol.requestPermission();
+                const device = await getDfuProtocol().requestPermission();
                 if (device) {
-                    DeviceHandler.dfuProtocol.connect(device.path, firmwareState.parsedHex, {
+                    getDfuProtocol().connect(device.path, firmwareState.parsedHex, {
                         exitDfu: true,
                         flashingMessage,
                         flashProgress,

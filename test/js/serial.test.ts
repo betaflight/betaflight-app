@@ -27,12 +27,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const platform = vi.hoisted(() => ({
     isTauri: true,
     isTauriMacOS: false,
+    webBluetooth: true,
 }));
 
+// The platform registry (src/js/platform.ts) reads these to choose the slots.
 vi.mock("../../src/js/utils/checkCompatibility", () => ({
     isAndroid: () => false,
     isTauri: () => platform.isTauri,
     isTauriMacOS: () => platform.isTauriMacOS,
+    hasWebSerial: () => true,
+    hasWebBluetooth: () => platform.webBluetooth,
+    hasWebUsb: () => true,
 }));
 
 // Replace each protocol with a tiny EventTarget stub so construction is side-effect free
@@ -45,6 +50,7 @@ const stub = (tag: string, capabilities: Record<string, boolean> = {}) =>
                 permissionPrompt: false,
                 serialOptions: false,
                 backupSupported: false,
+                nativePort: false,
                 ...capabilities,
             };
         },
@@ -76,17 +82,18 @@ const VIRTUAL: ConnectableAddress = { type: "virtual", apiVersion: "1.46.0" };
 const slot = (address: ConnectableAddress): string | undefined => serial.selectProtocol(address)?.constructor.name;
 
 /**
- * Rebuilds the serial singleton on the given Tauri platform. It builds its slot table at
- * module load, so the registry has to be reset for a changed platform to take effect.
- * @param {{macos?: boolean, tauri?: boolean}} on - the
- *   platform to report; everything omitted is false, which is desktop Linux/Windows, except
- *   `tauri`, which defaults to true.
+ * Rebuilds the serial singleton on the given platform. It builds its slot table at module load,
+ * so the modules have to be reset for a changed platform to take effect.
+ * @param {{macos?: boolean, tauri?: boolean, webBluetooth?: boolean}} on - the platform to
+ *   report. `tauri` and `webBluetooth` default to true (Tauri on Windows, or a Chromium
+ *   browser); `macos` defaults to false.
  * @returns {void}
  */
-function usePlatform(on: { macos?: boolean; tauri?: boolean } = {}): void {
+function usePlatform(on: { macos?: boolean; tauri?: boolean; webBluetooth?: boolean } = {}): void {
     beforeEach(async () => {
         platform.isTauri = on.tauri ?? true;
         platform.isTauriMacOS = on.macos ?? false;
+        platform.webBluetooth = on.webBluetooth ?? true;
         vi.resetModules();
         ({ serial } = await import("../../src/js/serial"));
     });
@@ -148,7 +155,7 @@ describe("serial.selectProtocol — Tauri transport routing", () => {
 });
 
 describe("serial protocol slots — Tauri macOS", () => {
-    usePlatform({ macos: true });
+    usePlatform({ macos: true, webBluetooth: false });
 
     it("uses the native BLE transport, since WKWebView has no Web Bluetooth", () => {
         expect(slot(listedBle("bluetooth_1B2C3D4E"))).toBe("TauriBle");
@@ -159,11 +166,25 @@ describe("serial protocol slots — Tauri macOS", () => {
     });
 });
 
-describe("serial protocol slots — Tauri desktop (Linux/Windows)", () => {
+describe("serial protocol slots — Tauri Windows", () => {
     usePlatform();
 
-    it("keeps the webview's Web Bluetooth", () => {
+    it("keeps WebView2's Web Bluetooth", () => {
         expect(slot(listedBle("bluetooth_AA:BB:CC:DD:EE:FF"))).toBe("WebBluetooth");
+    });
+});
+
+// WebKitGTK has no Web Bluetooth, and the native BLE plugin is built for macOS only.
+describe("serial protocol slots — Tauri Linux", () => {
+    usePlatform({ webBluetooth: false });
+
+    it("has no Bluetooth transport", () => {
+        expect(slot(listedBle("bluetooth_AA:BB:CC:DD:EE:FF"))).toBeUndefined();
+        expect(serial.capabilitiesOf("bluetooth").permissionPrompt).toBe(false);
+    });
+
+    it("keeps the native serial transport", () => {
+        expect(slot(listedSerial("/dev/ttyACM0"))).toBe("TauriSerial");
     });
 });
 
@@ -264,6 +285,7 @@ describe("serial.capabilitiesOf — what the transport for a target can do", () 
                 permissionPrompt: false,
                 serialOptions: false,
                 backupSupported: false,
+                nativePort: false,
             });
         });
     });

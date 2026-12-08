@@ -1,5 +1,9 @@
 import { describe, expect, it, beforeEach } from "vitest";
-import { serial } from "../../src/js/serial.js";
+import { stubWebDeviceApis } from "./webDeviceApis";
+
+// The browser registry makes the Bluetooth slot only where Web Bluetooth exists.
+stubWebDeviceApis("bluetooth");
+const { serial } = await import("../../src/js/serial.js");
 
 // ---------------------------------------------------------------------------
 // The serial facade multiplexes several transports. Device-enumeration events
