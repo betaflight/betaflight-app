@@ -741,8 +741,11 @@ function abortConnection(messageKey?: string) {
     removeTimeout("connecting"); // kill post-open connecting timer
     removeTimeout("connectAttempt"); // kill pre-open watchdog
 
-    // Read before setPhase(FAILED) below, which ends the attempt it describes.
+    // Read before the phase changes below, which ends the attempt it describes.
     const reportFailure = getConnectionState().failureIsUserFacing;
+    // A retry of the reboot reconnect loop failed (its open, or its handshake). The loop tries
+    // again on its next tick, and the reboot window ends the wait.
+    const rebootRetry = rebootReconnectTimerId !== false && getConnectionState().isRebootWindowOpen;
 
     // Default message reflects how far the attempt got: a port that already opened but failed
     // the handshake (e.g. invalid API version) did not "fail to open". A manual/TCP/WebSocket
@@ -755,20 +758,27 @@ function abortConnection(messageKey?: string) {
         messageKey ?? (connectionStore.connectedTo || isManualTarget ? "connectionFailed" : "serialPortOpenFail");
     const message = i18n.getMessage(effectiveKey);
 
-    // A failed handshake (invalid/garbage API version) is a HANDSHAKING -> FAILED edge.
-    // onClosed does not run for this attempt (resetConnection removes its listener), so the
-    // phase stays FAILED until the next attempt moves it to CONNECTING.
-    getConnectionState().setPhase(ConnPhase.FAILED);
+    if (rebootRetry) {
+        // Keep the reconnect phase, as for a stalled handshake (dropStalledRebootConnection).
+        // FAILED is not a reconnecting phase: selectActivePort() would then move the selection
+        // off the rebooting device before the next tick.
+        getConnectionState().reconnectStarted();
+    } else {
+        // A failed handshake (invalid/garbage API version) is a HANDSHAKING -> FAILED edge.
+        // onClosed does not run for this attempt (resetConnection removes its listener), so the
+        // phase stays FAILED until the next attempt moves it to CONNECTING. FAILED is not a
+        // reconnecting phase, so selectActivePort() resumes its normal fallback rather than
+        // staying aimed at a dead target.
+        getConnectionState().setPhase(ConnPhase.FAILED);
+    }
 
     connectionStore.connectedTo = null;
     connectionStore.connectingTo = null;
 
-    // FAILED is not a reconnecting phase, so selectActivePort() resumes its normal
-    // fallback rather than staying aimed at a dead target.
-
-    // The log panel keeps every failure; only the dialog is withheld.
+    // The log panel keeps every failure; only the dialog is withheld. The loop retries a
+    // failed reboot retry, and the reboot dialog reports a window that ends without a reconnect.
     gui_log(message);
-    if (reportFailure) {
+    if (reportFailure && !rebootRetry) {
         showConnectionFailedDialog(message);
     }
 
@@ -776,6 +786,13 @@ function abortConnection(messageKey?: string) {
     // The transport can still wait for an earlier close before it opens. Cancel that open:
     // otherwise the port opens later with nobody listening, and stays held.
     sessionLease?.cancelPendingOpen();
+
+    // On a BLE link kept through the reboot, keep riding the session and let the next tick
+    // handshake again, as for a stalled handshake: a new session can be deaf (Linux/BlueZ).
+    if (rebootRetry && rebootLinkKept && serial.connected) {
+        getConnectionState().setLinkOpen(false);
+        return;
+    }
     closeRejectedLink();
 }
 

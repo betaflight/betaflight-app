@@ -1341,6 +1341,102 @@ describe("connection_session reboot target — recorded when the reboot starts",
     });
 });
 
+// A retry of the reboot reconnect loop opens the link, and the FC rejects the handshake (an API
+// version that cannot be parsed, from a board that is still booting). The loop owns the retry.
+describe("connection_session rejected handshake inside the reboot loop", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        resetMocks();
+    });
+
+    function rejectApiVersion() {
+        useFlightControllerStore().config.apiVersion = "0.0.0";
+        const call = vi
+            .mocked(MSP.send_message)
+            .mock.calls.filter((c) => c[0] === MSPCodes.MSP_API_VERSION)
+            .at(-1);
+        expect(call).toBeDefined();
+        (call![3] as () => void)(); // the MSP_API_VERSION callback -> abortConnection
+    }
+
+    function infoDialogCount() {
+        return dialogStore.open.mock.calls.filter((c) => c[0] === "InformationDialog").length;
+    }
+
+    it("keeps the reconnect phase and the lease, and opens again only on the next tick", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            const session = getConnectionManager().session;
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
+            serial.connect.mockClear();
+            serial.disconnect.mockClear();
+            dialogStore.open.mockClear();
+
+            vi.advanceTimersByTime(1500 + 1000); // the flush, then the first retry tick
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+            serialHandlers.connect({ detail: true }); // the retry opens: HANDSHAKING
+
+            rejectApiVersion();
+
+            const state = getConnectionState();
+            expect(state.isReconnecting).toBe(true);
+            expect(state.isRebootWindowOpen).toBe(true);
+            expect(getConnectionManager().session).toBe(session);
+            // The rejected link is closed, and the loop reports nothing while it retries.
+            expect(serial.disconnect).toHaveBeenCalledTimes(1);
+            expect(infoDialogCount()).toBe(0);
+            // No open during the teardown: the next attempt waits for the next tick.
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+
+            vi.advanceTimersByTime(1000);
+            expect(serial.connect).toHaveBeenCalledTimes(2);
+            expect(serial.connect).toHaveBeenLastCalledWith(
+                { type: "serial", id: "/dev/ttyACM0" },
+                expect.anything(),
+                undefined,
+            );
+        } finally {
+            vi.advanceTimersByTime(30000); // drain the window
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps a BLE link that was kept through the reboot, as for a stalled handshake", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            serial.connected = true; // the GATT session stays open through the reboot
+
+            reinitializeConnection();
+            vi.advanceTimersByTime(1500); // the flush: app-level reset, the link is kept
+            serial.connect.mockClear();
+            serial.disconnect.mockClear();
+
+            vi.advanceTimersByTime(1000); // the first retry tick handshakes on the kept link
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+            serialHandlers.connect({ detail: true });
+
+            rejectApiVersion();
+
+            expect(serial.disconnect).not.toHaveBeenCalled();
+            expect(getConnectionState().isReconnecting).toBe(true);
+            expect(getConnectionState().linkOpen).toBe(false);
+
+            vi.advanceTimersByTime(1000);
+            expect(serial.connect).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.advanceTimersByTime(30000); // drain the window
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe("connection_session reinitializeConnection — serial/USB reboot path", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
