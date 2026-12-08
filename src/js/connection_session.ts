@@ -81,9 +81,8 @@ let connectionTimeoutPending = false;
 // retry would resurrect a connection the user just cancelled.
 let rebootReconnectTimerId: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | false = false;
 
-// The transport-open flag formerly stored here as `isConnected` now lives in
-// the connection state — read via `getConnectionState().linkOpen`, mutated via setLinkOpen.
-// Kept as a local read-through helper so the call sites stay terse.
+// The transport-open flag lives in the connection state (linkOpen, set with setLinkOpen).
+// A local read-through helper keeps the call sites short.
 const isConnected = () => getConnectionState().linkOpen;
 
 // The intentional-disconnect flag — telling an intentional disconnect apart
@@ -268,9 +267,7 @@ function connectFromDeeplink() {
 
 export function initializeConnectionSession() {
     const connectionStore = useConnectionStore();
-    // Callers import connectDisconnect / reinitializeConnection from this module (useCli,
-    // useOsdFontUpload, useReboot, MSPHelper), or with a dynamic import where a static import
-    // would cycle (tab_switch).
+    // tab_switch imports this module dynamically: a static import would cycle.
 
     EventBus.$on("device-handler:auto-select-serial-device", function () {
         if (
@@ -744,8 +741,10 @@ function abortConnection(messageKey?: string) {
     // Read before the phase changes below, which ends the attempt it describes.
     const reportFailure = getConnectionState().failureIsUserFacing;
     // A retry of the reboot reconnect loop failed (its open, or its handshake). The loop tries
-    // again on its next tick, and the reboot window ends the wait.
-    const rebootRetry = rebootReconnectTimerId !== false && getConnectionState().isRebootWindowOpen;
+    // again on its next tick, and the reboot window ends the wait. With Auto-Connect off or in the
+    // flasher tab the loop does not retry, so the failure is reported as usual.
+    const rebootRetry =
+        rebootReconnectTimerId !== false && getConnectionState().isRebootWindowOpen && rebootReconnectAllowed();
 
     // Default message reflects how far the attempt got: a port that already opened but failed
     // the handshake (e.g. invalid API version) did not "fail to open". A manual/TCP/WebSocket

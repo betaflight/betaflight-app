@@ -186,12 +186,12 @@ function defaultDisplayForTag(tag: string): string {
     tmp.remove();
     return tagDisplayCache[tag];
 }
-export // Shared connection-scoped UI teardown, run by BOTH the intentional disconnect
+// Shared connection-scoped UI teardown, run by BOTH the intentional disconnect
 // (finishClose) and the unexpected disconnect (finishUnexpectedDisconnect) paths so the
 // two cannot drift. Deliberately scoped to the steps finishClose adds on top of
 // resetConnection() — it must NOT repeat resetConnection's work (listeners,
 // connectionValid/cli flags, live-data timer, devicePickerDisabled).
-function teardownConnectionUi() {
+export function teardownConnectionUi() {
     const fcStore = useFlightControllerStore();
     MSP.disconnect_cleanup();
     PortUsage.reset();
@@ -257,7 +257,7 @@ export function resetApplication() {
 
 /**
  * Re-enables arming before an intentional disconnect, then calls back. Without a handshake (no
- * MSP helper) it does not call back, as before.
+ * MSP helper) it does not call back.
  * @param done - called when the FC has answered
  */
 export function releaseArming(done: () => void) {

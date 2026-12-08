@@ -46,7 +46,7 @@ const {
 } = vi.hoisted(() => {
     const serialHandlers: Record<string, (event: { detail: unknown }) => void> = {};
     return {
-        // The timer registry: serial_backend's watchdogs never fire on their own here.
+        // The timer registry: the session's watchdogs never fire on their own here.
         timers: {
             addTimeout: vi.fn(),
             removeTimeout: vi.fn(),
@@ -1399,6 +1399,53 @@ describe("connection_session rejected handshake inside the reboot loop", () => {
                 expect.anything(),
                 undefined,
             );
+        } finally {
+            vi.advanceTimersByTime(30000); // drain the window
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps the reconnect phase when the retry's open fails, and retries on the next tick", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
+            serial.connect.mockClear();
+            dialogStore.open.mockClear();
+
+            vi.advanceTimersByTime(1500 + 1000); // the flush, then the first retry tick
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+            serialHandlers.connect({ detail: false }); // the port is not back yet
+
+            expect(getConnectionState().isReconnecting).toBe(true);
+            expect(infoDialogCount()).toBe(0);
+
+            vi.advanceTimersByTime(1000);
+            expect(serial.connect).toHaveBeenCalledTimes(2);
+        } finally {
+            vi.advanceTimersByTime(30000); // drain the window
+            vi.useRealTimers();
+        }
+    });
+
+    it("reports a failed user connect when the loop does not retry (Auto-Connect off)", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = false;
+            establishConnection();
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
+            dialogStore.open.mockClear();
+
+            connectDisconnect(); // the user presses Connect inside the reboot window
+            serialHandlers.connect({ detail: false });
+
+            expect(getConnectionState().isReconnecting).toBe(false);
+            expect(infoDialogCount()).toBe(1);
         } finally {
             vi.advanceTimersByTime(30000); // drain the window
             vi.useRealTimers();
