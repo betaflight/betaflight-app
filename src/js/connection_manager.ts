@@ -29,7 +29,8 @@
  * - An operation lease. An exclusive operation holds it: a flash, a board probe, an OSD font
  *   upload. It makes the manager busy. Only one operation lease exists at a time. An operation
  *   inside the session (the OSD upload) takes a child lease of the session lease. A child lease
- *   ends when the session lease ends.
+ *   ends when the session lease ends, and when the session UI ends (endSessionOperation(), at a
+ *   disconnect or a link drop). The session lease itself stays held through a reboot window.
  *
  * There is no takeover: a lease is refused while a lease that blocks it is held.
  * - A session lease is refused while any lease is held.
