@@ -408,6 +408,14 @@ class STM32Protocol {
         this.callback = callback;
         this.serialOptions = options;
 
+        // The flash opens and closes the link through its lease.
+        const lease = options.lease;
+        if (!lease) {
+            console.error(`${this.logHead} The flash has no lease, so it cannot open the link`);
+            this.handleError();
+            return;
+        }
+
         // we will crunch the options here since doing it inside initialization routine would be too late
         // The reboot runs over MSP, so without an explicit rate use the one picked for MSP.
         this.mspOptions = {
@@ -433,7 +441,7 @@ class STM32Protocol {
                 return;
             }
             this.prepareSerialPort();
-            void serial.connect(port, { baudRate: this.baud, parityBit: "even", stopBits: "one" });
+            void lease.connect(port, { baudRate: this.baud, parityBit: "even", stopBits: "one" });
         } else {
             this.connectionStore.bootloaderRebootMode = 0; // FIRMWARE
 
@@ -442,6 +450,7 @@ class STM32Protocol {
             serial.addEventListener("disconnect", this._boundHandleDisconnect, { once: true });
 
             this.mspConnector.connect(
+                lease,
                 this.port,
                 this.mspOptions.reboot_baud,
                 this.handleMSPConnect,
@@ -1132,8 +1141,9 @@ class STM32Protocol {
                 removeInterval("STM32_timeout"); // stop STM32 timeout timer (everything is finished now)
 
                 // close connection
-                if (serial.connectionId) {
-                    void serial.disconnect(() => this.cleanup());
+                const lease = this.serialOptions?.lease;
+                if (serial.connectionId && lease) {
+                    void lease.disconnect(() => this.cleanup());
                 } else {
                     this.cleanup();
                 }

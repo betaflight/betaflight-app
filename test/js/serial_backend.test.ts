@@ -22,6 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import type { ResolvedAddress } from "../../src/js/device_address";
+import type { LeaseLink } from "../../src/js/connection_manager";
 
 // ---------------------------------------------------------------------------
 // serial_backend pulls in a very large import graph (MSP, MSPHelper, FC,
@@ -75,6 +76,7 @@ const {
             disconnect: vi.fn(async () => true),
             cancelPendingOpen: vi.fn(),
             forceClose: vi.fn(),
+            refuseConnect: vi.fn(),
         },
         unmountVueTab: vi.fn(),
         switchTab: vi.fn(),
@@ -111,10 +113,12 @@ vi.mock("../../src/js/cli_panel", () => ({
     showCliPanel: vi.fn(),
 }));
 
-vi.mock("../../src/js/serial", () => ({
-    __esModule: true,
-    serial,
-}));
+vi.mock("../../src/js/serial", async () => {
+    // The facade registers itself as the link of the leases; this mock does it in its place.
+    const { registerLeaseLink } = await import("../../src/js/connection_manager");
+    registerLeaseLink(serial as unknown as LeaseLink);
+    return { __esModule: true, serial };
+});
 
 // MSP — send_message is a no-op so onOpen's MSP chain stalls harmlessly
 // (its callback never fires, so nothing past MSP_API_VERSION runs).
@@ -1629,6 +1633,23 @@ describe("serial_backend link ownership", () => {
         serialHandlers.disconnect({ detail: true }); // an unexpected drop
 
         expect(getConnectionManager().held.value).toBe(false);
+    });
+
+    it("opens the link through the session lease", () => {
+        establishConnection();
+
+        expect(serial.connect).toHaveBeenCalledTimes(1);
+        expect(getConnectionManager().session?.owner).toBe("serial_backend");
+    });
+
+    it("force-closes the transport at a page unload, also while the flasher holds the link", () => {
+        initializeSerialBackend();
+        getConnectionManager().acquireOperation("firmware_flasher");
+        serial.forceClose.mockClear();
+
+        window.dispatchEvent(new Event("pagehide"));
+
+        expect(serial.forceClose).toHaveBeenCalled();
     });
 
     it("ends the session lease when the connect fails", () => {
