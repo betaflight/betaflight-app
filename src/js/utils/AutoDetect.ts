@@ -64,8 +64,12 @@ class AutoDetect {
     private _onBoardDetected?: BoardDetectedCallback;
     /** The teardown of the current attempt, so the failure paths can't run it twice. */
     private _cleanup: Promise<void> | null = null;
-    // The operation lease of the probe, from the connect to the end of teardown().
+    // The operation lease of the probe, from the connect to the end of teardown(). It also
+    // identifies the probe: a continuation of an earlier probe sees a different lease (or none)
+    // and does nothing, so it cannot end the current probe.
     private _lease: Lease | null = null;
+    // The board information is in, and the probe closes the link on purpose.
+    private _boardInfoRead = false;
     private _watchdog: ReturnType<typeof setTimeout> | null = null;
 
     // Store bound event handlers to make removal more reliable
@@ -154,6 +158,7 @@ class AutoDetect {
             return;
         }
         this._lease = lease;
+        this._boardInfoRead = false;
         this._watchdog = setTimeout(() => {
             this._watchdog = null;
             console.warn(`Board probe timed out after ${PROBE_TIMEOUT_MS} ms`);
@@ -181,10 +186,16 @@ class AutoDetect {
             console.error("Failed to connect:", error);
             failed = true;
         } finally {
-            if (failed) {
+            // A connect that returns after the watchdog ended this probe must not end a later one.
+            if (failed && this.isCurrent(lease)) {
                 void this.cleanup();
             }
         }
+    }
+
+    /** True while the probe that holds this lease is the current probe. */
+    private isCurrent(lease: Lease | null): boolean {
+        return lease !== null && this._lease === lease && !lease.released;
     }
 
     handleConnect(event: Event) {
@@ -198,22 +209,36 @@ class AutoDetect {
     onClosed(result: unknown) {
         gui_log(i18n.getMessage(result ? "serialPortClosedOk" : "serialPortClosedFail"));
 
-        if (!this.targetAvailable) {
+        // A close before the board information is in ends the probe as a failure. The link
+        // dropped (or the probe closed it after a failure): end the probe, so that it does
+        // not hold the lease until the watchdog. cleanup() runs once per probe.
+        if (!this._boardInfoRead) {
             gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
+            void this.cleanup();
         }
     }
 
     async onFinishClose() {
-        // The board information is in. The board check below can wait for the build server.
-        this.stopWatchdog();
+        // A probe that the watchdog ended can still get its board information. Ignore it.
+        if (!this.isCurrent(this._lease)) {
+            return;
+        }
         const fcStore = useFlightControllerStore();
         const board = fcStore.config.boardName;
+        const onBoardDetected = this._onBoardDetected;
+
+        // The board information is in: close the link and end the lease now. The board check
+        // below can wait for the build server (a fetch with no timeout), and the lease blocks tab
+        // changes, Connect and Flash while it is held.
+        this._boardInfoRead = true;
+        await this.cleanup();
+
         let found = false;
-        if (board && typeof this._onBoardDetected === "function") {
+        if (board && typeof onBoardDetected === "function") {
             // The firmware flasher's callback is async; settle it before reporting, or a pending
-            // Promise counts as a match. Settle it before cleanup too: onClosed reads targetAvailable.
+            // Promise counts as a match.
             try {
-                found = await this._onBoardDetected(board);
+                found = await onBoardDetected(board);
             } catch (error) {
                 console.error("Board detection callback failed:", error);
             }
@@ -230,7 +255,6 @@ class AutoDetect {
                 { boardName: board },
             ),
         );
-        void this.cleanup();
     }
 
     async getBoardInfo() {
@@ -283,8 +307,14 @@ class AutoDetect {
             mspHelper = new MspHelper();
             MSP.listen(mspHelper.process_data.bind(mspHelper));
             // An MSP request that times out or is cancelled ends the probe: close the port and end
-            // the lease. Before, the rejection was not handled and the port stayed open.
+            // the lease. Before, the rejection was not handled and the port stayed open. A
+            // rejection caused by the end of the probe (the watchdog or a close) is not reported
+            // again.
+            const lease = this._lease;
             this.requestBoardInformation().catch((error) => {
+                if (!this.isCurrent(lease)) {
+                    return;
+                }
                 console.error("Board probe failed:", error);
                 gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
                 void this.cleanup();

@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
     ConnectionManager,
     __resetConnectionManagerForTests,
@@ -166,6 +166,25 @@ describe("ConnectionManager.setLegacyLock", () => {
         expect(probe.released).toBe(false);
         expect(manager.busy.value).toBe(true);
     });
+
+    it("takes a lease of its own when no session is held", () => {
+        manager.setLegacyLock(true);
+        expect(manager.operation?.owner).toBe("connectLock");
+
+        manager.setLegacyLock(false);
+        expect(manager.busy.value).toBe(false);
+    });
+
+    it("does not take the lease while another owner holds it, and leaves that lease alone", () => {
+        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+        const probe = manager.acquireOperation("AutoDetect")!;
+
+        manager.setLegacyLock(true);
+
+        expect(manager.operation).toBe(probe);
+        expect(warn).toHaveBeenCalled();
+        warn.mockRestore();
+    });
 });
 
 describe("the session lease follows the connection state", () => {
@@ -209,6 +228,35 @@ describe("the session lease follows the connection state", () => {
 
         state.concludeReboot(false);
         expect(getConnectionManager().session).toBeNull();
+    });
+
+    // A user disconnect settles the phase before the close is complete.
+    it("stays while the link is open, and ends when the link closes", () => {
+        getConnectionManager().acquireSession("backend");
+        const state = getConnectionState();
+        state.setLinkOpen(true);
+
+        state.concludeReboot(false); // IDLE, as a user disconnect sets it
+
+        expect(getConnectionManager().session).not.toBeNull();
+        state.setLinkOpen(false);
+        expect(getConnectionManager().session).toBeNull();
+    });
+
+    // The window can end while a retry is in its handshake. The retry can still complete.
+    it("stays when the reboot window ends while a retry is in its handshake", () => {
+        getConnectionManager().acquireSession("backend");
+        const state = getConnectionState();
+        state.requestReboot(10000);
+        state.reconnectStarted();
+        state.setLinkOpen(true);
+        state.setPhase(State.HANDSHAKING);
+
+        state.concludeReboot(false);
+        expect(getConnectionManager().session).not.toBeNull();
+
+        state.setPhase(State.CONNECTED);
+        expect(getConnectionManager().session).not.toBeNull();
     });
 
     it("stays when the reboot reconnects", () => {

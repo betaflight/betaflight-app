@@ -151,15 +151,25 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
-    /**
-     * Set the lifecycle phase. The session ends when the phase settles to IDLE or FAILED with no
-     * reboot window open: then the session lease ends too. Inside the reboot window, a failed
-     * retry and the close after it keep the lease, because the reboot reconnect runs under it.
-     * The window ends with concludeReboot(), which removes the window first.
-     */
+    /** Set the lifecycle phase. See endSessionIfOver() for the end of the session lease. */
     setPhase(phase: Phase): void {
         this._state.value = phase;
-        if ((phase === State.IDLE || phase === State.FAILED) && !this.isRebootWindowOpen) {
+        this.endSessionIfOver();
+    }
+
+    /**
+     * Ends the session lease when the session is over: the phase has settled to IDLE or FAILED,
+     * no reboot window is open, and the link is closed. All three are necessary:
+     * - A user disconnect settles the phase before the close completes. The link is still open
+     *   then, so the lease stays until the close.
+     * - Inside the reboot window, a failed retry and the close after it keep the lease, because
+     *   the reboot reconnect runs under it. concludeReboot() removes the window first.
+     * - A reboot reconnect that is in its handshake when the window ends keeps the lease. If it
+     *   completes, the session continues under the same lease; if it fails, its close ends it.
+     */
+    private endSessionIfOver(): void {
+        const phase = this._state.value;
+        if ((phase === State.IDLE || phase === State.FAILED) && !this.isRebootWindowOpen && !this._linkOpen.value) {
             getConnectionManager().endSession();
         }
     }
@@ -275,6 +285,9 @@ export class ConnectionState {
 
     setLinkOpen(open: boolean): void {
         this._linkOpen.value = Boolean(open);
+        if (!open) {
+            this.endSessionIfOver();
+        }
     }
 
     /** Hard shutdown for page unload (pagehide): collapse to IDLE, ungated. */

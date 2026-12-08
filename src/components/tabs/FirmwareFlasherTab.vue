@@ -1448,6 +1448,13 @@ export default defineComponent({
             if (state.flashButtonDisabled || activeFlasherStep.value !== "flash") {
                 return;
             }
+            // Another operation (for example a board probe) holds the link. Do not start, and do
+            // not set the flashing flags below: runFlashWorkflow would refuse the flash, and
+            // nothing would clear them, so every tab change would stay blocked.
+            if (connectionStore.connectLock) {
+                gui_log(i18n.getMessage("tabSwitchWaitForOperation"));
+                return;
+            }
 
             // Reset any previous backup cache before starting a new flash
             resetLastBackupData();

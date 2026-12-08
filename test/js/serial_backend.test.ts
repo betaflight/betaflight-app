@@ -1644,6 +1644,43 @@ describe("serial_backend link ownership", () => {
             vi.useRealTimers();
         }
     });
+
+    it("cancels a retry that has not opened when the reboot window ends, and ends the session lease", () => {
+        const connectionStore = useConnectionStore();
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = true;
+            connectionStore.connectionValid = true;
+            establishConnection();
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true });
+            serial.connect.mockClear();
+            vi.advanceTimersByTime(1500 + 1000); // a retry starts, and its open does not complete
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+            expect(connectionStore.connectingTo).not.toBeNull();
+
+            vi.advanceTimersByTime(60000); // the window ends
+
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            expect(serial.cancelPendingOpen).toHaveBeenCalled();
+            expect(connectionStore.connectingTo).toBeNull();
+            expect(getConnectionManager().held.value).toBe(false);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps the session lease after a user disconnect until the link closes", () => {
+        establishConnection();
+        const session = getConnectionManager().session;
+
+        disconnect();
+        expect(getConnectionManager().session).toBe(session); // the close has not completed
+
+        mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.(); // complete the close
+        expect(getConnectionManager().held.value).toBe(false);
+    });
 });
 
 describe("serial_backend reinitializeConnection — virtualMode reboot path", () => {
