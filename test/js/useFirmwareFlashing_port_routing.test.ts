@@ -61,9 +61,9 @@ const firmware: ParsedHex = {
     start_linear_address: 0,
 };
 
-function flasher() {
+function flasher(flashingMessage = vi.fn()) {
     return useFirmwareFlashing({
-        flashingMessage: vi.fn(),
+        flashingMessage,
         flashProgress: vi.fn(),
         FLASH_MESSAGE_TYPES: {
             NEUTRAL: "NEUTRAL",
@@ -161,11 +161,13 @@ describe("useFirmwareFlashing port routing", () => {
 
         it("does not start while a flash holds the link", async () => {
             const flashLease = getConnectionManager().acquireOperation("firmware_flasher");
+            const flashingMessage = vi.fn();
 
-            await exitDfu();
+            await flasher(flashingMessage).exitDfu();
 
             expect(dfuRequestPermission).not.toHaveBeenCalled();
             expect(getConnectionManager().operation).toBe(flashLease);
+            expect(flashingMessage).toHaveBeenCalledWith("tabSwitchWaitForOperation", "NEUTRAL");
         });
     });
 });

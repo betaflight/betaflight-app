@@ -723,6 +723,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         const lease = getConnectionManager().acquireOperation("dfu_exit");
         if (!lease) {
             console.log(`${logHead} DFU exit refused: another operation holds the link`);
+            flashingMessage?.($t?.("tabSwitchWaitForOperation"), FLASH_MESSAGE_TYPES?.NEUTRAL);
             return;
         }
         try {

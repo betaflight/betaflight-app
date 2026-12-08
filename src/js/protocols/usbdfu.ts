@@ -209,7 +209,7 @@ export interface DfuConnectOptions {
     flashProgress?(progress: number): unknown;
     flashMessageTypes?: Partial<Record<FlashMessageType, string>>;
     resetFlashingState?(): void;
-    /** The operation lease of the flash. The DFU flash releases it when it ends. None for a DFU exit. */
+    /** The operation lease of the flash or of the DFU exit. The DFU protocol releases it when it ends. */
     lease?: Lease | null;
 }
 

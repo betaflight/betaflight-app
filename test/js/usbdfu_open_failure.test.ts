@@ -248,6 +248,20 @@ describe("DFU open failure diagnostics", () => {
         expect(getConnectionManager().busy.value).toBe(false);
     });
 
+    it("ends the lease of a DFU exit when it leaves DFU", () => {
+        __resetConnectionManagerForTests();
+        const lease = getConnectionManager().acquireOperation("dfu_exit");
+        const dfu = createDfu(new FailingOpenTransport(accessDenied()), { lease });
+        dfu.options = { ...dfu.options!, exitDfu: true };
+        vi.spyOn(dfu, "clearStatus").mockImplementation((callback) => callback([]));
+        vi.spyOn(dfu, "loadAddress").mockImplementation((_address, callback) => callback([]));
+        vi.spyOn(dfu, "controlTransfer").mockImplementation((...args) => args[6]({ status: "ok" }));
+
+        dfu.leave(true);
+
+        expect(lease?.released).toBe(true);
+    });
+
     it("ends the flash lease when the device has gone before it could be opened", async () => {
         __resetConnectionManagerForTests();
         const lease = getConnectionManager().acquireOperation("firmware_flasher");
