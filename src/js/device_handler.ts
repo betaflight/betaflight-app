@@ -393,7 +393,7 @@ class DeviceHandler {
             // follows whichever event arrived last, and the reconnect aims at a device nobody
             // asked for. A preference, not a restriction: if the rebooted device is not back, the
             // rules below still apply, so a board that returns as something else is not locked out.
-            this.findDescribedDevice(getConnectionState().rebootTarget) ||
+            this.findDescribedDevice(getConnectionState().rebootTarget?.device) ||
             // The code reads suggestedDevice from an addedDevice event. updateDeviceList() reads
             // the transport again after that. The device can be absent at this point. On Linux,
             // udev and ModemManager remove a CDC-ACM node and add it again while they examine it.

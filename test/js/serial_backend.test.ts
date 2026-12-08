@@ -1112,6 +1112,119 @@ describe("serial_backend removedDevice matching is device-specific", () => {
 // reset). They assert the contract — command sent or not, self-driven loop or not,
 // connectionValid forced invalid — so a regression on those paths is caught.
 // ---------------------------------------------------------------------------
+// The reboot rules read the target recorded when the reboot started, not the live selection: the
+// selection can change, and the device can leave the list, before the flush timer fires.
+describe("serial_backend reboot target — recorded when the reboot starts", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        resetMocks();
+    });
+
+    afterEach(() => {
+        vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
+            path: (address as { id?: string } | null)?.id ?? "",
+            vendorId: 1155,
+            productId: 22336,
+        }));
+    });
+
+    it("gives a manual /dev/rfcomm0 link the driven reboot window and drops the link at the flush", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "manual" };
+            useDevicesStore().portOverride = "/dev/rfcomm0";
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            serial.disconnect.mockClear();
+
+            reinitializeConnection();
+
+            expect(getConnectionState().rebootWindowMs).toBe(20000);
+            expect(getConnectionState().rebootTarget?.address).toEqual({ type: "manual", target: "/dev/rfcomm0" });
+
+            vi.advanceTimersByTime(1500);
+            expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    it("treats a BLE link as driven when the selection is gone before the flush timer fires", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            serial.disconnect.mockClear();
+            switchTab.mockClear();
+
+            reinitializeConnection();
+            expect(getConnectionState().rebootWindowMs).toBe(20000);
+
+            // The BLE device drops off the list, and the selection with it.
+            useDevicesStore().selected = null;
+            vi.advanceTimersByTime(1500);
+
+            // Still the BLE reboot: the GATT session is kept (soft reset), not left as a
+            // serial link that the transport owns.
+            expect(serial.disconnect).not.toHaveBeenCalled();
+            expect(switchTab).toHaveBeenCalledWith("landing", { mode: "disconnected" });
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    it("ends the window of a BLE reboot with Auto-Connect off when the selection changed to a serial port", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().autoConnect = false;
+            establishConnection();
+            serial.disconnect.mockClear();
+
+            reinitializeConnection();
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            vi.advanceTimersByTime(1500);
+
+            // Driven: the stale link is dropped and nothing is left to wait for.
+            expect(serial.disconnect).toHaveBeenCalledTimes(1);
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    it("drops a USB-UART bridge link at the flush when the device is no longer listed", () => {
+        const connectionStore = useConnectionStore();
+        vi.useFakeTimers();
+        try {
+            vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
+                path: (address as { id: string }).id,
+                vendorId: 0x10c4, // CP210x
+                productId: 0xea60,
+            }));
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyUSB0" };
+            useDevicesStore().autoConnect = true;
+            connectionStore.connectionValid = true;
+            establishConnection();
+            serial.disconnect.mockClear();
+
+            reinitializeConnection();
+            // The port leaves the list before the flush timer fires: a new lookup finds nothing.
+            vi.mocked(DeviceHandler.describeDevice).mockReturnValue(null);
+            vi.advanceTimersByTime(1500);
+
+            expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+});
+
 describe("serial_backend reinitializeConnection — serial/USB reboot path", () => {
     beforeEach(() => {
         setActivePinia(createPinia());

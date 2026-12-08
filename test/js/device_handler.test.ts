@@ -473,7 +473,10 @@ describe("DeviceHandler reboot-target identity", () => {
         // The burst case: our FC comes back as serial_13 while an unrelated device is added
         // too. Without the preference the selection follows whichever event arrived last.
         devices().lists.serial = [other, { ...fc, path: "serial_13" }];
-        getConnectionState().requestReboot(10000, { path: "serial_6", vendorId: 1155, productId: 22336 });
+        getConnectionState().requestReboot(10000, {
+            address: { type: "serial", id: "serial_6" },
+            device: { path: "serial_6", vendorId: 1155, productId: 22336 },
+        });
 
         const selected = DeviceHandler.selectActivePort(listed("serial", other));
 
@@ -484,7 +487,10 @@ describe("DeviceHandler reboot-target identity", () => {
         // A board that comes back as something else (different USB descriptor) must not be
         // locked out — the normal rules still apply when the target is not found.
         devices().lists.serial = [other];
-        getConnectionState().requestReboot(10000, { path: "serial_6", vendorId: 1155, productId: 22336 });
+        getConnectionState().requestReboot(10000, {
+            address: { type: "serial", id: "serial_6" },
+            device: { path: "serial_6", vendorId: 1155, productId: 22336 },
+        });
 
         expect(DeviceHandler.selectActivePort(listed("serial", other))).toEqual(at("serial", "serial_2"));
     });
