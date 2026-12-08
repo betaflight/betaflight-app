@@ -80,7 +80,9 @@ class OwnedLease implements Lease {
             return;
         }
         this._released = true;
-        for (const child of [...this.children]) {
+        // child.release() removes the child from this set. Removing the visited entry during a
+        // Set iteration is safe, and nothing adds a child during a release.
+        for (const child of this.children) {
             child.release();
         }
         this.onRelease(this);

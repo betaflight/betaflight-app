@@ -251,7 +251,10 @@ class Serial extends EventTarget {
         }
         if (open.abandoned && opened) {
             console.warn(`${this.logHead} An open that was given up completed: closing it`);
-            void open.instance.disconnect();
+            // Catch a throw and a rejection: this runs from an event of the transport.
+            Promise.resolve()
+                .then(() => open.instance.disconnect())
+                .catch((error: unknown) => console.error(`${this.logHead} Close of a given-up open failed:`, error));
         }
     }
 

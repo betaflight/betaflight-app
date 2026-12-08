@@ -352,6 +352,25 @@ describe("serial facade — an open that has started and is given up", () => {
         expect(events.seen).toEqual([]);
     });
 
+    it("logs a failed close of a given-up open, and does not leave it unhandled", async () => {
+        const error = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(transport.disconnect).mockImplementationOnce(() => {
+            throw new Error("close failed");
+        });
+        const connected = serial.connect(VIRTUAL);
+        serial.cancelPendingOpen();
+
+        completeOpen(true);
+        await connected;
+
+        await vi.waitFor(() =>
+            expect(error).toHaveBeenCalledWith(
+                expect.stringContaining("Close of a given-up open failed"),
+                expect.any(Error),
+            ),
+        );
+    });
+
     it("does nothing when no open runs", async () => {
         const connected = serial.connect(VIRTUAL);
         completeOpen(true);
