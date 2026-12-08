@@ -885,6 +885,10 @@ export default defineComponent({
             }
 
             const target = boardSelection.state.selectedBoard;
+            // The target detail is that of the selected board and release. Clear it now, before
+            // the fetches: until the new one arrives (or when a fetch fails), Load Online must not
+            // build the release that was selected before.
+            state.targetDetail = null;
 
             // With no board or release there is nothing to ask the build server for. The requests
             // used to go out anyway, as ".../undefined", and their 404s ended in the same state.
@@ -1244,7 +1248,8 @@ export default defineComponent({
 
             const response = await cloudBuild.requestCloudBuild(targetDetail, additionalParams);
             if (response) {
-                // The caller passes state.targetDetail itself, so this writes the same object.
+                // This writes the detail that the build was requested for. When the selection
+                // changed during the build, selectFirmware has already replaced state.targetDetail.
                 targetDetail.file = response.file;
             }
         };
