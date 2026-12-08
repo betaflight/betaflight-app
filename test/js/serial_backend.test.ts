@@ -242,7 +242,11 @@ import MSPCodes from "../../src/js/msp/MSPCodes";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { EventBus } from "../../src/components/eventBus";
 import { __resetConnectionStateForTests, getConnectionState } from "../../src/js/connection_state";
-import { __resetConnectionManagerForTests, getConnectionManager } from "../../src/js/connection_manager";
+import {
+    __resetConnectionManagerForTests,
+    getConnectionManager,
+    registerLeaseLink,
+} from "../../src/js/connection_manager";
 
 // As in the real store: connectLock is read-only and reads the connection manager.
 Object.defineProperty(connectionStore, "connectLock", {
@@ -1635,21 +1639,45 @@ describe("serial_backend link ownership", () => {
         expect(getConnectionManager().held.value).toBe(false);
     });
 
-    it("opens the link through the session lease", () => {
-        establishConnection();
+    /** Runs a test with a separate link, so that a call that goes past the lease to the facade mock is seen. */
+    function withSeparateLink(test: (link: { [K in keyof LeaseLink]: ReturnType<typeof vi.fn> }) => void) {
+        const link = {
+            connect: vi.fn(async () => true),
+            disconnect: vi.fn(async () => true),
+            cancelPendingOpen: vi.fn(),
+            forceClose: vi.fn(),
+            takeNativePort: vi.fn(),
+            refuseConnect: vi.fn(),
+        };
+        registerLeaseLink(link as unknown as LeaseLink);
+        try {
+            test(link);
+        } finally {
+            registerLeaseLink(serial as unknown as LeaseLink);
+        }
+    }
 
-        expect(serial.connect).toHaveBeenCalledTimes(1);
-        expect(getConnectionManager().session?.owner).toBe("serial_backend");
+    it("opens the link through the session lease", () => {
+        withSeparateLink((link) => {
+            connectDisconnect();
+
+            expect(link.connect).toHaveBeenCalledTimes(1);
+            expect(serial.connect).not.toHaveBeenCalled();
+            expect(getConnectionManager().session?.owner).toBe("serial_backend");
+        });
     });
 
     it("force-closes the transport at a page unload, also while the flasher holds the link", () => {
-        initializeSerialBackend();
-        getConnectionManager().acquireOperation("firmware_flasher");
-        serial.forceClose.mockClear();
+        withSeparateLink((link) => {
+            initializeSerialBackend();
+            getConnectionManager().acquireOperation("firmware_flasher");
+            serial.forceClose.mockClear();
 
-        window.dispatchEvent(new Event("pagehide"));
+            window.dispatchEvent(new Event("pagehide"));
 
-        expect(serial.forceClose).toHaveBeenCalled();
+            expect(link.forceClose).toHaveBeenCalled();
+            expect(serial.forceClose).not.toHaveBeenCalled();
+        });
     });
 
     it("ends the session lease when the connect fails", () => {

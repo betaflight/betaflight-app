@@ -444,7 +444,9 @@ class Serial extends EventTarget {
 
     /**
      * Sends a "connect" event with false, as a failed open does: an owner that waits for that
-     * event sees the failure. The connection manager calls it for a connect that it refuses.
+     * event sees the failure. The connection manager calls it for a connect that it refuses. The
+     * event does not name the owner, so every "connect" listener gets it, as for the other
+     * refusals in connect().
      * @param reason - logged
      */
     refuseConnect(reason: string): void {

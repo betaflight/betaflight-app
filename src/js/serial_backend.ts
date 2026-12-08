@@ -150,8 +150,13 @@ function holdSessionLease(): Lease | null {
     if (sessionLease && !sessionLease.released) {
         return sessionLease;
     }
-    sessionLease = getConnectionManager().acquireSession("serial_backend");
-    return sessionLease;
+    const next = getConnectionManager().acquireSession("serial_backend");
+    // Keep the ended lease when the acquire is refused: it still closes the link of the ended
+    // session (a BLE link kept through a reboot) once the other owner has ended.
+    if (next) {
+        sessionLease = next;
+    }
+    return next;
 }
 
 /**
@@ -453,7 +458,7 @@ function disconnectForReboot() {
 
 // App-level connection teardown WITHOUT dropping the transport: everything onClosed's
 // paths do (listeners, flags, live-data timer, UI back to landing) except the
-// serial.disconnect(). The GATT session stays open underneath.
+// close of the link (closeSessionLink). The GATT session stays open underneath.
 function resetAppConnectionState() {
     resetConnection();
     teardownConnectionUi();
@@ -1465,7 +1470,7 @@ function onClosed(result: unknown) {
 
     resetConnection();
 
-    // onClosed runs for BOTH disconnect paths: intentional (finishClose → serial.disconnect()
+    // onClosed runs for BOTH disconnect paths: intentional (finishClose → closeSessionLink()
     // → protocol "disconnect" event, which fires on a later microtask) and unexpected (unplug /
     // FC reboot / BLE drop). Read-and-reset the guard here — it cannot be cleared in finishClose(),
     // which returns before this microtask runs. Intentional disconnects are already fully torn
