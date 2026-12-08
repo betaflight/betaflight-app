@@ -52,6 +52,48 @@ export const NO_CAPABILITIES: TransportCapabilities = Object.freeze({
     backupSupported: false,
 });
 
+/** The parity and stop bits that a transport with `serialOptions` applies. */
+export interface SerialLineOptions {
+    parity?: "none" | "odd" | "even";
+    stopBits?: 1 | 2;
+}
+
+const PARITIES: Readonly<Record<string, SerialLineOptions["parity"]>> = Object.freeze({
+    none: "none",
+    odd: "odd",
+    even: "even",
+});
+const STOP_BITS: Readonly<Record<string, SerialLineOptions["stopBits"]>> = Object.freeze({
+    one: 1,
+    two: 2,
+    "1": 1,
+    "2": 2,
+});
+
+/**
+ * The line options in one form. Callers give `parityBit: "even"` and `stopBits: "one"` (the STM32
+ * flasher) or `stopBits: 1`; each transport then writes them in the form that its API reads.
+ * @param options - the options from the caller
+ * @returns only the options that the caller gave
+ * @throws Error when a value is not a parity or a stop-bits value that a transport can set
+ */
+export function serialLineOptions(options: { parityBit?: string; stopBits?: number | string }): SerialLineOptions {
+    const line: SerialLineOptions = {};
+    if (options.parityBit != null) {
+        line.parity = PARITIES[options.parityBit.toLowerCase()];
+        if (line.parity === undefined) {
+            throw new Error(`Unknown parity: ${options.parityBit}`);
+        }
+    }
+    if (options.stopBits != null) {
+        line.stopBits = STOP_BITS[String(options.stopBits).toLowerCase()];
+        if (line.stopBits === undefined) {
+            throw new Error(`Cannot use ${options.stopBits} stop bits`);
+        }
+    }
+    return line;
+}
+
 /**
  * A "receive" event, or the same shape built by a transport that counts its own bytes. The Event
  * member lets the handler be an event listener; direct callers pass a plain { detail } object.

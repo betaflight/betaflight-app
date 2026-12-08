@@ -21,7 +21,7 @@
 
 import { webSerialDevices, vendorIdNames } from "./devices";
 import { useAppInfoStore } from "../../stores/appInfo";
-import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
+import { SerialTransport, NO_CAPABILITIES, serialLineOptions, type TransportCapabilities } from "./SerialTransport";
 import type { SerialConnectOptions } from "../serial";
 
 const logHead = "[WEBSERIAL]";
@@ -96,29 +96,16 @@ export interface WebSerialSendResult {
 /** The options `connect` opens with when the caller gives none. Read, never written. */
 const DEFAULT_CONNECT_OPTIONS: Readonly<SerialConnectOptions> = Object.freeze({ baudRate: 115200 });
 
-/** The W3C stop-bits value for each value that callers give. */
-const STOP_BITS: Readonly<Record<string, number>> = Object.freeze({ one: 1, two: 2, "1": 1, "2": 2 });
-
 /**
- * The W3C `SerialOptions` for the options that callers give to the facade. The names and values
- * are not the same: the STM32 flasher gives `parityBit: "even"` and `stopBits: "one"`, and
+ * The W3C `SerialOptions` for the options that callers give to the facade. The names are not the
+ * same: the STM32 flasher gives `parityBit: "even"` and `stopBits: "one"`, and
  * `SerialPort.open()` reads `parity: "even"` and `stopBits: 1`.
  * @param options - the options from the caller
  * @returns the options for SerialPort.open()
+ * @throws Error when a line option has a value that Web Serial cannot use
  */
 export function webSerialOpenOptions(options: SerialConnectOptions): WebSerialOptions {
-    const openOptions: WebSerialOptions = { baudRate: options.baudRate ?? DEFAULT_CONNECT_OPTIONS.baudRate! };
-    if (options.parityBit != null) {
-        openOptions.parity = options.parityBit;
-    }
-    if (options.stopBits != null) {
-        const stopBits = STOP_BITS[String(options.stopBits)];
-        if (stopBits === undefined) {
-            throw new Error(`Web Serial cannot use ${options.stopBits} stop bits`);
-        }
-        openOptions.stopBits = stopBits;
-    }
-    return openOptions;
+    return { baudRate: options.baudRate ?? DEFAULT_CONNECT_OPTIONS.baudRate!, ...serialLineOptions(options) };
 }
 
 async function* streamAsyncIterable(
