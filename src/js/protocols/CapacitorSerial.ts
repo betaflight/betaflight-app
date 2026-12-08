@@ -23,7 +23,13 @@ import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { hexStringToUint8Array, uint8ArrayToHexString } from "../utils/bytes";
 import { registerListeners, removeListeners } from "./capacitorListeners";
 import type { SerialConnectOptions } from "../serial";
-import { SerialTransport, NO_CAPABILITIES, serialLineOptions, type TransportCapabilities } from "./SerialTransport";
+import {
+    SerialTransport,
+    NO_CAPABILITIES,
+    serialLineOptions,
+    type SerialLineOptions,
+    type TransportCapabilities,
+} from "./SerialTransport";
 
 /**
  * A USB device as the native plugin reports it (`createDeviceInfo` in
@@ -77,13 +83,13 @@ interface BetaflightSerialPlugin {
     getDevices(): Promise<{ devices: NativeSerialDevice[] }>;
     requestPermission(): Promise<{ devices: NativeSerialDevice[] }>;
     /** `parity` and `stopBits` are optional; the plugin defaults to no parity and one stop bit. */
-    connect(options: {
-        deviceId: string;
-        baudRate: number;
-        link: string;
-        parity?: "none" | "odd" | "even";
-        stopBits?: 1 | 2;
-    }): Promise<{ success: boolean; error?: string }>;
+    connect(
+        options: {
+            deviceId: string;
+            baudRate: number;
+            link: string;
+        } & SerialLineOptions,
+    ): Promise<{ success: boolean; error?: string }>;
     disconnect(options: { link: string }): Promise<{ success: boolean }>;
     write(options: { data: string; link: string }): Promise<{ bytesSent: number }>;
 }

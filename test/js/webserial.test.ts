@@ -275,10 +275,11 @@ describe("WebSerial line options", () => {
         expect(webSerialOpenOptions({ baudRate: 115200 })).toEqual({ baudRate: 115200 });
     });
 
-    it("refuses a stop-bits value that Web Serial cannot use", async () => {
+    it("refuses a parity or a stop-bits value that Web Serial cannot use", async () => {
         const { webSerialOpenOptions } = await import("../../src/js/protocols/WebSerial");
 
         expect(() => webSerialOpenOptions({ baudRate: 115200, stopBits: "1.5" })).toThrow(/1\.5 stop bits/);
+        expect(() => webSerialOpenOptions({ baudRate: 115200, parityBit: "mark" })).toThrow(/parity: mark/);
     });
 
     it("connect() opens the port with the mapped options", async () => {
