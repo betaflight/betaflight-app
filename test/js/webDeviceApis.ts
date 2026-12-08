@@ -38,9 +38,9 @@ export function stubWebDeviceApis(...apis: WebDeviceApi[]): () => void {
             value: {
                 addEventListener: vi.fn(),
                 removeEventListener: vi.fn(),
-                getAvailability: vi.fn(async () => false),
-                getPorts: vi.fn(async () => []),
-                getDevices: vi.fn(async () => []),
+                getAvailability: vi.fn().mockResolvedValue(false),
+                getPorts: vi.fn().mockResolvedValue([]),
+                getDevices: vi.fn().mockResolvedValue([]),
             },
         });
     }

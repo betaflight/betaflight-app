@@ -444,10 +444,11 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                     if (!device) {
                         throw new Error("No DFU device selected");
                     }
-                    getDfuProtocol().connect(device.path, firmware, flashing_options);
+                    // Return the promise, so that a failed connect also goes to the catch below.
+                    return getDfuProtocol().connect(device.path, firmware, flashing_options);
                 })
                 .catch((error) => {
-                    console.error("Permission request failed", error);
+                    console.error("DFU permission request or connect failed", error);
                     resetFlashingState?.();
                 });
         }
@@ -694,7 +695,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                 console.log(`${logHead} Closing DFU`);
                 const device = await getDfuProtocol().requestPermission();
                 if (device) {
-                    getDfuProtocol().connect(device.path, firmwareState.parsedHex, {
+                    await getDfuProtocol().connect(device.path, firmwareState.parsedHex, {
                         exitDfu: true,
                         flashingMessage,
                         flashProgress,
