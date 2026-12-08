@@ -99,4 +99,14 @@ describe("AutoBackup.execute port routing", () => {
         expect(guiLog).toHaveBeenCalledWith("firmwareFlasherNoValidPort");
         expect(callback).toHaveBeenCalledWith(false);
     });
+
+    it("tells the flash when the port does not open, so that the flash can end", () => {
+        const callback = vi.fn();
+        AutoBackup.callback = callback;
+
+        AutoBackup.handleConnect(false as unknown as Event);
+
+        expect(callback).toHaveBeenCalledWith(false);
+        expect(guiLog).toHaveBeenCalledWith("serialPortOpenFail");
+    });
 });

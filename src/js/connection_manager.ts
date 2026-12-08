@@ -118,6 +118,15 @@ export class ConnectionManager {
     }
 
     /**
+     * Whether a lease is the live operation lease. An owner that keeps its lease across a wait (a
+     * flash across the reboot to the bootloader) checks it before it continues. Reactive.
+     * @param lease - the lease of the owner, or nothing
+     */
+    holdsOperation(lease: Lease | null | undefined): boolean {
+        return !!lease && this._operation.value === lease;
+    }
+
+    /**
      * Takes the session lease.
      * @param owner - who takes it
      * @returns the lease, or null while any lease is held

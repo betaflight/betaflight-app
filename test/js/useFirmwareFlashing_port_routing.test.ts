@@ -49,6 +49,7 @@ vi.mock("../../src/js/platform", async (importOriginal) => ({
 }));
 
 import { useFirmwareFlashing } from "../../src/composables/useFirmwareFlashing";
+import { getConnectionManager, __resetConnectionManagerForTests } from "../../src/js/connection_manager";
 import { useDevicesStore } from "../../src/stores/devices";
 import type { ParsedHex } from "../../src/js/workers/hex_parser";
 import type { DeviceAddress } from "../../src/js/device_address";
@@ -77,11 +78,13 @@ function flash(address: DeviceAddress | null) {
         $t: (key) => key,
     });
     flashing.firmwareState.parsedHex = firmware;
-    flashing.startFlashing({ config: {} });
+    // A flash runs under the operation lease that the tab takes at the Flash click.
+    flashing.startFlashing({ config: {}, lease: getConnectionManager().acquireOperation("firmware_flasher") });
 }
 
 describe("useFirmwareFlashing port routing", () => {
     beforeEach(() => {
+        __resetConnectionManagerForTests();
         setActivePinia(createPinia());
         dfuConnect.mockReset();
         dfuRequestPermission.mockClear();

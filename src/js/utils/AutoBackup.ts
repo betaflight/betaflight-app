@@ -145,6 +145,10 @@ class AutoBackup {
             void this.run();
         } else {
             gui_log(i18n.getMessage("serialPortOpenFail"));
+            this.cleanupListeners();
+            // The port did not open, so the backup cannot run. Tell the caller, or the flash that
+            // waits for the backup keeps its lease and every tab change stays blocked.
+            this.callback?.(false);
         }
     }
 

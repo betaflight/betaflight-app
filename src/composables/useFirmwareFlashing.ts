@@ -30,6 +30,7 @@ import ESP32 from "../js/protocols/esp32";
 import DeviceHandler from "../js/device_handler";
 import { getDfuProtocol } from "../js/platform";
 import { getConnectionState } from "../js/connection_state";
+import { getConnectionManager, type Lease } from "../js/connection_manager";
 import type { ParsedHex } from "../js/workers/hex_parser";
 import type { STM32FlashOptions } from "../js/protocols/webstm32";
 import { useConnectionStore } from "../stores/connection";
@@ -80,6 +81,11 @@ interface HexFlashSettings {
     selectedBoard?: string;
     localFirmwareLoaded?: boolean;
     showDialogVerifyBoard?: ShowDialogVerifyBoard;
+    /**
+     * The operation lease of the flash. The tab takes it at the Flash click (or for flash on
+     * connect). The part of the flash that reaches its end releases it.
+     */
+    lease?: Lease | null;
 }
 
 export interface StartFlashingOptions extends HexFlashSettings {
@@ -90,7 +96,8 @@ export interface StartFlashingOptions extends HexFlashSettings {
 }
 
 export interface FlashWorkflowOptions {
-    connectLock?: boolean;
+    /** The operation lease of the flash, as for HexFlashSettings.lease. */
+    lease?: Lease | null;
     firmwareType?: FirmwareType;
     filename?: string | null;
     flashOnConnect?: boolean;
@@ -117,6 +124,8 @@ export interface FlashingEventListenerOptions {
     updateDfuExitButtonState?: () => void;
     initiateFlashing?: () => unknown;
     startFlashing?: () => unknown;
+    /** Takes the operation lease for a flash on connect. False when another operation holds the link. */
+    beginFlash?: () => boolean;
 }
 
 function errorMessageOf(error: unknown) {
@@ -388,9 +397,11 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             selectedBoard,
             localFirmwareLoaded,
             showDialogVerifyBoard,
+            lease,
         } = options;
 
         const flashing_options: STM32FlashOptions & Record<string, unknown> = {
+            lease,
             flashingMessage,
             flashProgress,
             flashMessageTypes: FLASH_MESSAGE_TYPES,
@@ -449,6 +460,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                 })
                 .catch((error) => {
                     console.error("DFU permission request or connect failed", error);
+                    lease?.release();
                     resetFlashingState?.();
                 });
         }
@@ -504,12 +516,13 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             selectedBoard,
             localFirmwareLoaded,
             showDialogVerifyBoard,
+            lease,
         } = options;
 
-        // The caller set the flashing flags. When the flash does not start, clear them, or the
-        // flash controls and every tab change stay blocked.
-        if (connectionStore.connectLock) {
-            console.warn(`${logHead} Flash refused: another operation holds the link`);
+        // The flash runs under its own operation lease. Without it (another operation holds the
+        // link, or the lease ended while the flash waited), the flash does not start.
+        if (!getConnectionManager().holdsOperation(lease)) {
+            console.warn(`${logHead} Flash refused: the flash does not hold the link`);
             resetFlashingState?.();
             flashingMessage?.($t?.("tabSwitchWaitForOperation"), FLASH_MESSAGE_TYPES?.NEUTRAL);
             return;
@@ -517,6 +530,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
 
         const parsedHexData = firmwareState.parsedHex;
         if (!parsedHexData) {
+            lease?.release();
             resetFlashingState?.();
             flashingMessage?.($t?.("firmwareFlasherFirmwareNotLoaded"), FLASH_MESSAGE_TYPES?.NEUTRAL);
             return;
@@ -547,9 +561,12 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                 selectedBoard,
                 localFirmwareLoaded,
                 showDialogVerifyBoard,
+                lease,
             });
         } catch (e) {
             console.log(`${logHead} Flashing failed: ${errorMessageOf(e)}`);
+            lease?.release();
+            resetFlashingState?.();
         }
 
         setFlashOnConnect?.(false);
@@ -560,7 +577,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
      */
     const runFlashWorkflow = async (options: FlashWorkflowOptions) => {
         const {
-            connectLock,
+            lease,
             firmwareType,
             filename,
             flashOnConnect,
@@ -586,7 +603,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             }
         };
 
-        if (connectLock) {
+        if (!getConnectionManager().holdsOperation(lease)) {
             report("connect-locked");
             return;
         }
@@ -609,7 +626,13 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             });
 
             flashProgress?.(50);
-            const saved = await saveFirmware?.();
+            let saved = false;
+            try {
+                saved = (await saveFirmware?.()) ?? false;
+            } finally {
+                // A UF2 file is saved, not flashed over a link. The flash ends here.
+                lease?.release();
+            }
             flashProgress?.(100);
 
             flashingMessage?.(
@@ -630,11 +653,9 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         // ESP32 .bin flow — flashed over the serial ROM bootloader via esptool-js.
         // Bypasses the STM32 MSP reboot-to-bootloader and the backup machinery.
         if (firmwareType === "BIN") {
-            // Hold the connect lock for the duration of the long-running flash so
-            // nothing else grabs the port, and always finalise the UI in finally.
-            // Also stand the MSP reconnect down and enter FLASHING so the connection state
-            // reflects that the flasher owns the port (hard-blocks connect/reboot).
-            connectionStore.connectLock = true;
+            // The flash lease keeps every other owner off the port for the long flash; finally
+            // ends it and the UI. Also stand the MSP reconnect down and enter FLASHING so the
+            // connection state reflects that the flasher owns the port (hard-blocks connect/reboot).
             getConnectionState().beginDeviceReplacement();
             try {
                 const flashed = await flashEspFirmware({ filename });
@@ -643,7 +664,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                 }
                 report("bin-complete", { flashed });
             } finally {
-                connectionStore.connectLock = false;
+                lease?.release();
                 getConnectionState().endFlashing();
                 resumeSponsorInterval?.();
                 enableFlashButton?.(true);
@@ -727,6 +748,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             updateDfuExitButtonState,
             initiateFlashing,
             startFlashing,
+            beginFlash,
         } = options;
 
         const detectedUsbDevice = (device: unknown) => {
@@ -750,16 +772,18 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             if (connectionStore.bootloaderRebootMode || isFlashOnConnect) {
                 const wasReboot = !!connectionStore.bootloaderRebootMode;
                 connectionStore.bootloaderRebootMode = 0;
-                if (wasReboot) {
-                    connectionStore.connectLock = false;
-                }
                 // After DFU reboot: call startFlashing directly — the unstable firmware
-                // dialog was already shown on the initial flash trigger.
+                // dialog was already shown on the initial flash trigger. The flash continues
+                // under the lease that it took at the Flash click.
                 // For flash-on-connect: use initiateFlashing which includes the dialog check.
                 if (wasReboot && startFlashing) {
                     console.log(`${logHead} Device rebooted to DFU, starting flash`);
                     startFlashing();
                 } else if (isFlashOnConnect && initiateFlashing) {
+                    if (beginFlash && !beginFlash()) {
+                        console.log(`${logHead} Flash on connect refused: another operation holds the link`);
+                        return;
+                    }
                     console.log(`${logHead} Flash on connect triggered`);
                     initiateFlashing();
                 }
