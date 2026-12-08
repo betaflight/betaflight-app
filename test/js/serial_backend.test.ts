@@ -1182,6 +1182,52 @@ describe("serial_backend reboot target — recorded when the reboot starts", () 
         }
     });
 
+    // The link drops at once after a CLI save, and the user connects to another device before
+    // the flush. The user ends the reboot: the flush must not drop or reset the new link.
+    it("ends the reboot when the user connects to another device during the window", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().autoConnect = false;
+            establishConnection();
+            prepareRebootReconnect();
+            serialHandlers.disconnect({ detail: true });
+            scheduleRebootReconnect();
+
+            serial.disconnect.mockClear();
+            serial.connect.mockClear();
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            establishConnection();
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+
+            vi.advanceTimersByTime(1500);
+            expect(serial.disconnect).not.toHaveBeenCalled();
+            expect(useConnectionStore().connectedTo).toEqual({ type: "serial", id: "/dev/ttyACM0" });
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps the reboot when the user connects to the rebooting device itself", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            useDevicesStore().autoConnect = false;
+            establishConnection();
+            prepareRebootReconnect();
+            serialHandlers.disconnect({ detail: true });
+            scheduleRebootReconnect();
+
+            connectDisconnect();
+
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
     it("treats a BLE link as driven when the selection is gone before the flush timer fires", () => {
         vi.useFakeTimers();
         try {

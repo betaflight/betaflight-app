@@ -336,9 +336,22 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
 
 describe("DeviceHandler.selectActivePort — open manual link", () => {
     const FC = { path: "/dev/ttyACM0", displayName: "Betaflight STM Electronics" };
+    const MANUAL_TARGET = "tcp://192.168.4.1:5761";
+    const MANUAL = { type: "manual" } as const;
+
+    /** A device event for the FC: the result of selectActivePort() when the FC is added. */
+    const addFc = () => DeviceHandler.selectActivePort(listed("serial", FC));
+
+    /** Save and Reboot closed the manual link, and the window waits for the manual target. */
+    const waitForManualReboot = () => {
+        getConnectionState().requestReboot(20000, { address: { ...MANUAL, target: MANUAL_TARGET }, device: null });
+        useConnectionStore().connectedTo = null;
+    };
 
     beforeEach(() => {
         resetPortHandler();
+        devices().selected = MANUAL;
+        devices().lists.serial = [FC];
     });
 
     afterEach(() => {
@@ -351,52 +364,36 @@ describe("DeviceHandler.selectActivePort — open manual link", () => {
     // the selection to the new device: a Save and Reboot would then wait for, and reconnect to,
     // the wrong device.
     it("keeps the manual selection when a device is added while the manual link is open", () => {
-        devices().selected = { type: "manual" };
-        useConnectionStore().connectedTo = { type: "manual", target: "tcp://192.168.4.1:5761" };
+        useConnectionStore().connectedTo = { ...MANUAL, target: MANUAL_TARGET };
         serial.connected = true;
         serial.protocol = "tcp";
-        serial.connectionId = "tcp://192.168.4.1:5761";
-        devices().lists.serial = [FC];
+        serial.connectionId = MANUAL_TARGET;
 
-        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual({ type: "manual" });
-        expect(devices().selected).toEqual({ type: "manual" });
+        expect(addFc()).toEqual(MANUAL);
+        expect(devices().selected).toEqual(MANUAL);
     });
 
     // Save and Reboot closes the manual link at the flush. The target does not come back in a
     // list, so the reboot cannot find it there: the selection must stay until the window ends.
     it("keeps the manual selection while a reboot waits for the manual target", () => {
-        devices().selected = { type: "manual" };
-        getConnectionState().requestReboot(20000, {
-            address: { type: "manual", target: "tcp://192.168.4.1:5761" },
-            device: null,
-        });
-        useConnectionStore().connectedTo = null;
-        devices().lists.serial = [FC];
+        waitForManualReboot();
 
-        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual({ type: "manual" });
-        expect(devices().selected).toEqual({ type: "manual" });
+        expect(addFc()).toEqual(MANUAL);
+        expect(devices().selected).toEqual(MANUAL);
     });
 
     // A refused retry inside the window sets the phase to FAILED until the next tick.
     it("keeps the manual selection between two failed retries of a reboot", () => {
-        devices().selected = { type: "manual" };
-        getConnectionState().requestReboot(20000, {
-            address: { type: "manual", target: "tcp://192.168.4.1:5761" },
-            device: null,
-        });
+        waitForManualReboot();
         getConnectionState().setPhase("FAILED");
-        useConnectionStore().connectedTo = null;
-        devices().lists.serial = [FC];
 
-        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual({ type: "manual" });
+        expect(addFc()).toEqual(MANUAL);
     });
 
     it("selects the added device once the manual link is closed", () => {
-        devices().selected = { type: "manual" };
         useConnectionStore().connectedTo = null;
-        devices().lists.serial = [FC];
 
-        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual(at("serial", "/dev/ttyACM0"));
+        expect(addFc()).toEqual(at("serial", "/dev/ttyACM0"));
     });
 });
 

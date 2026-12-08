@@ -51,6 +51,7 @@ import {
     isConnectable,
     isNetworkAddress,
     parseAddress,
+    sameAddress,
     type ConnectableAddress,
     type ResolvedAddress,
 } from "./device_address";
@@ -502,6 +503,18 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // listeners, so that onClosed does not see the new attempt.
     if (getConnectionState().intentionalDisconnect) {
         onClosed(true);
+    }
+
+    // The user connects to another device while a reboot waits for its own device: the user
+    // ends the reboot, as a user disconnect does. Else the reboot cycle acts on the new link (at
+    // the flush it drops or resets the link that it takes for the rebooted one), and the new
+    // connect inherits the reboot phase and the tab that a save was going to open.
+    const state = getConnectionState();
+    if (!automatic && state.isRebootWindowOpen && !sameAddress(address, state.rebootTarget?.address ?? null)) {
+        stopRebootReconnect();
+        closeRebootDialog();
+        state.concludeReboot(false);
+        dropTabAfterReconnect();
     }
 
     console.log(`${logHead} Connecting to: ${describeAddress(address)}`);
