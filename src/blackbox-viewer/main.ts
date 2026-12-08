@@ -479,10 +479,17 @@ export function bootstrapViewer(): () => void {
             return false;
         }
         const memPitot = inMemory.flatMap((panel) => panel.fields ?? []).filter((field) => field.name === "pitot[0]");
-        const savedPitot = savedConfig.flatMap((panel) => panel.fields ?? []).filter((field) => field.name === "pitot[0]");
-        return memPitot.length === savedPitot.length && memPitot.every((field, i) =>
-            field.curve?.MinMax?.min === savedPitot[i]?.curve?.MinMax?.min &&
-            field.curve?.MinMax?.max === savedPitot[i]?.curve?.MinMax?.max);
+        const savedPitot = savedConfig
+            .flatMap((panel) => panel.fields ?? [])
+            .filter((field) => field.name === "pitot[0]");
+        return (
+            memPitot.length === savedPitot.length &&
+            memPitot.every(
+                (field, i) =>
+                    field.curve?.MinMax?.min === savedPitot[i]?.curve?.MinMax?.min &&
+                    field.curve?.MinMax?.max === savedPitot[i]?.curve?.MinMax?.max,
+            )
+        );
     }
 
     // Store to local cache and update Workspace Selector control
@@ -523,6 +530,9 @@ export function bootstrapViewer(): () => void {
         workspaceStore.workspaceGraphConfigs[id] = {
             title,
             graphConfig: currentGraphConfig,
+            // The saved graph is already in the current chart units, so no later
+            // startup should migrate its pitot[0] bounds again.
+            pitotBoundsMigrated: true,
         };
         onSwitchWorkspace(workspaceStore.workspaceGraphConfigs, id);
     }
