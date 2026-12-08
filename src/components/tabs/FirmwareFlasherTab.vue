@@ -1699,6 +1699,9 @@ export default defineComponent({
             state.dialogUnstableFirmwareAcknowledgementCheckbox = false;
             unstableFirmwareAcknowledgementCallback.value = null;
             unstableFirmwareOpen.value = false;
+            // Flash set the flashing flags before it opened this dialog. The flash does not start,
+            // so clear them, or the flash controls and every tab change stay blocked.
+            resetFlashingState();
         };
 
         const handleVerifyBoardAbort = () => {

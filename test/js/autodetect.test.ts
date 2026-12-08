@@ -84,6 +84,17 @@ afterEach(async () => {
 });
 
 describe("AutoDetect.verifyBoard", () => {
+    it("does not take the link when a flash started while the target list loaded", async () => {
+        const { useConnectionStore } = await import("../../src/stores/connection");
+        useConnectionStore().flashingInProgress = true;
+
+        await AutoDetect.verifyBoard(() => true);
+
+        expect(serial.connect).not.toHaveBeenCalled();
+        expect(getConnectionManager().held.value).toBe(false);
+        expect(gui_log).toHaveBeenCalledWith("serialPortOpenFail");
+    });
+
     it("keeps a connection whose transport reports success only through the connect event", async () => {
         // WebSocket resolves connect() with no value.
         serial.connect.mockResolvedValue(undefined);
