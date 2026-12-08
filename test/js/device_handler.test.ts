@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { computed, nextTick, toRaw } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 
@@ -129,6 +129,7 @@ vi.mock("../../src/js/utils/checkCompatibility", () => ({
 }));
 
 import DeviceHandler from "../../src/js/device_handler";
+import { useConnectionStore } from "../../src/stores/connection";
 import { useDevicesStore } from "../../src/stores/devices";
 import type { DeviceAddress, ListedAddress, ListedType } from "../../src/js/device_address";
 
@@ -337,6 +338,43 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
 // the CDC-ACM node and add it again. Only the second port stays in the list after the refresh.
 // The addedDevice event of the first port put a dead path in the selection. Auto-connect then
 // used that path and failed with "[WEBSERIAL] Device not found: serial_5".
+describe("DeviceHandler.selectActivePort — open manual link", () => {
+    const FC = { path: "/dev/ttyACM0", displayName: "Betaflight STM Electronics" };
+
+    beforeEach(() => {
+        resetPortHandler();
+    });
+
+    afterEach(() => {
+        serial.connected = false;
+        serial.protocol = null;
+        serial.connectionId = null;
+    });
+
+    // A manual target is in no device list. A device event while its link is open must not move
+    // the selection to the new device: a Save and Reboot would then wait for, and reconnect to,
+    // the wrong device.
+    it("keeps the manual selection when a device is added while the manual link is open", () => {
+        devices().selected = { type: "manual" };
+        useConnectionStore().connectedTo = { type: "manual", target: "tcp://192.168.4.1:5761" };
+        serial.connected = true;
+        serial.protocol = "tcp";
+        serial.connectionId = "tcp://192.168.4.1:5761";
+        devices().lists.serial = [FC];
+
+        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual({ type: "manual" });
+        expect(devices().selected).toEqual({ type: "manual" });
+    });
+
+    it("selects the added device once the manual link is closed", () => {
+        devices().selected = { type: "manual" };
+        useConnectionStore().connectedTo = null;
+        devices().lists.serial = [FC];
+
+        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual(at("serial", "/dev/ttyACM0"));
+    });
+});
+
 describe("DeviceHandler.selectActivePort — stale addedDevice suggestion", () => {
     beforeEach(() => {
         resetPortHandler();

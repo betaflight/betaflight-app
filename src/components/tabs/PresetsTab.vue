@@ -220,6 +220,7 @@ import {
     isConnectionClosedError,
     isMspCliSupported,
     saveAndReconnect,
+    prepareReconnect,
     scheduleReconnect,
     useMspCliSession,
 } from "@/composables/useMspCliSession";
@@ -518,6 +519,7 @@ async function handleCliErrorsDialogClose() {
     }
 
     if (!savePressed) {
+        prepareReconnect();
         try {
             await cliSession.send("exit");
         } catch (error) {

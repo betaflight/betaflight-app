@@ -37,6 +37,7 @@ import {
     usesNativeDfu,
 } from "./utils/checkCompatibility";
 import { useDevicesStore, type DeviceEntry, type DeviceType } from "../stores/devices";
+import { useConnectionStore } from "../stores/connection";
 import { isListedAddress, listedAddress, sameAddress, type DeviceAddress, type ListedAddress } from "./device_address";
 
 export { DEFAULT_BAUDS, type DeviceType } from "../stores/devices";
@@ -446,6 +447,13 @@ class DeviceHandler {
         if (connected) {
             console.log(`${this.logHead} Using connected device: ${connected.id}`);
             return connected;
+        }
+
+        // A manual target is in no device list, so connectedDevice() cannot find it. Keep the
+        // selection while its link is open: else a device event moves the selection to another
+        // device, and a reboot or a reconnect then goes to that device.
+        if (serial.connected && useConnectionStore().connectedTo?.type === "manual") {
+            return useDevicesStore().selected;
         }
 
         const selected = this.fallbackAddress(suggestedDevice);

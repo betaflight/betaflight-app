@@ -258,6 +258,7 @@ import {
     isConnectionClosedError,
     isMspCliSupported,
     saveAndReconnect,
+    prepareReconnect,
     scheduleReconnect,
     useMspCliSession,
 } from "@/composables/useMspCliSession";
@@ -548,6 +549,7 @@ async function handleRestoreErrorsClose() {
         return;
     }
 
+    prepareReconnect();
     try {
         await cliSession.send("exit");
     } catch (error) {

@@ -62,9 +62,12 @@ export type Phase = (typeof State)[keyof typeof State];
  * before the rules run.
  */
 export interface RebootTarget {
-    /** The selection as it connected: the link type tells how the link behaves across the reboot. */
+    /** The address of the link that reboots: its type tells how the link behaves across the reboot. */
     address: ResolvedAddress | null;
-    /** The USB ids find a device that comes back on a new path. Null for a device that is not listed. */
+    /**
+     * The USB ids find a device that comes back on a new path. Null when the address is not a listed
+     * serial or Bluetooth device (for example a manual, network or virtual link).
+     */
     device: DeviceDescriptor | null;
 }
 

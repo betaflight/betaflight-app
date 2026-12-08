@@ -161,14 +161,17 @@ function linkSurvivesReboot(target: RebootTarget | null): boolean {
 }
 
 /**
- * Record the device that a reboot waits for, while it is still selected and listed.
+ * Record the device that a reboot waits for, while it is still listed. This is the address of the
+ * open link: during a manual link, a device event can move the selection to another device. The
+ * selection is used only when no link is open (a CLI save closes the port before the reboot).
  * @returns the reboot target for ConnectionState.requestReboot
  */
 function snapshotRebootTarget(): RebootTarget {
     const devicesStore = useDevicesStore();
+    const connectedTo = useConnectionStore().connectedTo;
     return {
-        address: devicesStore.resolvedSelection(),
-        device: DeviceHandler.describeDevice(devicesStore.selected),
+        address: connectedTo ?? devicesStore.resolvedSelection(),
+        device: DeviceHandler.describeDevice(connectedTo ?? devicesStore.selected),
     };
 }
 
@@ -176,9 +179,9 @@ function snapshotRebootTarget(): RebootTarget {
  * Open the reboot window for the selected device. Driven (BLE/manual) reboots get the longer
  * window, serial re-enumeration keeps the original. The window and the target are recorded
  * once per reboot, so the loop, the dialog and the dialog suppression read the same values.
+ * @param target - the reboot target; by default, recorded now
  */
-function openRebootWindow() {
-    const target = snapshotRebootTarget();
+function openRebootWindow(target: RebootTarget = snapshotRebootTarget()) {
     const windowMs = isDrivenRebootTarget(target) ? REBOOT_CONNECT_MAX_TIME_DRIVEN_MS : REBOOT_CONNECT_MAX_TIME_MS;
     getConnectionState().requestReboot(windowMs, target);
 }
@@ -1622,8 +1625,22 @@ export function reinitializeConnection() {
  * -> retry cycle as a BLE/manual Save & Reboot; Auto-Connect is honored inside rebootReconnect().
  */
 export function scheduleRebootReconnect() {
-    openRebootWindow();
+    // A window from prepareRebootReconnect() keeps the target that it recorded before the port
+    // closed. Open the window again with that target, to start its clock when the cycle starts.
+    openRebootWindow(getConnectionState().rebootTarget ?? undefined);
     rebootReconnect();
+}
+
+/**
+ * Open the reboot window before a CLI command that reboots the FC (`save`, `exit`). The command
+ * closes the port before scheduleRebootReconnect() runs. Without the window, the close clears
+ * the connected address and a removedDevice event moves the selection to a fallback (another
+ * device, or virtual or manual in expert mode), and the reconnect then goes there. Save & Reboot
+ * opens its window before MSP_REBOOT for the same reason. Call scheduleRebootReconnect() after
+ * the command, also when the command fails.
+ */
+export function prepareRebootReconnect() {
+    openRebootWindow();
 }
 
 /**

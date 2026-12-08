@@ -23,7 +23,7 @@ import { ref, type Ref } from "vue";
 import semver from "semver";
 import MSP from "../js/msp";
 import { useFlightControllerStore } from "@/stores/fc";
-import { cancelRebootReconnect, scheduleRebootReconnect } from "../js/serial_backend";
+import { cancelRebootReconnect, prepareRebootReconnect, scheduleRebootReconnect } from "../js/serial_backend";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 const SAVE_COMMAND_TIMEOUT_MS = 5000;
@@ -156,6 +156,14 @@ export function readDumpAll(): Promise<string[]> {
  * deadline. Previously this path ran its own 500 ms timeout and put the connection state into
  * RECONNECTING with no window, so a device that never came back left the phase there for good.
  */
+/**
+ * Call before a CLI command that reboots the FC (`save`, `exit`), and call scheduleReconnect()
+ * after it. The reboot target is recorded while the link is still open.
+ */
+export function prepareReconnect(): void {
+    prepareRebootReconnect();
+}
+
 export function scheduleReconnect(): void {
     scheduleRebootReconnect();
 }
@@ -228,6 +236,7 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
 
 export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     let saveError: unknown = null;
+    prepareReconnect();
     try {
         await sendSave();
     } catch (error) {

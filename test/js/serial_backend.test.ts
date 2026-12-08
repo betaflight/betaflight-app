@@ -225,7 +225,9 @@ import {
     connectDisconnect,
     disconnect,
     initializeSerialBackend,
+    prepareRebootReconnect,
     reinitializeConnection,
+    scheduleRebootReconnect,
 } from "../../src/js/serial_backend";
 import DeviceHandler from "../../src/js/device_handler";
 import { useDevicesStore } from "../../src/stores/devices";
@@ -1122,7 +1124,7 @@ describe("serial_backend reboot target — recorded when the reboot starts", () 
 
     afterEach(() => {
         vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
-            path: (address as { id?: string } | null)?.id ?? "",
+            path: (address as { id: string }).id,
             vendorId: 1155,
             productId: 22336,
         }));
@@ -1150,6 +1152,63 @@ describe("serial_backend reboot target — recorded when the reboot starts", () 
         }
     });
 
+    // A manual target is in no device list, so a device event moves the selection to another
+    // device while the manual link stays open. The reboot is about the open link.
+    it("records the open manual link when the selection moved to another device before the reboot", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "manual" };
+            useDevicesStore().portOverride = "tcp://192.168.4.1:5761";
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            serial.disconnect.mockClear();
+
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            reinitializeConnection();
+
+            expect(getConnectionState().rebootTarget?.address).toEqual({
+                type: "manual",
+                target: "tcp://192.168.4.1:5761",
+            });
+            expect(getConnectionState().rebootWindowMs).toBe(20000);
+            vi.advanceTimersByTime(1500);
+            expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    // A CLI save closes the port before the reconnect cycle starts. The close clears the connected
+    // address, and a device event can move the selection to a fallback in that gap.
+    it("keeps the target that a CLI save recorded before the port closed", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+
+            prepareRebootReconnect();
+            const startedAt = getConnectionState().rebootWindowStartedAt;
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
+
+            // The FC reboots: the link closes and the selection moves to the virtual fallback.
+            useConnectionStore().connectedTo = null;
+            useDevicesStore().selected = { type: "virtual" };
+            vi.advanceTimersByTime(800);
+            scheduleRebootReconnect();
+
+            const state = getConnectionState();
+            expect(state.rebootTarget?.address).toEqual({ type: "bluetooth", id: "bluetooth_1" });
+            expect(state.rebootWindowMs).toBe(20000);
+            // The clock starts again with the cycle, so a slow save does not shorten the window.
+            expect(state.rebootWindowStartedAt).toBeGreaterThan(startedAt);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
     it("treats a BLE link as driven when the selection is gone before the flush timer fires", () => {
         vi.useFakeTimers();
         try {
@@ -1167,9 +1226,10 @@ describe("serial_backend reboot target — recorded when the reboot starts", () 
             vi.advanceTimersByTime(1500);
 
             // Still the BLE reboot: the GATT session is kept (soft reset), not left as a
-            // serial link that the transport owns.
+            // serial link that the transport owns, and the window stays open for the reconnect.
             expect(serial.disconnect).not.toHaveBeenCalled();
             expect(switchTab).toHaveBeenCalledWith("landing", { mode: "disconnected" });
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
         } finally {
             vi.advanceTimersByTime(30000);
             vi.useRealTimers();

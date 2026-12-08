@@ -31,7 +31,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // only BLE/manual reached the cycle.
 // ---------------------------------------------------------------------------
 
-const { timers, connectDisconnect, disconnect, scheduleRebootReconnect, cancelRebootReconnect } = vi.hoisted(() => {
+const {
+    timers,
+    connectDisconnect,
+    disconnect,
+    prepareRebootReconnect,
+    scheduleRebootReconnect,
+    cancelRebootReconnect,
+} = vi.hoisted(() => {
     return {
         timers: {
             // Minimal name-keyed timeout registry mirroring js/timers addTimeout/removeTimeout.
@@ -56,6 +63,7 @@ const { timers, connectDisconnect, disconnect, scheduleRebootReconnect, cancelRe
         },
         connectDisconnect: vi.fn(),
         disconnect: vi.fn(),
+        prepareRebootReconnect: vi.fn(),
         scheduleRebootReconnect: vi.fn(),
         cancelRebootReconnect: vi.fn(),
     };
@@ -71,6 +79,7 @@ vi.mock("../../src/js/serial_backend", () => ({
     __esModule: true,
     connectDisconnect,
     disconnect,
+    prepareRebootReconnect,
     scheduleRebootReconnect,
     cancelRebootReconnect,
 }));
@@ -153,6 +162,23 @@ describe("useMspCliSession.scheduleReconnect", () => {
         expect(result.ok).toBe(true);
         expect(errSpy).not.toHaveBeenCalled();
         errSpy.mockRestore();
+    });
+
+    // The save closes the port. The reboot window must be open before that, so the close cannot
+    // move the selection to a fallback, and the target is recorded while the link is open.
+    it("opens the reboot window before it sends save, and starts the cycle after", async () => {
+        useDevicesStore().autoConnect = false;
+        const order: string[] = [];
+        prepareRebootReconnect.mockImplementation(() => order.push("prepare"));
+        scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            order.push("save");
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
+
+        await saveAndReconnect();
+
+        expect(order).toEqual(["prepare", "save", "schedule"]);
     });
 
     it("still reports a genuine save failure", async () => {
