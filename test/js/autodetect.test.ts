@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const serial = vi.hoisted(() => ({
     connected: false,
@@ -45,8 +45,11 @@ vi.mock("../../src/js/msp", () => ({
 const { default: AutoDetect } = await import("../../src/js/utils/AutoDetect");
 const { createPinia, setActivePinia } = await import("pinia");
 const { useDevicesStore } = await import("../../src/stores/devices");
+const { default: MSP } = await import("../../src/js/msp");
+const { getConnectionManager, __resetConnectionManagerForTests } = await import("../../src/js/connection_manager");
 
 beforeEach(() => {
+    __resetConnectionManagerForTests();
     setActivePinia(createPinia());
     const devices = useDevicesStore();
     devices.setDevices("serial", [{ path: "serial_1", displayName: "STM32" }]);
@@ -56,6 +59,13 @@ beforeEach(() => {
     serial.connect.mockReset();
     serial.disconnect.mockClear();
     vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+});
+
+afterEach(async () => {
+    // A probe that a test leaves open holds the operation lease. Close it through the real path.
+    await AutoDetect.cleanup();
+    vi.useRealTimers();
 });
 
 describe("AutoDetect.verifyBoard", () => {
@@ -167,5 +177,72 @@ describe("AutoDetect target selection", () => {
         await AutoDetect.verifyBoard(() => true);
 
         expect(serial.connect).not.toHaveBeenCalled();
+    });
+});
+
+describe("AutoDetect operation lease", () => {
+    beforeEach(() => {
+        serial.connect.mockResolvedValue(undefined);
+    });
+
+    it("holds the operation lease while the probe runs", async () => {
+        await AutoDetect.verifyBoard(() => true);
+
+        expect(getConnectionManager().operation?.owner).toBe("AutoDetect");
+        expect(getConnectionManager().busy.value).toBe(true);
+    });
+
+    it("does not probe while the session lease is held", async () => {
+        getConnectionManager().acquireSession("serial_backend");
+
+        await AutoDetect.verifyBoard(() => true);
+
+        expect(serial.connect).not.toHaveBeenCalled();
+    });
+
+    it("does not probe while another owner holds the operation lease", async () => {
+        getConnectionManager().acquireOperation("flasher");
+
+        await AutoDetect.verifyBoard(() => true);
+
+        expect(serial.connect).not.toHaveBeenCalled();
+        expect(getConnectionManager().operation?.owner).toBe("flasher");
+    });
+
+    it("releases the lease when the connect fails", async () => {
+        serial.connect.mockResolvedValue(false);
+
+        await AutoDetect.verifyBoard(() => true);
+
+        expect(getConnectionManager().held.value).toBe(false);
+    });
+
+    it("releases the lease when connect throws", async () => {
+        serial.connect.mockRejectedValue(new Error("boom"));
+
+        await AutoDetect.verifyBoard(() => true);
+
+        expect(getConnectionManager().held.value).toBe(false);
+    });
+
+    it("closes the port and releases the lease when an MSP request is rejected", async () => {
+        vi.mocked(MSP.promise).mockRejectedValueOnce(new Error("MSP timeout"));
+        await AutoDetect.verifyBoard(() => true);
+
+        AutoDetect.onConnect(true);
+        await vi.waitFor(() => expect(getConnectionManager().held.value).toBe(false));
+
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+    });
+
+    it("closes the port and releases the lease when the probe hangs", async () => {
+        vi.useFakeTimers();
+        await AutoDetect.verifyBoard(() => true);
+        expect(getConnectionManager().busy.value).toBe(true);
+
+        await vi.advanceTimersByTimeAsync(15000);
+
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(getConnectionManager().held.value).toBe(false);
     });
 });

@@ -38,6 +38,7 @@
  * loop then uses the new selection.
  */
 import { ref } from "vue";
+import { getConnectionManager } from "./connection_manager";
 import type { DeviceDescriptor } from "./device_handler";
 import type { ResolvedAddress } from "./device_address";
 
@@ -150,9 +151,17 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
-    /** Set the lifecycle phase. */
+    /**
+     * Set the lifecycle phase. The session ends when the phase settles to IDLE or FAILED with no
+     * reboot window open: then the session lease ends too. Inside the reboot window, a failed
+     * retry and the close after it keep the lease, because the reboot reconnect runs under it.
+     * The window ends with concludeReboot(), which removes the window first.
+     */
     setPhase(phase: Phase): void {
         this._state.value = phase;
+        if ((phase === State.IDLE || phase === State.FAILED) && !this.isRebootWindowOpen) {
+            getConnectionManager().endSession();
+        }
     }
 
     // ---- Reboot / reconnect window ----------------------------------------
@@ -272,9 +281,7 @@ export class ConnectionState {
     shutdown(): void {
         this._linkOpen.value = false;
         this._rebootWindow.value = null;
-        if (this._state.value !== State.IDLE) {
-            this.setPhase(State.IDLE);
-        }
+        this.setPhase(State.IDLE);
     }
 }
 

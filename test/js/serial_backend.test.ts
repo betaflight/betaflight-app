@@ -236,6 +236,7 @@ import MSPCodes from "../../src/js/msp/MSPCodes";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { EventBus } from "../../src/components/eventBus";
 import { __resetConnectionStateForTests, getConnectionState } from "../../src/js/connection_state";
+import { __resetConnectionManagerForTests, getConnectionManager } from "../../src/js/connection_manager";
 import { useNavigationStore } from "../../src/stores/navigation";
 import { useConnectionStore } from "../../src/stores/connection";
 
@@ -276,6 +277,7 @@ function resetMocks() {
     // reinitializeConnection(); reset the singleton so a later case can't inherit a
     // non-IDLE phase (and a stale isReconnecting) from execution order.
     __resetConnectionStateForTests();
+    __resetConnectionManagerForTests();
 }
 
 // Drive the module into a "connected" state without the heavy MSP chain.
@@ -1557,6 +1559,88 @@ describe("serial_backend reinitializeConnection — serial/USB reboot path", () 
             vi.advanceTimersByTime(30000);
             expect(serial.connect).not.toHaveBeenCalled();
         } finally {
+            vi.useRealTimers();
+        }
+    });
+});
+
+// #5889 task 9: one owner at a time. The auto-select listener and the board probe must not
+// open the link while a lease is held, and a reboot reconnect runs under the session lease.
+describe("serial_backend link ownership", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        resetMocks();
+    });
+
+    function autoSelectListener(): () => void {
+        initializeSerialBackend();
+        const listener = vi
+            .mocked(EventBus.$on)
+            .mock.calls.find((c) => c[0] === "device-handler:auto-select-serial-device")?.[1];
+        expect(listener).toBeTypeOf("function");
+        return listener as () => void;
+    }
+
+    it("does not auto-connect while an operation lease is held, and does after it ends", () => {
+        useDevicesStore().autoConnect = true;
+        const autoSelect = autoSelectListener();
+        const probe = getConnectionManager().acquireOperation("AutoDetect");
+        serial.connect.mockClear();
+
+        autoSelect();
+        expect(serial.connect).not.toHaveBeenCalled();
+
+        probe!.release();
+        autoSelect();
+        expect(serial.connect).toHaveBeenCalledTimes(1);
+    });
+
+    it("holds the session lease from the connect, and ends it when the link closes", () => {
+        establishConnection();
+        expect(getConnectionManager().session?.owner).toBe("serial_backend");
+
+        serialHandlers.disconnect({ detail: true }); // an unexpected drop
+
+        expect(getConnectionManager().held.value).toBe(false);
+    });
+
+    it("ends the session lease when the connect fails", () => {
+        connectDisconnect();
+        expect(getConnectionManager().session).not.toBeNull();
+
+        serialHandlers.connect({ detail: false });
+
+        expect(getConnectionManager().held.value).toBe(false);
+    });
+
+    it("keeps the session lease through a reboot, so that no probe and no auto-connect can take the link", () => {
+        const connectionStore = useConnectionStore();
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().autoConnect = true;
+            const autoSelect = autoSelectListener();
+            connectionStore.connectionValid = true;
+            establishConnection();
+            const session = getConnectionManager().session;
+
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
+            expect(getConnectionManager().session).toBe(session);
+            expect(getConnectionManager().acquireOperation("AutoDetect")).toBeNull();
+
+            serial.connect.mockClear();
+            autoSelect(); // the port is back: the listener stands down, the reboot cycle owns the reconnect
+            expect(serial.connect).not.toHaveBeenCalled();
+
+            vi.advanceTimersByTime(1500 + 1000); // flush, then the first retry tick
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+
+            autoSelect();
+            vi.advanceTimersByTime(3000); // more ticks while that attempt is in flight
+            expect(serial.connect).toHaveBeenCalledTimes(1);
+            expect(getConnectionManager().session).toBe(session);
+        } finally {
+            vi.advanceTimersByTime(30000); // drain the window
             vi.useRealTimers();
         }
     });

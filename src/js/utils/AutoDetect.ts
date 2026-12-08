@@ -27,6 +27,7 @@ import MSPCodes, { MSP2TextType } from "../msp/MSPCodes";
 import semver from "semver";
 import { API_VERSION_1_45, API_VERSION_1_46 } from "../data_storage";
 import { serial } from "../serial";
+import { getConnectionManager, type Lease } from "../connection_manager";
 import { describeAddress, isConnectable, isListedAddress, type ConnectableAddress } from "../device_address";
 import BuildApi from "../BuildApi";
 import { useFlightControllerStore } from "../../stores/fc";
@@ -48,6 +49,13 @@ type BoardDetectedCallback = (boardName: string) => boolean | Promise<boolean>;
 
 let mspHelper: MspHelper | null = null;
 
+/**
+ * The longest time from the connect to the board information. The probe holds the operation
+ * lease, so a probe that hangs (a connect event that does not come, an FC that does not answer)
+ * must end, or the lease blocks tab changes and connects.
+ */
+const PROBE_TIMEOUT_MS = 15000;
+
 class AutoDetect {
     targetAvailable = false;
     cloudBuildOptions?: string[];
@@ -56,6 +64,9 @@ class AutoDetect {
     private _onBoardDetected?: BoardDetectedCallback;
     /** The teardown of the current attempt, so the failure paths can't run it twice. */
     private _cleanup: Promise<void> | null = null;
+    // The operation lease of the probe, from the connect to the end of teardown().
+    private _lease: Lease | null = null;
+    private _watchdog: ReturnType<typeof setTimeout> | null = null;
 
     // Store bound event handlers to make removal more reliable
     readonly boundHandleConnect = this.handleConnect.bind(this);
@@ -133,6 +144,23 @@ class AutoDetect {
             return;
         }
 
+        // The probe owns the link while it runs, so that an automatic connect cannot open it too.
+        const lease = getConnectionManager().acquireOperation("AutoDetect");
+        if (!lease) {
+            console.warn(
+                `Board probe refused: "${getConnectionManager().operation?.owner ?? "session"}" holds the link`,
+            );
+            gui_log(i18n.getMessage("serialPortOpenFail"));
+            return;
+        }
+        this._lease = lease;
+        this._watchdog = setTimeout(() => {
+            this._watchdog = null;
+            console.warn(`Board probe timed out after ${PROBE_TIMEOUT_MS} ms`);
+            gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
+            void this.cleanup();
+        }, PROBE_TIMEOUT_MS);
+
         this._cleanup = null;
         let failed = false;
         try {
@@ -176,6 +204,8 @@ class AutoDetect {
     }
 
     async onFinishClose() {
+        // The board information is in. The board check below can wait for the build server.
+        this.stopWatchdog();
         const fcStore = useFlightControllerStore();
         const board = fcStore.config.boardName;
         let found = false;
@@ -252,10 +282,23 @@ class AutoDetect {
 
             mspHelper = new MspHelper();
             MSP.listen(mspHelper.process_data.bind(mspHelper));
-            void this.requestBoardInformation();
+            // An MSP request that times out or is cancelled ends the probe: close the port and end
+            // the lease. Before, the rejection was not handled and the port stayed open.
+            this.requestBoardInformation().catch((error) => {
+                console.error("Board probe failed:", error);
+                gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
+                void this.cleanup();
+            });
         } else {
             gui_log(i18n.getMessage("serialPortOpenFail"));
             void this.cleanup();
+        }
+    }
+
+    private stopWatchdog(): void {
+        if (this._watchdog !== null) {
+            clearTimeout(this._watchdog);
+            this._watchdog = null;
         }
     }
 
@@ -281,6 +324,10 @@ class AutoDetect {
             // Clean up MSP listeners after disconnect (always run)
             MSP.clearListeners();
             MSP.disconnect_cleanup();
+
+            this.stopWatchdog();
+            this._lease?.release();
+            this._lease = null;
         }
     }
 }
