@@ -1184,23 +1184,28 @@ describe("serial_backend reboot target — recorded when the reboot starts", () 
     it("keeps the target that a CLI save recorded before the port closed", () => {
         vi.useFakeTimers();
         try {
-            useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
             useDevicesStore().autoConnect = true;
+            useNavigationStore().activeTab = "presets";
             establishConnection();
 
             prepareRebootReconnect();
             const startedAt = getConnectionState().rebootWindowStartedAt;
-            expect(getConnectionState().isRebootWindowOpen).toBe(true);
 
-            // The FC reboots: the link closes and the selection moves to the virtual fallback.
-            useConnectionStore().connectedTo = null;
+            // The FC reboots: the port closes (teardown, back to landing), and a device event
+            // moves the selection to the virtual fallback before the save command returns.
+            unmountVueTab.mockClear();
+            serialHandlers.disconnect({ detail: true });
+            expect(unmountVueTab).toHaveBeenCalledTimes(1);
+            expect(useConnectionStore().connectedTo).toBeNull();
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
             useDevicesStore().selected = { type: "virtual" };
             vi.advanceTimersByTime(800);
             scheduleRebootReconnect();
 
             const state = getConnectionState();
-            expect(state.rebootTarget?.address).toEqual({ type: "bluetooth", id: "bluetooth_1" });
-            expect(state.rebootWindowMs).toBe(20000);
+            expect(state.rebootTarget?.address).toEqual({ type: "serial", id: "/dev/ttyACM0" });
+            expect(state.rebootTarget?.device).toEqual({ path: "/dev/ttyACM0", vendorId: 1155, productId: 22336 });
             // The clock starts again with the cycle, so a slow save does not shorten the window.
             expect(state.rebootWindowStartedAt).toBeGreaterThan(startedAt);
         } finally {

@@ -449,10 +449,15 @@ class DeviceHandler {
             return connected;
         }
 
-        // A manual target is in no device list, so connectedDevice() cannot find it. Keep the
-        // selection while its link is open: else a device event moves the selection to another
-        // device, and a reboot or a reconnect then goes to that device.
-        if (serial.connected && useConnectionStore().connectedTo?.type === "manual") {
+        // A manual target is in no device list, so connectedDevice() cannot find it, and a reboot
+        // cannot find it when it comes back. Keep the selection while its link is open and while
+        // a reboot waits for it: else a device event moves the selection to another device, and
+        // the reboot record or the reconnect then goes to that device.
+        const state = getConnectionState();
+        if (
+            (serial.connected && useConnectionStore().connectedTo?.type === "manual") ||
+            (state.isReconnecting && state.rebootTarget?.address?.type === "manual")
+        ) {
             return useDevicesStore().selected;
         }
 

@@ -216,7 +216,6 @@ import PresetSourcesDialog from "./presets/PresetSourcesDialog.vue";
 import { usePresetsStore } from "@/stores/presets";
 import {
     MIN_FC_VERSION_FOR_MSP_CLI,
-    cancelScheduledReconnect,
     isConnectionClosedError,
     isMspCliSupported,
     saveAndReconnect,
@@ -257,7 +256,6 @@ async function onTabMounted() {
 }
 
 function onTabCleanup() {
-    cancelScheduledReconnect();
     cliSession.cancel();
     store.resetTransientState();
 }

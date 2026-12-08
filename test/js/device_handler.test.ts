@@ -334,10 +334,6 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
     });
 });
 
-// Regression. On Linux the FC gives two ports quickly, because udev and ModemManager remove
-// the CDC-ACM node and add it again. Only the second port stays in the list after the refresh.
-// The addedDevice event of the first port put a dead path in the selection. Auto-connect then
-// used that path and failed with "[WEBSERIAL] Device not found: serial_5".
 describe("DeviceHandler.selectActivePort — open manual link", () => {
     const FC = { path: "/dev/ttyACM0", displayName: "Betaflight STM Electronics" };
 
@@ -366,6 +362,21 @@ describe("DeviceHandler.selectActivePort — open manual link", () => {
         expect(devices().selected).toEqual({ type: "manual" });
     });
 
+    // Save and Reboot closes the manual link at the flush. The target does not come back in a
+    // list, so the reboot cannot find it there: the selection must stay until the window ends.
+    it("keeps the manual selection while a reboot waits for the manual target", () => {
+        devices().selected = { type: "manual" };
+        getConnectionState().requestReboot(20000, {
+            address: { type: "manual", target: "tcp://192.168.4.1:5761" },
+            device: null,
+        });
+        useConnectionStore().connectedTo = null;
+        devices().lists.serial = [FC];
+
+        expect(DeviceHandler.selectActivePort(listed("serial", FC))).toEqual({ type: "manual" });
+        expect(devices().selected).toEqual({ type: "manual" });
+    });
+
     it("selects the added device once the manual link is closed", () => {
         devices().selected = { type: "manual" };
         useConnectionStore().connectedTo = null;
@@ -375,6 +386,10 @@ describe("DeviceHandler.selectActivePort — open manual link", () => {
     });
 });
 
+// Regression. On Linux the FC gives two ports quickly, because udev and ModemManager remove
+// the CDC-ACM node and add it again. Only the second port stays in the list after the refresh.
+// The addedDevice event of the first port put a dead path in the selection. Auto-connect then
+// used that path and failed with "[WEBSERIAL] Device not found: serial_5".
 describe("DeviceHandler.selectActivePort — stale addedDevice suggestion", () => {
     beforeEach(() => {
         resetPortHandler();
