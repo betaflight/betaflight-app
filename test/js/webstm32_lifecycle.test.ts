@@ -32,7 +32,10 @@ describe("webstm32 lifecycle", () => {
         const done = vi.fn();
         STM32.callback = done;
         const { getConnectionManager } = await import("../../src/js/connection_manager");
-        STM32.serialOptions = { lease: getConnectionManager().acquireOperation("firmware_flasher") };
+        const lease = getConnectionManager().acquireOperation("firmware_flasher")!;
+        // connect() sets both before an upload step runs.
+        STM32.serialOptions = { lease };
+        STM32.flashLease = lease;
         endFlashing.mockClear();
 
         STM32.upload_procedure(99);

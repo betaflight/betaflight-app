@@ -1812,7 +1812,8 @@ export default defineComponent({
                     dialog.openWait($t("firmwareFlasherRestoreBackupTitle"), null);
 
                     // Execute restore
-                    AutoRestore.execute(lease, cliLines, (result) => {
+                    // The restore reports every result through the callback.
+                    void AutoRestore.execute(lease, cliLines, (result) => {
                         dialog.close();
                         lease.release();
                         if (restoreLease === lease) {
