@@ -23,15 +23,11 @@ import FileSystem from "../js/FileSystem";
 import { loadHeaderLayout, saveHeaderLayout, type HeaderLayout } from "./header_layout";
 import type { GraphPanelConfig } from "./stores/graph";
 import type { WorkspaceList } from "./stores/workspace";
-import { LEGACY_CHART_UNITS, parseChartUnits, rescaleGraphBounds, type ChartUnits } from "./display_units";
+import { LEGACY_CHART_UNITS, parseChartUnits, rescaleGraphBounds, PITOT_ONLY, type ChartUnits } from "./display_units";
 
 // Version 3 files carry pitot[0] bounds in chartUnits like every other unit-sensitive field.
 // Version 2 and earlier stored them in m/s regardless of the recorded speedUnits.
 const WORKSPACE_EXPORT_VERSION = 3;
-/** The last version whose pitot[0] bounds were stored in m/s. */
-
-/** Fields whose bounds older files stored in different units from the rest; migrated before the rescale. */
-const PITOT_ONLY: ReadonlySet<string> = new Set(["pitot[0]"]);
 
 /** The pre-title format: one graph config per slot. */
 interface LegacyWorkspaces {

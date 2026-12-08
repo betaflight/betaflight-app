@@ -134,6 +134,8 @@ const UNIT_FACTORS = new Map<string, (units: ChartUnits) => number>([
     ["gpsCartesianCoords[1]", distance],
     ["gpsCartesianCoords[2]", distance],
 ]);
+/** Fields whose bounds older files stored in different units from the rest; migrated before the rescale. */
+export const PITOT_ONLY: ReadonlySet<string> = new Set(["pitot[0]"]);
 
 /**
  * Graph bounds are stored in chart units, and the grapher turns them back into raw values with the current

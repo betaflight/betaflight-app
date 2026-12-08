@@ -49,6 +49,9 @@ const RETIRED_SETTINGS = ["speedUnits", "altitudeUnits"];
 /** The ChartUnits the saved graph bounds (workspaces) are in; see syncChartUnits() in main.ts. */
 export const CHART_UNITS_PREF = "workspaceChartUnits";
 
+/** Set once the legacy pitot[0] bounds in preference have been migrated from m/s to their recorded units */
+export const PITOT_BOUNDS_MIGRATED_PREF = "pitotBoundsMigratedV3";
+
 export const useSettingsStore = defineStore("settings", () => {
     const userSettings = reactive<UserSettings>(structuredClone(defaultUserSettings));
 

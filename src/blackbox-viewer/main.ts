@@ -75,13 +75,14 @@ import { useGraphStore } from "./stores/graph";
 import { usePlaybackStore, GRAPH_STATE_PAUSED, type OffsetCacheEntry } from "./stores/playback";
 import { useWorkspaceStore, type WorkspaceList } from "./stores/workspace";
 import { useAppStore } from "./stores/app";
-import { CHART_UNITS_PREF, useSettingsStore } from "./stores/settings";
+import { CHART_UNITS_PREF, PITOT_BOUNDS_MIGRATED_PREF, useSettingsStore } from "./stores/settings";
 import {
     currentChartUnits,
     parseChartUnits,
     LEGACY_CHART_UNITS,
     rescaleGraphBounds,
     sameChartUnits,
+    PITOT_ONLY,
     type ChartUnits,
 } from "./display_units";
 import { watch } from "vue";
@@ -740,6 +741,40 @@ export function bootstrapViewer(): () => void {
         prefs.get(CHART_UNITS_PREF, function (units) {
             chartUnits = parseChartUnits(units) ?? LEGACY_CHART_UNITS;
         });
+
+        // Preferences saved before pitot[0] was in UNIT_FACTORS hold its bounds in m/s while
+        // chartUnits records the units of every other field. Normalise them once before
+        // syncChartUnits() rescales everything to the current units, and remember that so later
+        // startups do not convert them again.
+        prefs.get(PITOT_BOUNDS_MIGRATED_PREF, function (migrated) {
+            if (migrated) {
+                return;
+            }
+            try {
+                if (chartUnits.speedUnits !== 1) {
+                    rescaleGraphBounds(
+                        [
+                            activeGraphConfig.getGraphs(),
+                            graphStore.graphConfig,
+                            graphStore.lastGraphConfig,
+                            ...workspaceStore.workspaceGraphConfigs.map((workspace) => workspace?.graphConfig),
+                        ],
+                        { ...chartUnits, speedUnits: 1 },
+                        chartUnits,
+                        PITOT_ONLY,
+                    );
+                }
+                // Persist the migrated bounds; otherwise the next startup reads the old ones again.
+                prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
+                if (graphStore.graphConfig) {
+                    prefs.set("graphConfig", graphStore.graphConfig);
+                }
+                prefs.set(PITOT_BOUNDS_MIGRATED_PREF, true);
+            } catch (error) {
+                console.error("blackbox-viewer: failed to migrate legacy pitot bounds", error);
+            }
+        });
+
         syncChartUnits();
 
         // Get the offsetCache buffer
