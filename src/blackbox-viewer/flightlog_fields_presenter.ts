@@ -753,7 +753,7 @@ const FIELD_CONVERTERS = fieldTable<FieldConverter>([
                 (value * 10) / Number(FlightLogFieldPresenter.decodeAltitudeLogToChart(1, altitudeUnits)),
         },
     ],
-    [["GPS_speed", "pitot[0]"], speedConverter()],
+    [["GPS_speed", "pitot[0]"], SPEED_CONVERTER],
     [
         ["gpsCartesianCoords[0]", "gpsCartesianCoords[1]", "gpsCartesianCoords[2]", "gpsDistance"],
         {
