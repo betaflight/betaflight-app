@@ -221,6 +221,7 @@ describe("MSP promise semantics", () => {
         });
 
         it("rejects with MspCancelledError after the virtual link closed", async () => {
+            useConnectionStore().virtualMode = true; // the UI flag stays set after a virtual disconnect
             useVirtualLink(false);
 
             const promise = MSP.promise(EEPROM_WRITE_CODE);

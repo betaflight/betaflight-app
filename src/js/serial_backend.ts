@@ -238,9 +238,8 @@ export function resetApplication() {
     // from this one and mis-classify a fresh link as still-alive in the dead-link check.
     MSP.last_received_timestamp = null;
 
-    if (useDevicesStore().selected?.type !== "virtual") {
-        serial.removeEventListener("receive", read_serial_adapter);
-    }
+    // Whatever the selection is now (it can fall back to virtual); a virtual connect does not add it.
+    serial.removeEventListener("receive", read_serial_adapter);
 
     hide("#tabs ul.mode-connected");
     hide("#tabs ul.mode-connected-cli");
