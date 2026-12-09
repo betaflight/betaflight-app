@@ -127,62 +127,6 @@ function droppedFileKind(file: Pick<File, "name" | "size">): DroppedFileKind {
 }
 
 /**
- * True when every workspace's pitot[0] bounds and migration flag in memory match
- * what was saved. A mismatch means the write failed, so the migration runs again
- * on the next startup for the workspaces still unmarked.
- */
-function workspacesMatchMigrated(inMemory: WorkspaceList, saved: WorkspaceList | undefined): boolean {
-    if (saved?.length !== inMemory.length) {
-        return false;
-    }
-    for (let i = 0; i < inMemory.length; i++) {
-        if ((inMemory[i]?.pitotBoundsMigrated ?? false) !== (saved[i]?.pitotBoundsMigrated ?? false)) {
-            return false;
-        }
-        const a = inMemory[i]?.graphConfig?.flatMap((panel) => panel.fields ?? []) ?? [];
-        const b = saved[i]?.graphConfig?.flatMap((panel) => panel.fields ?? []) ?? [];
-        if (a.length !== b.length) {
-            return false;
-        }
-        for (let j = 0; j < a.length; j++) {
-            if (a[j]?.name !== "pitot[0]") {
-                continue;
-            }
-            const ma = a[j]?.curve?.MinMax;
-            const mb = b[j]?.curve?.MinMax;
-            if (ma?.min !== mb?.min || ma?.max !== mb?.max) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-/** True when the persisted graphConfig's pitot[0] bounds match memory. */
-function graphConfigMatchesMigrated(
-    inMemory: GraphPanelConfig[] | null | undefined,
-    saved: StoredGraphConfig | GraphPanelConfig[] | undefined,
-): boolean {
-    const savedConfig = Array.isArray(saved) ? saved : saved?.graphConfig;
-    if (!inMemory) {
-        return savedConfig == null;
-    }
-    if (!savedConfig) {
-        return false;
-    }
-    const memPitot = inMemory.flatMap((panel) => panel.fields ?? []).filter((field) => field.name === "pitot[0]");
-    const savedPitot = savedConfig.flatMap((panel) => panel.fields ?? []).filter((field) => field.name === "pitot[0]");
-    return (
-        memPitot.length === savedPitot.length &&
-        memPitot.every(
-            (field, i) =>
-                field.curve?.MinMax?.min === savedPitot[i]?.curve?.MinMax?.min &&
-                field.curve?.MinMax?.max === savedPitot[i]?.curve?.MinMax?.max,
-        )
-    );
-}
-
-/**
  * Start the viewer in the mounted App.vue: create the renderers, register the store callbacks and
  * the document handlers. Returns the teardown, which undoes all of it so the tab can mount again.
  */
