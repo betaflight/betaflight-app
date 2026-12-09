@@ -25,7 +25,7 @@ import type { GraphPanelConfig } from "./graph";
 
 export interface Workspace {
     title: string;
-    graphConfig: GraphPanelConfig[];
+    graphConfig: GraphPanelConfig[] | null;
     /**
      * Set once this workspace's pitot[0] bounds have been migrated from m/s to the
      * units chartUnits recorded. Written in the same JSON record as the bounds, so a
