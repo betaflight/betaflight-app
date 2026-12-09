@@ -675,8 +675,6 @@ describe("connection_session disconnect convergence", () => {
     });
 });
 
-// A handshake rejected after the open must close the link it opened. A failure before the open
-// has no link to close, and must not disconnect a transport that is still opening.
 describe("connection_session listener removal", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
@@ -696,6 +694,8 @@ describe("connection_session listener removal", () => {
     });
 });
 
+// A handshake rejected after the open must close the link it opened. A failure before the open
+// has no link to close, and must not disconnect a transport that is still opening.
 describe("connection_session rejected handshake", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
