@@ -87,7 +87,7 @@ const PLUGIN_STOP_BITS = { 1: "One", 2: "Two" } as const;
  * @returns the payload for `plugin:serialplugin|open`
  * @throws Error when a line option has a value that the plugin cannot use
  */
-export function tauriOpenOptions(path: string, options: TauriSerialConnectOptions): PluginOpenOptions {
+function tauriOpenOptions(path: string, options: TauriSerialConnectOptions): PluginOpenOptions {
     const openOptions: PluginOpenOptions = { path, baudRate: options.baudRate ?? 115200 };
     const line = serialLineOptions(options);
     if (line.parity) {

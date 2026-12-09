@@ -13,7 +13,6 @@ import {
     useMspCliSession,
     send,
     readDumpAll,
-    sendSave,
     type BatchProgress,
 } from "../../src/composables/useMspCliSession";
 
@@ -94,14 +93,7 @@ describe("useMspCliSession", () => {
         });
     });
 
-    describe("sendSave / readDumpAll", () => {
-        it("sendSave issues the save command", async () => {
-            const promise = sendSave();
-            await respondTo("save", []);
-            await promise;
-            expect(sendCliCommandSpy).toHaveBeenCalledWith("save", expect.any(Function), expect.any(Object));
-        });
-
+    describe("readDumpAll", () => {
         it("readDumpAll issues diff all", async () => {
             const promise = readDumpAll();
             await respondTo("diff all", ["line1"]);

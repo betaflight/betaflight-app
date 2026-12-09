@@ -105,16 +105,6 @@ export function isAndroid(): boolean {
 }
 
 /**
- * @returns Whether running as a Capacitor native build on iOS.
- */
-export function isIOS(): boolean {
-    if (Capacitor.isNativePlatform()) {
-        return Capacitor.getPlatform() === "ios";
-    }
-    return false;
-}
-
-/**
  * Detect whether the configurator is running in an embedded deployment where
  * WebSocket is the only available transport (e.g. a WiFi bridge device).
  *
@@ -225,7 +215,6 @@ export function checkCompatibility(): boolean {
     console.log("WebUSB: ", hasUsbSupport);
     console.log("OS: ", getOS());
     console.log("Android: ", isAndroid());
-    console.log("iOS: ", isIOS());
     console.log("Tauri: ", isTauriShell);
 
     if (compatible) {

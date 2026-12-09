@@ -776,7 +776,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             updateDfuExitButtonState?.();
 
             if (connectionStore.connectLock && !connectionStore.bootloaderRebootMode) {
-                console.log(`${logHead} Port event ignored: connect_lock active, no reboot pending`);
+                console.log(`${logHead} Port event ignored: connectLock active, no reboot pending`);
                 return;
             }
 

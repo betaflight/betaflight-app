@@ -26,17 +26,12 @@ import { getDfuProtocol, getPlatformOptions } from "./platform";
 import { isFlightControllerUsbDevice } from "./protocols/devices";
 import { isExpertModeEnabled } from "./utils/isExpertModeEnabled";
 import { checkCompatibility, isAndroid } from "./utils/checkCompatibility";
-import { useDevicesStore, type DeviceEntry, type DeviceType } from "../stores/devices";
+import { DEVICE_TYPES, useDevicesStore, type DeviceEntry, type DeviceType } from "../stores/devices";
 import { useConnectionStore } from "../stores/connection";
 import { isListedAddress, listedAddress, sameAddress, type DeviceAddress, type ListedAddress } from "./device_address";
 import { getConnectionState } from "../stores/connectionInstances";
 
-export { DEFAULT_BAUDS, type DeviceType } from "../stores/devices";
-
 const dfuProtocol = getDfuProtocol();
-
-/** A listed port, as the serial facade and the DFU protocol report it. */
-export type PortDevice = DeviceEntry;
 
 /** From describeDevice(): the USB ids let a rebooted device be matched under a new path. */
 export interface DeviceDescriptor {
@@ -70,19 +65,19 @@ const DEVICE_FILTER = ["AT32", "CP210", "SPR", "STM"];
 
 // Transports mark a port without USB ids differently: undefined (Tauri), "unknown" (Bluetooth)
 // or 0 (TCP, WebSocket, Capacitor BLE).
-function hasUsbIds(device: PortDevice): boolean {
+function hasUsbIds(device: DeviceEntry): boolean {
     return typeof device.vendorId === "number" && device.vendorId !== 0;
 }
 
 /** Whether a port is recognisably a flight controller: by its USB ids, or by name where it has none. */
-function isRecognisedDevice(device: PortDevice): boolean {
+function isRecognisedDevice(device: DeviceEntry): boolean {
     if (hasUsbIds(device)) {
         return isFlightControllerUsbDevice(device.vendorId, device.productId);
     }
     return DEVICE_FILTER.some((filter) => device.displayName.includes(filter));
 }
 
-function firstRecognised(type: DeviceType, ports: PortDevice[]): ListedAddress | undefined {
+function firstRecognised(type: DeviceType, ports: DeviceEntry[]): ListedAddress | undefined {
     const path = ports.find(isRecognisedDevice)?.path;
     return path ? listedAddress(type, path) : undefined;
 }
@@ -100,8 +95,16 @@ function eventDetail<T>(event: Event): T {
 // How the log names each list.
 const LIST_LABELS: Record<DeviceType, string> = { serial: "serial", usb: "DFU", bluetooth: "bluetooth", tcp: "bridge" };
 
+/** A device removal event: it carries a path string or a device. */
+type RemovedDevice = { path?: string } | string | null | undefined;
+
+/** The path in a device removal event. */
+function removedPath(device: RemovedDevice): string | null {
+    return (typeof device === "string" ? device : device?.path) || null;
+}
+
 /** True when both lists hold the same paths in the same order. */
-function samePaths(a: PortDevice[], b: PortDevice[]) {
+function samePaths(a: DeviceEntry[], b: DeviceEntry[]) {
     return a.length === b.length && a.every((device, index) => device.path === b[index].path);
 }
 
@@ -141,7 +144,7 @@ class DeviceHandler {
 
         // Use serial for all protocol events
         serial.addEventListener("addedDevice", (event) => {
-            const detail = eventDetail<(PortDevice & { protocolType?: SerialProtocolName }) | undefined>(event);
+            const detail = eventDetail<(DeviceEntry & { protocolType?: SerialProtocolName }) | undefined>(event);
             this.handleDeviceAdded(detail, deviceTypeForSlot(detail?.protocolType) ?? "serial");
         });
 
@@ -157,24 +160,16 @@ class DeviceHandler {
         void this.refreshAllDeviceLists();
     }
 
-    // Refactored refreshAllDeviceLists to use updateDeviceList
     async refreshAllDeviceLists() {
-        // Update all device lists in parallel
-        return Promise.all([
-            this.updateDeviceList("serial"),
-            this.updateDeviceList("bluetooth"),
-            this.updateDeviceList("usb"),
-            this.updateDeviceList("tcp"),
-        ]).then(() => {
+        return Promise.all(DEVICE_TYPES.map((type) => this.updateDeviceList(type))).then(() => {
             this.selectActivePort();
         });
     }
 
-    removedSerialDevice(device: { path?: string } | string | null | undefined) {
+    removedSerialDevice(device: RemovedDevice) {
         console.log(`${this.logHead} Device removal event received:`, device);
 
-        // Get device path safely
-        const devicePath = (typeof device === "string" ? device : device?.path) || null;
+        const devicePath = removedPath(device);
 
         if (!devicePath) {
             console.warn(`${this.logHead} Device removal event missing path information`, device);
@@ -190,11 +185,7 @@ class DeviceHandler {
         const type = SERIAL_FACADE_TYPES.find((candidate) => store.isListed(candidate, devicePath));
         const updatePromise = type
             ? this.updateDeviceList(type)
-            : Promise.all([
-                  this.updateDeviceList("serial"),
-                  this.updateDeviceList("bluetooth"),
-                  this.updateDeviceList("tcp"),
-              ]);
+            : Promise.all(SERIAL_FACADE_TYPES.map((candidate) => this.updateDeviceList(candidate)));
 
         const wasSelectedPort = selectionIs(store.selected, devicePath);
 
@@ -208,7 +199,7 @@ class DeviceHandler {
         });
     }
 
-    addedUsbDevice(device: PortDevice | null | undefined) {
+    addedUsbDevice(device: DeviceEntry | null | undefined) {
         const suggested = device?.path ? listedAddress("usb", device.path) : false;
         void this.updateDeviceList("usb").then(() => {
             const selected = this.selectActivePort(suggested);
@@ -219,10 +210,10 @@ class DeviceHandler {
         });
     }
 
-    removedUsbDevice(device: { path?: string } | string | null | undefined) {
+    removedUsbDevice(device: RemovedDevice) {
         console.log(`${this.logHead} USB device removal event received:`, device);
 
-        const devicePath = (typeof device === "string" ? device : device?.path) || null;
+        const devicePath = removedPath(device);
 
         if (!devicePath) {
             console.warn(`${this.logHead} USB device removal event missing path information`, device);
@@ -245,7 +236,7 @@ class DeviceHandler {
 
     /**
      * Request permission for a device of the specified type
-     * @param {string} deviceType - Type of device ('serial', 'bluetooth', 'usb')
+     * @param {string} protocol - Type of device ('serial', 'bluetooth', 'usb')
      */
     async requestDevicePermission(protocol: "serial" | "bluetooth" | "usb") {
         try {
@@ -267,7 +258,7 @@ class DeviceHandler {
         }
     }
 
-    sortPorts(ports: PortDevice[]) {
+    sortPorts(ports: DeviceEntry[]) {
         return ports.sort(function (a, b) {
             const locale = typeof window !== "undefined" && window.navigator ? window.navigator.language : "en";
 
@@ -310,9 +301,9 @@ class DeviceHandler {
         }
 
         const { lists } = useDevicesStore();
-        const devices: [DeviceType, PortDevice][] = [
-            ...lists.serial.map((device): [DeviceType, PortDevice] => ["serial", device]),
-            ...lists.bluetooth.map((device): [DeviceType, PortDevice] => ["bluetooth", device]),
+        const devices: [DeviceType, DeviceEntry][] = [
+            ...lists.serial.map((device): [DeviceType, DeviceEntry] => ["serial", device]),
+            ...lists.bluetooth.map((device): [DeviceType, DeviceEntry] => ["bluetooth", device]),
         ];
         const byPath = devices.find(([, device]) => device.path === target.path);
         const match =
@@ -456,7 +447,7 @@ class DeviceHandler {
     }
 
     // Create a unified handler for device addition
-    handleDeviceAdded(device: PortDevice | null | undefined, deviceType: DeviceType) {
+    handleDeviceAdded(device: DeviceEntry | null | undefined, deviceType: DeviceType) {
         if (!device) {
             console.warn(`${this.logHead} Invalid ${deviceType} device added event`);
             return;
@@ -478,55 +469,34 @@ class DeviceHandler {
     }
 
     /**
-     * Update device list with common implementation
-     * @param {string} deviceType - Type of device ('serial', 'bluetooth', 'usb')
-     * @returns {Promise} - Promise that resolves after updating the ports list
+     * Read the device list of one type from its transport (DFU for usb, the serial facade for the
+     * others), and store it.
+     * @param protocol - the list to update
+     * @returns the stored list
      */
-    async updateDeviceList(deviceType: DeviceType): Promise<PortDevice[]> {
-        let ports: PortDevice[] = [];
+    async updateDeviceList(protocol: DeviceType): Promise<DeviceEntry[]> {
+        let ports: DeviceEntry[] = [];
 
         try {
-            switch (deviceType) {
-                case "bluetooth":
-                    if (getPlatformOptions().bluetooth) {
-                        ports = await serial.getDevices("bluetooth");
-                    }
-                    break;
-                case "usb":
-                    if (getPlatformOptions().usb) {
-                        ports = await dfuProtocol.getDevices();
-                    }
-                    break;
-                case "serial":
-                    if (getPlatformOptions().serial) {
-                        ports = await serial.getDevices("serial");
-                    }
-                    break;
-                case "tcp":
-                    if (getPlatformOptions().tcp) {
-                        ports = await serial.getDevices("tcp");
-                    }
-                    break;
-                default:
-                    console.warn(`${this.logHead} Unknown device type: ${deviceType}`);
-                    return [];
+            if (getPlatformOptions()[protocol]) {
+                ports = protocol === "usb" ? await dfuProtocol.getDevices() : await serial.getDevices(protocol);
             }
 
             // Sort the ports
             const orderedPorts = this.sortPorts(ports);
 
             const store = useDevicesStore();
-            const previousPorts = store.lists[deviceType];
-            store.setDevices(deviceType, orderedPorts);
+            const previousPorts = store.lists[protocol];
+            store.setDevices(protocol, orderedPorts);
 
             // A burst of device events refreshes the same list many times. Log it only on a change.
             if (!samePaths(orderedPorts, previousPorts)) {
-                console.log(`${this.logHead} Found ${LIST_LABELS[deviceType]} port(s)`, orderedPorts);
+                console.log(`${this.logHead} Found ${LIST_LABELS[protocol]} port(s)`, orderedPorts);
             }
 
             return orderedPorts;
         } catch (error) {
-            console.error(`${this.logHead} Error updating ${deviceType} devices:`, error);
+            console.error(`${this.logHead} Error updating ${protocol} devices:`, error);
             return [];
         }
     }

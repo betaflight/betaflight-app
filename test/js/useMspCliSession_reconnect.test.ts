@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
 // A CLI save/exit has already rebooted the FC, so the wait that follows is the same one a
-// Save & Reboot runs. These pin that it IS the same one: scheduleReconnect hands every
+// Save & Reboot runs. These pin that it IS the same one: a CLI reboot hands every
 // transport to the session's reconnect cycle (connection_session). The tab does not own that cycle: when the
 // reboot closes the link, the teardown unmounts the tab, and the cycle must continue.
 //
@@ -91,12 +91,12 @@ vi.mock("../../src/js/msp", () => ({
     default: { send_cli_command: vi.fn() },
 }));
 
-import { exitAndReconnect, scheduleReconnect, saveAndReconnect } from "../../src/composables/useMspCliSession";
+import { exitAndReconnect, saveAndReconnect } from "../../src/composables/useMspCliSession";
 import MSP from "../../src/js/msp";
 import { createPinia, setActivePinia } from "pinia";
 import { useDevicesStore } from "../../src/stores/devices";
 
-describe("useMspCliSession.scheduleReconnect", () => {
+describe("useMspCliSession reconnect after a CLI reboot", () => {
     beforeEach(() => {
         vi.useFakeTimers();
         vi.clearAllMocks();
@@ -116,10 +116,13 @@ describe("useMspCliSession.scheduleReconnect", () => {
         { type: "serial", id: "serial_0" },
         { type: "bluetooth", id: "bluetooth_x81jPGap0DdYcGTJyKZWyw==" },
         { type: "manual" },
-    ] as const)("hands %o to the one reconnect cycle", (target) => {
+    ] as const)("hands %o to the one reconnect cycle", async (target) => {
         useDevicesStore().select(target);
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
 
-        scheduleReconnect();
+        await exitAndReconnect();
 
         expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
         // No private timer of its own: the cycle owns the drop and the retries.
@@ -128,12 +131,15 @@ describe("useMspCliSession.scheduleReconnect", () => {
         expect(connectDisconnect).not.toHaveBeenCalled();
     });
 
-    it("hands over with Auto-Connect off too — the cycle reads it live and ends the window", () => {
+    it("hands over with Auto-Connect off too — the cycle reads it live and ends the window", async () => {
         // Previously this path skipped the window entirely when Auto-Connect was off, which
         // left the dialog and selectActivePort with nothing to settle them.
         useDevicesStore().autoConnect = false;
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
 
-        scheduleReconnect();
+        await exitAndReconnect();
 
         expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
     });

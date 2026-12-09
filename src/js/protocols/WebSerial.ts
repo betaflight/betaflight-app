@@ -360,7 +360,6 @@ class WebSerial extends SerialTransport {
                 this.bitrate = options.baudRate;
                 this.bytesReceived = 0;
                 this.bytesSent = 0;
-                this.failed = 0;
                 this.openRequested = false;
 
                 this.port.addEventListener("disconnect", this.handleDisconnect);

@@ -103,7 +103,7 @@ describe("MSP CLI queue", () => {
 
     it("drains a late response in full before sending the next command", () => {
         const results: { cmd?: string; lines?: string[]; error?: Error | null }[] = [];
-        MSP.send_cli_command("slow", (lines, error) => results.push({ cmd: "slow", error }), { timeoutMs: 100 });
+        MSP.send_cli_command("slow", (_lines, error) => results.push({ cmd: "slow", error }), { timeoutMs: 100 });
         MSP.send_cli_command("fast", (lines, error) => results.push({ cmd: "fast", lines, error }));
 
         expect(serialSendSpy).toHaveBeenCalledTimes(1);
@@ -126,8 +126,8 @@ describe("MSP CLI queue", () => {
 
     it("gives up on draining after the grace period so the queue can progress", () => {
         const results: { cmd?: string; lines?: string[]; error?: Error | null }[] = [];
-        MSP.send_cli_command("slow", (lines, error) => results.push({ cmd: "slow", error }), { timeoutMs: 100 });
-        MSP.send_cli_command("fast", (lines, error) => results.push({ cmd: "fast", error }));
+        MSP.send_cli_command("slow", (_lines, error) => results.push({ cmd: "slow", error }), { timeoutMs: 100 });
+        MSP.send_cli_command("fast", (_lines, error) => results.push({ cmd: "fast", error }));
 
         vi.advanceTimersByTime(150); // timeout fires
         expect(MSP.cli_discarding).toBe(true);
@@ -141,9 +141,9 @@ describe("MSP CLI queue", () => {
     it("drains the queue on disconnect_cleanup and notifies callers", () => {
         const results: { cmd?: string; lines?: string[]; error?: Error | null }[] = [];
 
-        MSP.send_cli_command("a", (lines, error) => results.push({ cmd: "a", error }));
-        MSP.send_cli_command("b", (lines, error) => results.push({ cmd: "b", error }));
-        MSP.send_cli_command("c", (lines, error) => results.push({ cmd: "c", error }));
+        MSP.send_cli_command("a", (_lines, error) => results.push({ cmd: "a", error }));
+        MSP.send_cli_command("b", (_lines, error) => results.push({ cmd: "b", error }));
+        MSP.send_cli_command("c", (_lines, error) => results.push({ cmd: "c", error }));
 
         MSP.disconnect_cleanup();
 

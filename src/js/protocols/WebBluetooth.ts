@@ -372,7 +372,6 @@ class WebBluetooth extends SerialTransport {
             this.bitrate = options.baudRate ?? 0;
             this.bytesReceived = 0;
             this.bytesSent = 0;
-            this.failed = 0;
             this.openRequested = false;
 
             this.device!.addEventListener("disconnect", this.handleDisconnect);

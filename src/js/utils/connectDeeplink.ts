@@ -36,13 +36,6 @@ const ALLOWED_SCHEMES = new Set(["ws:", "wss:", "tcp:"]);
 const MAX_TARGET_LENGTH = 512;
 
 /**
- * The manual connection target named by a `?connect=` query parameter, if it is one the app
- * may open. Untrusted input — whatever a link contained — so anything that is not an allowed
- * network target is rejected rather than passed on.
- * @param search - a URL query string, e.g. window.location.search ("?connect=wss://…").
- * @returns the target to connect to (e.g. "wss://192.168.4.1:5761"), or null.
- */
-/**
  * Whether a value may be used as a connect deeplink target: a ws://, wss:// or tcp:// URL with a
  * host, no fragment, at most MAX_TARGET_LENGTH characters.
  * @param value - the candidate target, already trimmed
@@ -65,6 +58,13 @@ export function isDeeplinkTarget(value: string): boolean {
     }
 }
 
+/**
+ * The manual connection target named by a `?connect=` query parameter, if it is one the app
+ * may open. Untrusted input — whatever a link contained — so anything that is not an allowed
+ * network target is rejected rather than passed on.
+ * @param search - a URL query string, e.g. window.location.search ("?connect=wss://…").
+ * @returns the target to connect to (e.g. "wss://192.168.4.1:5761"), or null.
+ */
 export function parseConnectDeeplink(search: string): string | null {
     let value: string | null;
 
