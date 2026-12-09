@@ -133,9 +133,7 @@ vi.mock("../../src/js/msp", () => ({
 
 vi.mock("../../src/js/msp/MSPHelper", () => ({
     __esModule: true,
-    default: vi.fn(function () {
-        return mspHelperInstance;
-    }),
+    mspHelper: mspHelperInstance,
 }));
 
 vi.mock("../../src/js/msp/MSPCodes", () => ({
@@ -595,8 +593,8 @@ describe("connection_session disconnect convergence", () => {
         unmountVueTab.mockClear();
 
         // User presses Disconnect -> exported disconnect() -> beginDisconnect()
-        // sets intentionalDisconnect = true and (because mspHelper exists)
-        // invokes the enableArming callback synchronously in our mock?
+        // sets intentionalDisconnect = true and asks the shared mspHelper to
+        // enable arming, with finishClose as the callback.
         // Our mock does NOT call the callback, so finishClose runs only when
         // the callback fires. To exercise the guard deterministically, invoke
         // the enableArming callback ourselves to run finishClose once.

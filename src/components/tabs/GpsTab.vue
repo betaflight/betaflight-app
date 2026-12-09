@@ -370,7 +370,7 @@ export default defineComponent({
         const dialogStore = useDialogStore();
 
         const { isSaving, runSave } = useSaving();
-        const { reboot, saveToEeprom } = useReboot();
+        const { saveAndReboot } = useReboot();
 
         const mapRef = ref<HTMLElement | null>(null);
         const mapContainerRef = ref<HTMLElement | null>(null);
@@ -923,10 +923,7 @@ export default defineComponent({
                     }
 
                     // Error-aware persist: a timeout rejects here instead of leaving the save pending.
-                    await saveToEeprom();
-                    tabSwitchCleanup(() => {
-                        reboot();
-                    });
+                    await saveAndReboot();
                 } finally {
                     resumePolling();
                 }

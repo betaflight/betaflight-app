@@ -37,7 +37,7 @@ vi.mock("../../src/js/serial", async () => {
 vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 vi.mock("../../src/js/msp", () => ({ default: { clearListeners: vi.fn(), disconnect_cleanup: vi.fn() } }));
-vi.mock("../../src/js/msp/MSPHelper", () => ({ default: vi.fn() }));
+vi.mock("../../src/js/msp/MSPHelper", () => ({ mspHelper: { process_data: vi.fn() } }));
 vi.mock("../../src/js/timers", () => ({ addTimeout: vi.fn(), removeTimeout: vi.fn() }));
 
 import { createPinia, setActivePinia } from "pinia";
