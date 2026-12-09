@@ -292,6 +292,64 @@ describe("Discovery.selectActivePort — connected device", () => {
     });
 });
 
+// All permission requests of the app go through Discovery (#5889 task 24). The flasher connects
+// to the address that it returns, so it must be the granted device.
+describe("Discovery.requestDevicePermission", () => {
+    const DFU = { path: "usb_316B387E3331", displayName: "STM32 BOOTLOADER" };
+    const CONNECTED = { path: "/dev/ttyACM0", displayName: "other" };
+
+    beforeEach(() => {
+        resetPortHandler();
+    });
+
+    it("returns the granted DFU device, lists it and selects it", async () => {
+        dfuProtocol.requestPermission.mockResolvedValueOnce(DFU);
+        dfuProtocol.getDevices.mockResolvedValueOnce([DFU] as never);
+
+        await expect(Discovery.requestDevicePermission("usb")).resolves.toEqual(at("usb", DFU.path));
+        expect(devices().lists.usb.map((device) => device.path)).toEqual([DFU.path]);
+        expect(devices().selected).toEqual(at("usb", DFU.path));
+    });
+
+    it("returns the granted serial device", async () => {
+        serial.requestPermissionDevice.mockResolvedValueOnce(CONNECTED);
+        serial.getDevices.mockResolvedValueOnce([CONNECTED]);
+
+        await expect(Discovery.requestDevicePermission("serial")).resolves.toEqual(at("serial", CONNECTED.path));
+    });
+
+    it("returns the granted device when the selection stays on the connected device", async () => {
+        devices().lists.serial = [CONNECTED];
+        useConnectionStore().connectedTo = at("serial", CONNECTED.path);
+        dfuProtocol.requestPermission.mockResolvedValueOnce(DFU);
+        dfuProtocol.getDevices.mockResolvedValueOnce([DFU] as never);
+
+        await expect(Discovery.requestDevicePermission("usb")).resolves.toEqual(at("usb", DFU.path));
+    });
+
+    it("returns the granted device when a manual target keeps the selection", async () => {
+        useConnectionStore().connectedTo = { type: "manual", target: "tcp://10.0.0.1:5761" };
+        devices().selected = { type: "manual" };
+        dfuProtocol.requestPermission.mockResolvedValueOnce(DFU);
+        dfuProtocol.getDevices.mockResolvedValueOnce([DFU] as never);
+
+        await expect(Discovery.requestDevicePermission("usb")).resolves.toEqual(at("usb", DFU.path));
+        expect(devices().selected).toEqual({ type: "manual" });
+    });
+
+    it("returns null when the user cancels", async () => {
+        dfuProtocol.requestPermission.mockResolvedValueOnce(null as never);
+
+        await expect(Discovery.requestDevicePermission("usb")).resolves.toBeNull();
+    });
+
+    it("returns null when the request fails", async () => {
+        dfuProtocol.requestPermission.mockRejectedValueOnce(new Error("blocked"));
+
+        await expect(Discovery.requestDevicePermission("usb")).resolves.toBeNull();
+    });
+});
+
 // The serial facade forwards the device events of every transport and of the DFU protocol, tagged
 // with their source. Discovery listens to it only.
 describe("Discovery device events", () => {

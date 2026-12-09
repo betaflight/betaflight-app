@@ -85,7 +85,6 @@ export interface WebSerialDevice {
     displayName: string;
     vendorId: number | undefined;
     productId: number | undefined;
-    port: WebSerialPort;
 }
 
 /** What `send` reports, both as its result and to the callback. */
@@ -148,12 +147,18 @@ class WebSerial extends SerialTransport {
         nativePort: true,
     };
 
-    // Each SerialPort object has its own id. The id stays the same when the code builds the
-    // device list again. A counter alone would give a different number each time.
+    // Each SerialPort object has its own id. The id stays the same when the code lists the
+    // ports again. A counter alone would give a different number each time.
     // But the id changes if the device disconnects and then connects again, because Chrome
     // makes a new SerialPort object for it. Do not keep a path. Read the path from the
-    // current list. The WeakMap lets the browser release the entry with the SerialPort.
+    // handle map. The WeakMap lets the browser release the entry with the SerialPort.
     #loadGeneration = 0;
+
+    /**
+     * The listed ports, by path. Only this transport reads the handles: getDevices() and the
+     * events give new entries without them. loadDevices() replaces the whole map.
+     */
+    private handles = new Map<string, WebSerialPort>();
 
     openRequested: boolean;
     openCanceled: boolean;
@@ -161,7 +166,6 @@ class WebSerial extends SerialTransport {
     transmitting: boolean;
     connectionInfo: WebSerialPortInfo | null;
 
-    ports: WebSerialDevice[];
     port: WebSerialPort | null;
     reader: ReadableStreamDefaultReader<Uint8Array> | null;
     writer: WritableStreamDefaultWriter<WebSerialPayload> | null;
@@ -179,7 +183,6 @@ class WebSerial extends SerialTransport {
         this.transmitting = false;
         this.connectionInfo = null;
 
-        this.ports = [];
         this.port = null;
         this.reader = null;
         this.writer = null;
@@ -214,23 +217,23 @@ class WebSerial extends SerialTransport {
 
     handleNewDevice(device: WebSerialPort): WebSerialDevice {
         const added = this.createPort(device);
-        this.ports.push(added);
+        this.handles.set(added.path, device);
         this.dispatchEvent(new CustomEvent("addedDevice", { detail: added }));
         return added;
     }
 
     handleRemovedDevice(device: WebSerialPort): void {
-        const removed = this.ports.find((port) => port.port === device);
+        const path = portIds.get(device);
 
-        // The list does not hold this port, because loadDevices() removed it before. There is
+        // The map does not hold this port, because loadDevices() removed it before. There is
         // no device to report. An event with no detail only makes the listeners refresh the
         // list again for nothing.
-        if (!removed) {
+        if (path === undefined || this.handles.get(path) !== device) {
             return;
         }
 
-        this.ports = this.ports.filter((port) => port.port !== device);
-        this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
+        this.handles.delete(path);
+        this.dispatchEvent(new CustomEvent("removedDevice", { detail: this.createPort(device) }));
     }
 
     handleDisconnect(): void {
@@ -245,7 +248,7 @@ class WebSerial extends SerialTransport {
      * @param path - port path (e.g. "serial")
      */
     getNativePort(path: string): WebSerialPort | undefined {
-        return this.ports.find((device) => device.path === path)?.port;
+        return this.handles.get(path);
     }
 
     /**
@@ -270,7 +273,6 @@ class WebSerial extends SerialTransport {
             displayName: `Betaflight ${displayName}`,
             vendorId: portInfo.usbVendorId,
             productId: portInfo.usbProductId,
-            port: port,
         };
     }
 
@@ -283,11 +285,11 @@ class WebSerial extends SerialTransport {
 
             // A burst of device events starts several refreshes at once, and getPorts() gives
             // no order guarantee. An older call that finishes last must not put its list back.
-            // getDevices() reads this.ports after the await, so it still returns the newest.
+            // getDevices() reads this.handles after the await, so it still returns the newest.
             if (generation !== this.#loadGeneration) {
                 return;
             }
-            this.ports = ports.map((port) => this.createPort(port));
+            this.handles = new Map(ports.map((port) => [this.#getStablePortId(port), port]));
         } catch (error) {
             console.error(`${logHead} Error loading devices:`, error);
         }
@@ -301,8 +303,9 @@ class WebSerial extends SerialTransport {
             // Throws inside the try where Web Serial is missing, as `navigator.serial.requestPort()` did.
             const userSelectedPort = await (webSerialApi() as WebSerialApi).requestPort(options);
 
-            newPermissionPort =
-                this.ports.find((port) => port.port === userSelectedPort) ?? this.handleNewDevice(userSelectedPort);
+            newPermissionPort = this.handles.has(this.#getStablePortId(userSelectedPort))
+                ? this.createPort(userSelectedPort)
+                : this.handleNewDevice(userSelectedPort);
             console.info(`${logHead} User selected SERIAL device from permissions:`, newPermissionPort.path);
         } catch (error) {
             console.error(`${logHead} User didn't select any SERIAL device when requesting permission:`, error);
@@ -312,7 +315,7 @@ class WebSerial extends SerialTransport {
 
     async getDevices(): Promise<WebSerialDevice[]> {
         await this.loadDevices();
-        return this.ports;
+        return [...this.handles.values()].map((port) => this.createPort(port));
     }
 
     async connect(path: string, connectOptions: SerialConnectOptions = DEFAULT_CONNECT_OPTIONS): Promise<boolean> {
@@ -329,14 +332,14 @@ class WebSerial extends SerialTransport {
         this.closeRequested = false;
 
         try {
-            const device = this.ports.find((device) => device.path === path);
-            if (!device) {
+            const port = this.handles.get(path);
+            if (!port) {
                 console.error(`${logHead} Device not found:`, path);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
                 return false;
             }
 
-            this.port = device.port;
+            this.port = port;
 
             const options = webSerialOpenOptions(connectOptions);
             await this.port.open(options);

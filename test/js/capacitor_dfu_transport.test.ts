@@ -20,11 +20,28 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { CapacitorDfuPort } from "../../src/js/protocols/CapacitorDfu";
+import type { NativeDfuDevice } from "../../src/js/protocols/CapacitorDfu";
+import type { DfuPort } from "../../src/js/protocols/usbdfu";
+
+const NATIVE: NativeDfuDevice = {
+    deviceId: "1155:57105:1003",
+    vendorId: 0x0483,
+    productId: 0xdf11,
+    serialNumber: "3276",
+};
 
 /** Stands in for the CapacitorDfu adapter, so no native plugin is needed. */
 class FakeAdapter extends EventTarget {
-    getDevices = vi.fn(async (): Promise<CapacitorDfuPort[]> => []);
+    readonly handles = new Map<string, NativeDfuDevice>();
+    /** The devices that the next loadDevices() finds. */
+    attached: NativeDfuDevice[] = [NATIVE];
+    loadDevices = vi.fn(async () => {
+        this.handles.clear();
+        for (const device of this.attached) {
+            this.handles.set(`usb_${device.serialNumber || device.deviceId}`, device);
+        }
+    });
+    getDevices = vi.fn(async (): Promise<DfuPort[]> => []);
     openDevice = vi.fn(async (_deviceId: string) => ({ success: true, productName: "STM32 BOOTLOADER" }));
     claimInterface = vi.fn(async (_interfaceNumber: number) => ({ success: true }));
     releaseInterface = vi.fn(async (_interfaceNumber: number) => ({ success: true }));
@@ -44,10 +61,11 @@ vi.mock("../../src/js/protocols/CapacitorDfu", () => ({ default: FakeAdapter }))
 
 const { default: CapacitorDfuTransport } = await import("../../src/js/protocols/CapacitorDfuTransport");
 
-const PORT: CapacitorDfuPort = {
+const PORT: DfuPort = {
     path: "usb_3276",
     displayName: "Betaflight STM32 BOOTLOADER",
-    port: { deviceId: "1155:57105:1003", vendorId: 0x0483, productId: 0xdf11, serialNumber: "3276" },
+    vendorId: 0x0483,
+    productId: 0xdf11,
 };
 const SETUP = { requestType: "class", recipient: "interface", request: 3, value: 7, index: 0 };
 
@@ -102,18 +120,33 @@ describe("CapacitorDfuTransport.waitForDfuDevice", () => {
 });
 
 describe("CapacitorDfuTransport lifecycle", () => {
-    it("opens the device by its native id and reports the port as connected", async () => {
-        await transport.open(PORT);
+    it("opens the device by its native id and keeps the id", async () => {
+        await transport.open("usb_3276");
 
         expect(adapter.openDevice).toHaveBeenCalledWith("1155:57105:1003");
-        expect(transport.connectionId).toBe("usb_3276");
+        expect(transport.currentDeviceId).toBe("1155:57105:1003");
+    });
+
+    it("opens the native id of a fresh enumeration, not of an older map", async () => {
+        await adapter.loadDevices();
+        adapter.attached = [{ ...NATIVE, deviceId: "1155:57105:2001" }];
+
+        await transport.open("usb_3276");
+
+        expect(adapter.loadDevices).toHaveBeenCalledTimes(2);
+        expect(adapter.openDevice).toHaveBeenCalledWith("1155:57105:2001");
+    });
+
+    it("throws for a path that no device has, and opens nothing", async () => {
+        await expect(transport.open("usb_unknown")).rejects.toThrow("DFU device not found: usb_unknown");
+        expect(adapter.openDevice).not.toHaveBeenCalled();
+        expect(transport.currentDeviceId).toBeNull();
     });
 
     it("throws and reports no open device when the device does not open", async () => {
         adapter.openDevice.mockResolvedValue({ success: false, productName: "" });
 
-        await expect(transport.open(PORT)).rejects.toThrow("Failed to open DFU device");
-        expect(transport.connectionId).toBeNull();
+        await expect(transport.open("usb_3276")).rejects.toThrow("Failed to open DFU device");
         expect(transport.currentDeviceId).toBeNull();
     });
 
@@ -124,7 +157,7 @@ describe("CapacitorDfuTransport lifecycle", () => {
     });
 
     it("tolerates release, close and reset failures, and forgets the device on close", async () => {
-        await transport.open(PORT);
+        await transport.open("usb_3276");
         adapter.releaseInterface.mockRejectedValue(new Error("gone"));
         adapter.closeDevice.mockRejectedValue(new Error("gone"));
         adapter.resetDevice.mockRejectedValue(new Error("gone"));
@@ -133,7 +166,6 @@ describe("CapacitorDfuTransport lifecycle", () => {
         await expect(transport.reset()).resolves.toBeUndefined();
         await expect(transport.close()).resolves.toBeUndefined();
 
-        expect(transport.connectionId).toBeNull();
         expect(transport.currentDeviceId).toBeNull();
     });
 });

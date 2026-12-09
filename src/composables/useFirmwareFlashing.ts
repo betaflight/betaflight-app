@@ -447,16 +447,16 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         } else {
             console.log(`${logHead} No valid port detected, asking for permissions`);
 
-            getDfuProtocol()
-                .requestPermission()
-                .then((device) => {
-                    // requestPermission() resolves null when the user cancels the chooser;
-                    // fail into the catch below, as dereferencing null always did.
-                    if (!device) {
+            // Discovery lists and selects the granted device.
+            Discovery.requestDevicePermission("usb")
+                .then((address) => {
+                    // The request resolves null when the user cancels the chooser or the request
+                    // fails; fail into the catch below.
+                    if (!address) {
                         throw new Error("No DFU device selected");
                     }
                     // Return the promise, so that a failed connect also goes to the catch below.
-                    return getDfuProtocol().connect(device.path, firmware, flashing_options);
+                    return getDfuProtocol().connect(address.id, firmware, flashing_options);
                 })
                 .catch((error) => {
                     console.error("DFU permission request or connect failed", error);
@@ -726,9 +726,10 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         }
         try {
             console.log(`${logHead} Closing DFU`);
-            const device = await getDfuProtocol().requestPermission();
-            if (device) {
-                await getDfuProtocol().connect(device.path, firmwareState.parsedHex, {
+            // Discovery lists and selects the granted device.
+            const address = await Discovery.requestDevicePermission("usb");
+            if (address) {
+                await getDfuProtocol().connect(address.id, firmwareState.parsedHex, {
                     exitDfu: true,
                     flashingMessage,
                     flashProgress,

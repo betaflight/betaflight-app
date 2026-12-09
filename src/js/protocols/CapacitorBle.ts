@@ -55,17 +55,12 @@ interface BetaflightBlePlugin {
     send(options: { data: string }): Promise<{ bytesSent?: number }>;
 }
 
-/** A device as this transport lists it. */
+/** A device as this transport lists it. It holds no native device info. */
 export interface CapacitorBleDevice {
     path: string;
     displayName: string;
     vendorId: number;
     productId: number;
-    address: string;
-    serviceUuid: string;
-    writeCharacteristic: string;
-    notifyCharacteristic: string;
-    rssi: number;
 }
 
 export interface CapacitorBleSendResult {
@@ -84,7 +79,8 @@ class CapacitorBle extends SerialTransport {
         permissionPrompt: true,
     };
 
-    devices: CapacitorBleDevice[];
+    /** The native scan record of each listed device, by path. */
+    private readonly handles = new Map<string, NativeBleDevice>();
     deviceDescription: BluetoothDeviceProfile | null;
     /**
      * Settles once the native listeners are registered, and rejects if that failed.
@@ -98,7 +94,6 @@ class CapacitorBle extends SerialTransport {
 
         // Set before the plugin check, so the fields hold their declared types even when
         // the plugin is missing and the constructor returns early.
-        this.devices = [];
         this.bitrate = 115200;
         this.deviceDescription = null;
         this._listening = null;
@@ -140,24 +135,20 @@ class CapacitorBle extends SerialTransport {
             const result = await plugin.getDevices({ serviceUuids });
             const devices = result?.devices || [];
 
-            this.devices = devices.map((d) => {
-                return {
-                    path: `bluetooth-${d.address}`,
-                    displayName: d.name || d.address,
-                    vendorId: 0,
-                    productId: 0,
-                    address: d.address,
-                    serviceUuid: d.serviceUuid,
-                    writeCharacteristic: d.writeCharacteristic,
-                    notifyCharacteristic: d.notifyCharacteristic,
-                    rssi: d.rssi,
-                };
-            });
+            this.handles.clear();
+            for (const d of devices) {
+                this.handles.set(`bluetooth-${d.address}`, d);
+            }
 
-            return this.devices;
+            return Array.from(this.handles, ([path, d]) => ({
+                path,
+                displayName: d.name || d.address,
+                vendorId: 0,
+                productId: 0,
+            }));
         } catch (error) {
             console.error(`${logHead} Failed to get BLE devices`, error);
-            this.devices = [];
+            this.handles.clear();
             return [];
         }
     }
@@ -174,11 +165,11 @@ class CapacitorBle extends SerialTransport {
         if (!plugin) return false;
 
         // Ensure latest device list
-        if (!this.devices.length) {
+        if (this.handles.size === 0) {
             await this.getDevices();
         }
 
-        const device = this.devices.find((d) => d.path === path);
+        const device = this.handles.get(path);
         if (!device) {
             console.error(`${logHead} Device not found for path ${path}`);
             this.dispatchEvent(new CustomEvent("connect", { detail: false }));
@@ -199,7 +190,7 @@ class CapacitorBle extends SerialTransport {
 
             const success = !!result?.success;
             this.connected = success;
-            this.connectionId = success ? device.path : null;
+            this.connectionId = success ? path : null;
             this.bytesSent = 0;
             this.bytesReceived = 0;
             this.bitrate = options?.baudRate ?? 115200;

@@ -249,6 +249,9 @@ class STM32Protocol {
      * @returns true when the permission is granted, false when it is not (no device picked)
      */
     async grantDfuPermission(): Promise<boolean> {
+        // Not through Discovery: the addedDevice event below continues the flash, and Discovery
+        // lists and selects the device from that event (#5889 task 24).
+        // eslint-disable-next-line no-restricted-syntax
         const device = await getDfuProtocol().requestPermission();
         if (!device) {
             return false;

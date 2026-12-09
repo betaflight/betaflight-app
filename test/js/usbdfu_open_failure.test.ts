@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 
 // ---------------------------------------------------------------------------
@@ -92,8 +92,6 @@ class FailingOpenTransport extends EventTarget {
         this.closeCount++;
         return Promise.resolve();
     }
-
-    readonly connectionId = null;
 }
 
 const namedError = (name: string, message: string): Error => Object.assign(new Error(message), { name });
@@ -106,7 +104,7 @@ type FlasherHooks = Pick<DfuConnectOptions, "flashingMessage" | "resetFlashingSt
 
 function createDfu(transport: FailingOpenTransport, hooks: FlasherHooks = {}): UsbDfuProtocol {
     const dfu = new UsbDfuProtocol(transport as unknown as DfuTransport);
-    dfu.connectedDevice = { path: "usb_test", displayName: "DFU" };
+    dfu.connectedPath = "usb_test";
     dfu.options = { erase_chip: false, exitDfu: false, flashMessageTypes, ...hooks };
     return dfu;
 }
@@ -137,6 +135,22 @@ function recordFlasherHooks() {
     return { calls, hooks };
 }
 
+/** A WebUSB device double whose open() succeeds. */
+function fakeWebUsbDevice(fields: { serialNumber?: string; vendorId: number; productId: number }) {
+    return {
+        ...fields,
+        productName: "STM32 BOOTLOADER",
+        configuration: {},
+        open: vi.fn(() => Promise.resolve()),
+    } as unknown as WebUsbDevice & { open: ReturnType<typeof vi.fn> };
+}
+
+/** Puts a `navigator.usb` in place that lists these granted devices. */
+function stubWebUsb(devices: WebUsbDevice[]): void {
+    const usb = Object.assign(new EventTarget(), { getDevices: () => Promise.resolve(devices) });
+    vi.stubGlobal("navigator", { usb });
+}
+
 const loggedMessages = () => mockedGuiLog.mock.calls.map(([message]) => message);
 
 describe("DFU open failure diagnostics", () => {
@@ -144,6 +158,10 @@ describe("DFU open failure diagnostics", () => {
         // usbdfu releases the connect lock through the connection store.
         setActivePinia(createPinia());
         vi.clearAllMocks();
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
     });
 
     it("points at udev rules when Linux denies access to the device node", async () => {
@@ -337,15 +355,82 @@ describe("DFU open failure diagnostics", () => {
             "usb_316B387E3331",
         ],
         ["without a serial number", { vendorId: 0x0483, productId: 0xdf11 }, "usb_1155_57105"],
-    ])("reports the listed path of the open WebUSB device as its connectionId (%s)", (_name, fields, path) => {
+    ])("opens the granted WebUSB device with the listed path (%s)", async (_name, fields, path) => {
+        const other = fakeWebUsbDevice({ serialNumber: "OTHER", vendorId: 0x0483, productId: 0xdf11 });
+        const device = fakeWebUsbDevice(fields);
+        stubWebUsb([other, device]);
         const transport = new RealWebUsbDfuTransport();
-        const device = { ...fields, productName: "STM32 BOOTLOADER" } as unknown as WebUsbDevice;
-        expect(transport.connectionId).toBeNull();
 
-        transport.usbDevice = device;
+        await transport.open(path);
 
-        expect(transport.connectionId).toBe(path);
         expect(transport.createPort(device).path).toBe(path);
+        expect(device.open).toHaveBeenCalledTimes(1);
+        expect(other.open).not.toHaveBeenCalled();
+        expect(transport.usbDevice).toBe(device);
+    });
+
+    it("opens the first of two WebUSB devices that share a path", async () => {
+        const first = fakeWebUsbDevice({ vendorId: 0x0483, productId: 0xdf11 });
+        const second = fakeWebUsbDevice({ vendorId: 0x0483, productId: 0xdf11 });
+        stubWebUsb([first, second]);
+        const transport = new RealWebUsbDfuTransport();
+
+        await transport.open("usb_1155_57105");
+
+        expect(first.open).toHaveBeenCalledTimes(1);
+        expect(second.open).not.toHaveBeenCalled();
+    });
+
+    it("rejects a path that no granted WebUSB device has, and opens nothing", async () => {
+        const device = fakeWebUsbDevice({ serialNumber: "316B387E3331", vendorId: 0x0483, productId: 0xdf11 });
+        stubWebUsb([device]);
+        const transport = new RealWebUsbDfuTransport();
+
+        await expect(transport.open("usb_unknown")).rejects.toThrow("DFU device not found: usb_unknown");
+        expect(device.open).not.toHaveBeenCalled();
+        expect(transport.usbDevice).toBeNull();
+    });
+
+    it("lists WebUSB entries with no device handle", async () => {
+        const device = fakeWebUsbDevice({ serialNumber: "316B387E3331", vendorId: 0x0483, productId: 0xdf11 });
+        stubWebUsb([device]);
+        const transport = new RealWebUsbDfuTransport();
+
+        expect(await transport.getDevices()).toEqual([
+            {
+                path: "usb_316B387E3331",
+                displayName: "Betaflight STM32 BOOTLOADER",
+                vendorId: 0x0483,
+                productId: 0xdf11,
+            },
+        ]);
+    });
+
+    it("gives the transport the listed path to open", async () => {
+        const transport = new FailingOpenTransport(accessDenied());
+        const open = vi.spyOn(transport, "open");
+        const dfu = new UsbDfuProtocol(transport as unknown as DfuTransport);
+        vi.spyOn(dfu, "getDevices").mockResolvedValue([{ path: "usb_test", displayName: "DFU" }]);
+
+        await dfu.connect("usb_test", null, { ...recordFlasherHooks().hooks, flashMessageTypes });
+        await settle();
+
+        expect(open).toHaveBeenCalledWith("usb_test");
+    });
+
+    it("reports an open failure when the device is gone at open time", async () => {
+        mockedGetOS.mockReturnValue("Windows");
+        const { calls, hooks } = recordFlasherHooks();
+        const transport = new RealWebUsbDfuTransport();
+        stubWebUsb([]);
+        const dfu = new UsbDfuProtocol(transport as unknown as DfuTransport);
+        // The pre-open check still lists the device; open() enumerates again and finds nothing.
+        vi.spyOn(dfu, "getDevices").mockResolvedValue([{ path: "usb_gone", displayName: "DFU" }]);
+
+        await dfu.connect("usb_gone", null, { ...hooks, flashMessageTypes });
+        await settle();
+
+        expect(calls).toEqual([["message", null, undefined], ["message", "dfuDeviceOpenFailed", "INVALID"], ["reset"]]);
     });
 
     it("treats releaseInterface as a no-op when no device was ever opened", async () => {

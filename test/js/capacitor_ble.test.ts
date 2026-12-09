@@ -109,23 +109,26 @@ describe("CapacitorBle transport", () => {
         ble = new CapacitorBle();
     });
 
-    it("scans for every known service and lists each device by address", async () => {
+    it("scans for every known service and lists each device by address, with no native device info", async () => {
         const devices = await ble.getDevices();
 
         expect(plugin.getDevices).toHaveBeenCalledWith({ serviceUuids: ["ffe0", "ffe1"] });
-        expect(devices).toEqual([
-            {
-                path: PATH,
-                displayName: "SpeedyBee",
-                vendorId: 0,
-                productId: 0,
-                address: scanned.address,
-                serviceUuid: "ffe0",
-                writeCharacteristic: "ffe1",
-                notifyCharacteristic: "ffe2",
-                rssi: -60,
-            },
-        ]);
+        expect(devices).toEqual([{ path: PATH, displayName: "SpeedyBee", vendorId: 0, productId: 0 }]);
+    });
+
+    it("connects by path after a caller sorts or changes the result", async () => {
+        plugin.getDevices.mockResolvedValue({ devices: [{ ...scanned, address: "11:22" }, scanned] });
+        const devices = await ble.getDevices();
+        const expected = structuredClone(devices);
+
+        devices.reverse();
+        devices[0].path = "changed";
+        plugin.getDevices.mockClear();
+
+        expect(await ble.connect(PATH)).toBe(true);
+        expect(plugin.getDevices).not.toHaveBeenCalled();
+        expect(plugin.connect).toHaveBeenCalledWith(expect.objectContaining({ address: scanned.address }));
+        expect(await ble.getDevices()).toEqual(expected);
     });
 
     it("names an unnamed device after its address", async () => {
