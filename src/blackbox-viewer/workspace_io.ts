@@ -25,9 +25,9 @@ import type { GraphPanelConfig } from "./stores/graph";
 import type { WorkspaceList } from "./stores/workspace";
 import { LEGACY_CHART_UNITS, parseChartUnits, rescaleGraphBounds, PITOT_ONLY, type ChartUnits } from "./display_units";
 
-// Version 3 files carry pitot[0] bounds in chartUnits like every other unit-sensitive field.
-// Version 2 and earlier stored them in m/s regardless of the recorded speedUnits.
-const WORKSPACE_EXPORT_VERSION = 3;
+// Files with `pitotInChartUnits: true` keep pitot[0] bounds in chartUnits, as all other unit fields do.
+// Files without the marker keep pitot[0] bounds in m/s, for all values of speedUnits.
+const WORKSPACE_EXPORT_VERSION = 2;
 
 /** The pre-title format: one graph config per slot. */
 interface LegacyWorkspaces {
