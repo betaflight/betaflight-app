@@ -239,7 +239,7 @@ export default defineComponent({
 
         /** Takes the flash lease. False (and a log) when another operation holds the link. */
         const beginFlash = (): boolean => {
-            const lease = getConnectionManager().acquireOperation("firmware_flasher");
+            const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true });
             if (!lease) {
                 console.warn(
                     `${logHead} Flash refused: "${getConnectionManager().operation?.owner ?? "session"}" holds the link`,

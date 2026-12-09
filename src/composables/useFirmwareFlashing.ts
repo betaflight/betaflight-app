@@ -34,7 +34,7 @@ import type { ParsedHex } from "../js/workers/hex_parser";
 import type { STM32FlashOptions } from "../js/protocols/webstm32";
 import { useConnectionStore } from "../stores/connection";
 import { DEFAULT_BAUDS, useDevicesStore } from "../stores/devices";
-import { getConnectionManager, getConnectionState } from "../stores/connectionInstances";
+import { getConnectionManager } from "../stores/connectionInstances";
 
 type Translate = (key: string, params?: Record<string, unknown>) => string;
 type FlashingMessage = (message: string | null, type: string) => unknown;
@@ -655,9 +655,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         // Bypasses the STM32 MSP reboot-to-bootloader and the backup machinery.
         if (firmwareType === "BIN") {
             // The flash lease keeps every other owner off the port for the long flash; finally
-            // ends it and the UI. Also stand the MSP reconnect down and enter FLASHING so the
-            // connection state reflects that the flasher owns the port (hard-blocks connect/reboot).
-            getConnectionState().beginDeviceReplacement();
+            // ends it and the UI.
             try {
                 const flashed = await flashEspFirmware({ filename, lease });
                 if (!flashed) {
@@ -666,7 +664,6 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                 report("bin-complete", { flashed });
             } finally {
                 lease?.release();
-                getConnectionState().endFlashing();
                 resumeSponsorInterval?.();
                 enableFlashButton?.(true);
                 enableLoadRemoteFileButton?.(true);

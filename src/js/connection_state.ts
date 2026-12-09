@@ -22,15 +22,15 @@
 /**
  * connection_state.ts — connection-status holder.
  *
- * Tracks the current lifecycle PHASE plus the operational flags the session reads
- * (linkOpen, intentionalDisconnect, the attempt's origin). Read by the serial, reboot and
- * flashing paths — connection_session, serial_backend, device_handler, useFirmwareFlashing,
- * webstm32; the UI reads the connection store's connectionValid, not this. State lives in Vue
- * `ref`s, so a `computed` over a getter would track it if a consumer ever needs that. Leaf
- * module: at runtime it imports only `vue` (no Pinia, no serial_backend or connection_session; the device_handler
- * import is type-only), so the serial/port layer can import it without a cycle or an
- * active-pinia requirement. The app instance is in the Pinia store src/stores/connectionInstances.ts
- * (getConnectionState()).
+ * Tracks the current lifecycle PHASE plus the operational flags the session reads (linkOpen,
+ * intentionalDisconnect, the attempt's origin). Read by the serial and reboot paths —
+ * connection_session, serial_backend, device_handler. FLASHING is not stored: the state shows it
+ * while the flash lease of the connection manager is held. The UI reads the connection store's
+ * connectionValid, not this. State lives in Vue `ref`s, so a `computed` over a getter would track
+ * it if a consumer ever needs that. Leaf module: at runtime it imports only `vue` (no Pinia, no
+ * serial_backend or connection_session; the device_handler import is type-only), so the
+ * serial/port layer can import it without a cycle or an active-pinia requirement. The app instance
+ * is in the Pinia store src/stores/connectionInstances.ts (getConnectionState()).
  *
  * There is no transition table and no reconnect token. A reconnect uses the port from the last
  * selection. selectActivePort() reads isReconnecting and keeps that selection. It does not
@@ -105,8 +105,8 @@ function rebootOwns(phase: Phase): boolean {
 }
 
 export class ConnectionState {
-    /** The manager whose session lease ends when the session is over. */
-    constructor(private readonly manager: Pick<ConnectionManager, "endSession">) {}
+    /** The manager whose session lease ends when the session is over, and whose flash lease shows FLASHING. */
+    constructor(private readonly manager: Pick<ConnectionManager, "endSession" | "operation">) {}
 
     private readonly _state = ref<Phase>(State.IDLE);
     // The next close is user-initiated (so the disconnect handler doesn't run
@@ -122,12 +122,13 @@ export class ConnectionState {
     // The attempt in flight was started by the app, not the user.
     private readonly _automaticAttempt = ref(false);
 
+    /**
+     * The phase. FLASHING while a flash lease is held, else the stored phase. The decisions in
+     * this class read the stored phase: a flash lease, which has no parent, cannot be held with a
+     * session lease, so a flash is never in a reboot window or a handshake.
+     */
     get state(): Phase {
-        return this._state.value;
-    }
-
-    get isFlashing(): boolean {
-        return this._state.value === State.FLASHING;
+        return this.manager.operation?.flash ? State.FLASHING : this._state.value;
     }
 
     /** A connect/reconnect attempt is in flight — keep the current port selected, no fallback. */
@@ -245,20 +246,6 @@ export class ConnectionState {
             return;
         }
         this.setPhase(State.IDLE);
-    }
-
-    // ---- Flashing ----------------------------------------------------------
-
-    /** Stand the reconnect down and hand the raw port to the flasher (enter FLASHING). */
-    beginDeviceReplacement(): void {
-        this.setPhase(State.FLASHING);
-    }
-
-    /** Leave FLASHING back to IDLE. */
-    endFlashing(): void {
-        if (this._state.value === State.FLASHING) {
-            this.setPhase(State.IDLE);
-        }
     }
 
     // ---- Operational flags -------------------------------------------------

@@ -1,15 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 
-const { endFlashing } = vi.hoisted(() => ({
-    endFlashing: vi.fn(),
-}));
-
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (k: string) => k } }));
-vi.mock("../../src/stores/connectionInstances", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("../../src/stores/connectionInstances")>()),
-    getConnectionState: () => ({ endFlashing }),
-}));
 vi.mock("../../src/js/serial", async () => {
     // Like serial.js, calls the callback as a plain function once the port has closed.
     const serial = {
@@ -24,6 +16,7 @@ vi.mock("../../src/js/serial", async () => {
 });
 
 import STM32 from "../../src/js/protocols/webstm32";
+import { State } from "../../src/js/connection_state";
 import { serial } from "../../src/js/serial";
 import { useConnectionStore } from "../../src/stores/connection";
 
@@ -35,18 +28,18 @@ describe("webstm32 lifecycle", () => {
     it("finishes a flash through the serial disconnect callback", async () => {
         const done = vi.fn();
         STM32.callback = done;
-        const { getConnectionManager } = await import("../../src/stores/connectionInstances");
-        const lease = getConnectionManager().acquireOperation("firmware_flasher")!;
+        const { getConnectionManager, getConnectionState } = await import("../../src/stores/connectionInstances");
+        const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true })!;
         // connect() sets both before an upload step runs.
         STM32.serialOptions = { lease };
         STM32.flashLease = lease;
-        endFlashing.mockClear();
 
         STM32.upload_procedure(99);
         await vi.waitFor(() => expect(done).toHaveBeenCalledTimes(1));
 
         expect(serial.disconnect).toHaveBeenCalledTimes(1);
-        expect(endFlashing).toHaveBeenCalledTimes(1);
+        expect(lease.released).toBe(true);
+        expect(getConnectionState().state).not.toBe(State.FLASHING);
     });
 
     it("resets the flasher tab when the user rejects a board mismatch", () => {

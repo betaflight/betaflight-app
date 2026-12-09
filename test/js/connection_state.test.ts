@@ -23,6 +23,7 @@ import { describe, expect, it } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { computed } from "vue";
 import { ConnectionState, State } from "../../src/js/connection_state";
+import { ConnectionManager } from "../../src/js/connection_manager";
 import { getConnectionState } from "../../src/stores/connectionInstances";
 
 // ---------------------------------------------------------------------------
@@ -31,7 +32,7 @@ import { getConnectionState } from "../../src/stores/connectionInstances";
 // explicitly, and a reconnect just re-uses the previously-selected port.
 // ---------------------------------------------------------------------------
 
-const make = () => new ConnectionState({ endSession: () => {} });
+const make = () => new ConnectionState({ endSession: () => {}, operation: null });
 
 describe("phase + readiness", () => {
     it("starts IDLE", () => {
@@ -170,16 +171,23 @@ describe("reboot / reconnect window", () => {
     });
 });
 
+// FLASHING is not stored: the state shows it while the flash lease is held (#5889 task 21).
 describe("flashing", () => {
-    it("beginDeviceReplacement enters FLASHING; endFlashing returns to IDLE", () => {
-        const c = make();
-        c.setPhase(State.CONNECTED);
-        c.beginDeviceReplacement();
+    it("is FLASHING while a flash lease is held, and shows the stored phase after the release", () => {
+        const manager = new ConnectionManager();
+        const c = new ConnectionState(manager);
+        const lease = manager.acquireOperation("firmware_flasher", { flash: true })!;
         expect(c.state).toBe(State.FLASHING);
-        expect(c.isFlashing).toBe(true);
-        c.endFlashing();
+
+        lease.release();
         expect(c.state).toBe(State.IDLE);
-        expect(c.isFlashing).toBe(false);
+    });
+
+    it("is not FLASHING while an operation lease that is not a flash is held", () => {
+        const manager = new ConnectionManager();
+        const c = new ConnectionState(manager);
+        manager.acquireOperation("AutoDetect");
+        expect(c.state).toBe(State.IDLE);
     });
 });
 

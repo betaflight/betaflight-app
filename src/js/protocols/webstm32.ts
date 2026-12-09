@@ -49,7 +49,6 @@ import { MspBuffer } from "../msp/mspBytes";
 import { addInterval, removeInterval } from "../timers";
 import { useConnectionStore } from "../../stores/connection";
 import { DEFAULT_BAUDS } from "../../stores/devices";
-import { getConnectionState } from "../../stores/connectionInstances";
 
 /** One contiguous block from the Intel HEX parser (`workers/hex_parser.ts`). */
 interface HexBlock {
@@ -190,9 +189,6 @@ class STM32Protocol {
     handleError(): void {
         const connectionStore = useConnectionStore();
         this.serialOptions?.lease?.release();
-        // Flash aborted/failed — release the FLASHING state alongside the lease so
-        // the connection state hard-block can't strand a later connect (endFlashing is idempotent).
-        getConnectionState().endFlashing();
         // Otherwise a DFU device appearing later would start a flash the UI has already reset.
         connectionStore.bootloaderRebootMode = 0;
         this.serialOptions?.resetFlashingState?.();
@@ -209,10 +205,6 @@ class STM32Protocol {
     handleConnect(connectionResult: unknown): void {
         console.log(`${this.logHead} Connected to serial port`, connectionResult);
         if (connectionResult) {
-            // The flasher now owns the raw port — stand the MSP reconnect down and
-            // enter FLASHING (hard-blocks connect/reboot until the flash completes).
-            getConnectionState().beginDeviceReplacement();
-
             this.initialize();
         } else {
             gui_log(i18n.getMessage("serialPortOpenFail"));
@@ -330,7 +322,6 @@ class STM32Protocol {
 
     onAbort(): void {
         this.serialOptions?.lease?.release();
-        getConnectionState().endFlashing();
         this.connectionStore.bootloaderRebootMode = 0;
         console.log(`${this.logHead} User cancelled because selected target does not match verified board`);
         this.reboot();
@@ -1159,8 +1150,6 @@ class STM32Protocol {
 
         // The serial flash ends here.
         this.serialOptions?.lease?.release();
-        // Flash complete — leave FLASHING so normal connect/reboot resume.
-        getConnectionState().endFlashing();
 
         // handle timing
         const timeSpent = Date.now() - this.upload_time_start;
