@@ -261,7 +261,12 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
             if (this.handles.get(path) === deviceName) {
                 continue;
             }
-            if (deviceName === this.currentDeviceName) {
+            // The map keeps one device per path. When two boards share a path and the order of the
+            // enumeration changes, the open device stays attached: check the full enumeration.
+            if (
+                deviceName === this.currentDeviceName &&
+                !currentPorts.some((port) => port.port.deviceName === deviceName)
+            ) {
                 this.currentDeviceName = null;
                 this._invalidateDescriptorCache();
             }

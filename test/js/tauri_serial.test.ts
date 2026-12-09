@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { TauriSerialConnectionInfo } from "../../src/js/protocols/TauriSerial";
 
 // ---------------------------------------------------------------------------
 // TauriSerial write path under tauri-plugin-serialplugin 3.x.
@@ -13,14 +14,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // pin that it stays bounded and does not swallow other write errors.
 // ---------------------------------------------------------------------------
 
-const invoke = vi.hoisted(() => vi.fn());
+/** The plugin's `invoke`: a command name and its arguments. */
+type Invoke = (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+
+/** The stand-in for a plugin Channel; the transport assigns `onmessage`, the tests call it. */
+interface FakeChannel {
+    onmessage: (message: unknown) => void;
+}
+
+const invoke = vi.hoisted(() => vi.fn<Invoke>());
 
 /** Every Channel the transport constructed, newest last. */
-const channels = vi.hoisted(() => []);
+const channels = vi.hoisted((): FakeChannel[] => []);
 
 vi.mock("@tauri-apps/api/core", () => ({
     invoke,
-    Channel: class {
+    Channel: class implements FakeChannel {
+        onmessage: (message: unknown) => void;
+
         constructor() {
             this.onmessage = () => {};
             channels.push(this);
@@ -39,6 +50,14 @@ vi.mock("../../src/stores/appInfo", () => ({
 
 const { default: TauriSerial } = await import("../../src/js/protocols/TauriSerial");
 
+type TauriSerialInstance = InstanceType<typeof TauriSerial>;
+
+/** A plugin `available_ports` map: port records by path. */
+type PortsMap = Record<string, Record<string, unknown>>;
+
+/** The known-device ports the transport holds, by path; private to the transport. */
+const handlesOf = (serial: TauriSerialInstance) => (serial as unknown as { handles: Map<string, unknown> }).handles;
+
 const LOCK_TIMEOUT = "serial port lock timeout after 250 ms";
 const PORT = "/dev/ttyACM0";
 
@@ -47,14 +66,14 @@ const PORT = "/dev/ttyACM0";
  * monitoring, which issues its own invokes, so call-order mocking would hand
  * the port-poll a write's result. The last outcome repeats.
  */
-function mockWrites(...outcomes) {
+function mockWrites(...outcomes: (string | number)[]) {
     mockWritesWithPorts({ [PORT]: { type: "Usb", vid: "1155", pid: "22336" } }, ...outcomes);
 }
 
 /** mockWrites with an explicit `available_ports` map, e.g. {} for a port that left the bus. */
-function mockWritesWithPorts(ports, ...outcomes) {
+function mockWritesWithPorts(ports: PortsMap, ...outcomes: (string | number)[]) {
     let call = 0;
-    invoke.mockImplementation((cmd) => {
+    invoke.mockImplementation((cmd: string) => {
         if (cmd !== "plugin:serialplugin|write_binary") {
             return Promise.resolve(cmd === "plugin:serialplugin|available_ports" ? ports : undefined);
         }
@@ -68,24 +87,30 @@ function connectedSerial() {
     const serial = new TauriSerial();
     serial.connected = true;
     serial.connectionId = PORT;
-    serial.connectionInfo = { connectionId: PORT, bitrate: 115200 };
+    serial.connectionInfo = { connectionId: PORT, bitrate: 115200 } as TauriSerialConnectionInfo;
     return serial;
 }
 
 const writeCalls = () => invoke.mock.calls.filter(([cmd]) => cmd === "plugin:serialplugin|write_binary");
 
 const commands = () => invoke.mock.calls.map(([cmd]) => cmd);
-const argsFor = (cmd) => invoke.mock.calls.find(([name]) => name === cmd)?.[1];
+const argsFor = (cmd: string) => invoke.mock.calls.find(([name]) => name === cmd)?.[1];
 
 /** The most recently constructed Channel — the one the call under test just handed the plugin. */
-const lastChannel = () => channels.at(-1);
+const lastChannel = (): FakeChannel => {
+    const channel = channels.at(-1);
+    if (!channel) {
+        throw new Error("no Channel was constructed");
+    }
+    return channel;
+};
 
 /**
  * Resolve every command as if PORT were present and openable. `watch` and
  * `watch_ports` resolve to channel ids, which the transport stores to unwatch.
  */
 function mockPresentPort() {
-    invoke.mockImplementation((cmd) => {
+    invoke.mockImplementation((cmd: string) => {
         if (cmd === "plugin:serialplugin|available_ports") {
             return Promise.resolve({ [PORT]: { type: "Usb", vid: "1155", pid: "22336" } });
         }
@@ -102,8 +127,7 @@ describe("TauriSerial write lock timeout", () => {
     // can await them: the trailing logs then land inside the test instead of
     // after vitest closes the worker RPC ("Closing rpc while
     // onUserConsoleLog was pending", #5418).
-    /** @type {Set<Promise<unknown>>} */
-    let pendingDisconnects;
+    let pendingDisconnects: Set<Promise<unknown>>;
 
     beforeEach(() => {
         pendingDisconnects = new Set();
@@ -111,11 +135,14 @@ describe("TauriSerial write lock timeout", () => {
         channels.length = 0;
         // _bootstrap() would subscribe to the port monitor asynchronously,
         // leaking a subscription into later tests; stub it out at the source.
-        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockImplementation(() => {});
+        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockResolvedValue();
         vi.spyOn(console, "warn").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
         const original = TauriSerial.prototype.disconnect;
-        vi.spyOn(TauriSerial.prototype, "disconnect").mockImplementation(function (...args) {
+        vi.spyOn(TauriSerial.prototype, "disconnect").mockImplementation(function (
+            this: TauriSerialInstance,
+            ...args: []
+        ) {
             const result = original.apply(this, args);
             pendingDisconnects.add(result);
             result.finally(() => pendingDisconnects.delete(result));
@@ -215,18 +242,19 @@ describe("TauriSerial write lock timeout", () => {
 
         expect(result).toEqual({ bytesSent: 126 });
         expect(writeCalls()).toHaveLength(3);
-        expect(writeCalls()[1][1].value).toEqual(writeCalls()[2][1].value);
+        expect(writeCalls()[1][1]?.value).toBeDefined();
+        expect(writeCalls()[1][1]?.value).toEqual(writeCalls()[2][1]?.value);
     });
 
     it("does not resend into a new session after a disconnect and reconnect", async () => {
         const serial = connectedSerial();
-        invoke.mockImplementation((cmd) => {
+        invoke.mockImplementation((cmd: string) => {
             if (cmd !== "plugin:serialplugin|write_binary") {
                 return Promise.resolve(cmd === "plugin:serialplugin|available_ports" ? {} : undefined);
             }
             // While the plugin held the write, the user disconnected and
             // reconnected to the same path: a fresh session, same connectionId.
-            serial.connectionInfo = { connectionId: PORT, bitrate: 115200 };
+            serial.connectionInfo = { connectionId: PORT, bitrate: 115200 } as TauriSerialConnectionInfo;
             return Promise.reject(LOCK_TIMEOUT);
         });
 
@@ -245,7 +273,7 @@ describe("TauriSerial port enumeration", () => {
     beforeEach(() => {
         invoke.mockReset();
         channels.length = 0;
-        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockImplementation(() => {});
+        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockResolvedValue();
         vi.spyOn(console, "log").mockImplementation(() => {});
     });
 
@@ -254,8 +282,8 @@ describe("TauriSerial port enumeration", () => {
     });
 
     /** Resolve available_ports with `portsMap` and return the filtered port list. */
-    async function listPorts(portsMap) {
-        invoke.mockImplementation((cmd) =>
+    async function listPorts(portsMap: PortsMap) {
+        invoke.mockImplementation((cmd: string) =>
             Promise.resolve(cmd === "plugin:serialplugin|available_ports" ? portsMap : undefined),
         );
         return new TauriSerial().getDevices();
@@ -292,7 +320,7 @@ describe("TauriSerial port enumeration", () => {
     });
 
     it("does not change the next result when a caller sorts or changes the returned entries", async () => {
-        invoke.mockImplementation((cmd) =>
+        invoke.mockImplementation((cmd: string) =>
             Promise.resolve(
                 cmd === "plugin:serialplugin|available_ports"
                     ? { "/dev/ttyACM0": { vid: "1155", pid: "22336" }, "/dev/ttyACM1": { vid: "1155", pid: "22336" } }
@@ -316,7 +344,7 @@ describe("TauriSerial connect", () => {
     beforeEach(() => {
         invoke.mockReset();
         channels.length = 0;
-        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockImplementation(() => {});
+        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockResolvedValue();
         vi.spyOn(console, "log").mockImplementation(() => {});
     });
 
@@ -327,7 +355,7 @@ describe("TauriSerial connect", () => {
     it("refuses to open a path the transport no longer lists", async () => {
         // The reconnect after "Save and Reboot" aims at a stale path, so the open
         // must not be attempted at all.
-        invoke.mockImplementation((cmd) =>
+        invoke.mockImplementation((cmd: string) =>
             Promise.resolve(cmd === "plugin:serialplugin|available_ports" ? {} : undefined),
         );
         const serial = new TauriSerial();
@@ -354,8 +382,8 @@ describe("TauriSerial connect", () => {
     it("records the IDs and the serial number of the listed port in the connection info", async () => {
         mockPresentPort();
         const record = { type: "Usb", vid: "1155", pid: "22336", serial_number: "ABC" };
-        const present = invoke.getMockImplementation();
-        invoke.mockImplementation((cmd, args) =>
+        const present = invoke.getMockImplementation()!;
+        invoke.mockImplementation((cmd: string, args?: Record<string, unknown>) =>
             cmd === "plugin:serialplugin|available_ports" ? Promise.resolve({ [PORT]: record }) : present(cmd, args),
         );
         const serial = new TauriSerial();
@@ -435,7 +463,7 @@ describe("TauriSerial connect", () => {
     it("fails the connection when the byte stream will not start", async () => {
         // The port would otherwise be left open with nothing reading it, and the
         // caller told the connection succeeded.
-        invoke.mockImplementation((cmd) => {
+        invoke.mockImplementation((cmd: string) => {
             if (cmd === "plugin:serialplugin|available_ports") {
                 return Promise.resolve({ [PORT]: { type: "Usb", vid: "1155", pid: "22336" } });
             }
@@ -445,8 +473,8 @@ describe("TauriSerial connect", () => {
             return Promise.resolve(1);
         });
         const serial = new TauriSerial();
-        const outcomes = [];
-        serial.addEventListener("connect", (event) => outcomes.push(event.detail));
+        const outcomes: boolean[] = [];
+        serial.addEventListener("connect", (event) => outcomes.push((event as CustomEvent<boolean>).detail));
 
         const connected = await serial.connect(PORT, { baudRate: 115200 });
 
@@ -475,7 +503,7 @@ describe("TauriSerial connect", () => {
         await serial.connect(PORT, { baudRate: 115200 });
         // The describe-level stub keeps _bootstrap() from subscribing; from here
         // the real subscribe path is the behaviour under test.
-        TauriSerial.prototype.startDeviceMonitoring.mockRestore();
+        vi.mocked(TauriSerial.prototype.startDeviceMonitoring).mockRestore();
         invoke.mockClear();
 
         await serial.disconnect();
@@ -489,7 +517,7 @@ describe("TauriSerial receive", () => {
     beforeEach(() => {
         invoke.mockReset();
         channels.length = 0;
-        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockImplementation(() => {});
+        vi.spyOn(TauriSerial.prototype, "startDeviceMonitoring").mockResolvedValue();
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
         vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -512,8 +540,8 @@ describe("TauriSerial receive", () => {
         // whitespace its trim strips, and a pair that is not valid UTF-8.
         const payload = [0x24, 0x4d, 0x3e, 0x00, 0x09, 0x0d, 0x0a, 0x20, 0xff, 0xfe];
         const { serial, channel } = await watched();
-        const received = [];
-        serial.addEventListener("receive", (event) => received.push(event.detail));
+        const received: Uint8Array[] = [];
+        serial.addEventListener("receive", (event) => received.push((event as CustomEvent<Uint8Array>).detail));
 
         channel.onmessage({ kind: "data", path: PORT, data: payload, size: payload.length });
 
@@ -533,8 +561,8 @@ describe("TauriSerial receive", () => {
         // A channel still in flight when the port closed would otherwise inject
         // its bytes into whatever session comes next.
         const { serial, channel } = await watched();
-        const received = [];
-        serial.addEventListener("receive", (event) => received.push(event.detail));
+        const received: Uint8Array[] = [];
+        serial.addEventListener("receive", (event) => received.push((event as CustomEvent<Uint8Array>).detail));
         await serial.disconnect();
 
         channel.onmessage({ kind: "data", path: PORT, data: [1, 2, 3], size: 3 });
@@ -569,7 +597,7 @@ describe("TauriSerial receive", () => {
         // The plugin only turns the read errors it recognises into a disconnect
         // event; a removed device on Windows can fail with others (#5862).
         const { serial, channel } = await watched();
-        invoke.mockImplementation((cmd) =>
+        invoke.mockImplementation((cmd: string) =>
             Promise.resolve(cmd === "plugin:serialplugin|available_ports" ? {} : undefined),
         );
 
@@ -581,9 +609,9 @@ describe("TauriSerial receive", () => {
 
     it("checks for the port once while a check is outstanding", async () => {
         const { channel } = await watched();
-        let resolvePorts;
+        let resolvePorts!: (ports: PortsMap) => void;
         invoke.mockClear();
-        invoke.mockImplementation((cmd) =>
+        invoke.mockImplementation((cmd: string) =>
             cmd === "plugin:serialplugin|available_ports"
                 ? new Promise((resolve) => {
                       resolvePorts = resolve;
@@ -602,8 +630,8 @@ describe("TauriSerial receive", () => {
         // The check outlived the session it was about: a fresh connection to
         // the same path must not be torn down by the stale answer.
         const { serial, channel } = await watched();
-        let resolvePorts;
-        invoke.mockImplementation((cmd) => {
+        let resolvePorts!: (ports: PortsMap) => void;
+        invoke.mockImplementation((cmd: string) => {
             if (cmd === "plugin:serialplugin|available_ports") {
                 return new Promise((resolve) => {
                     resolvePorts = resolve;
@@ -617,7 +645,7 @@ describe("TauriSerial receive", () => {
         await serial.disconnect();
         serial.connected = true;
         serial.connectionId = PORT;
-        serial.connectionInfo = { connectionId: PORT, bitrate: 115200 };
+        serial.connectionInfo = { connectionId: PORT, bitrate: 115200 } as TauriSerialConnectionInfo;
         invoke.mockClear();
         staleCheck({});
         await new Promise((resolve) => setTimeout(resolve, 0));
@@ -652,16 +680,18 @@ describe("TauriSerial hotplug", () => {
     });
 
     /** A TauriSerial subscribed to the port monitor, with the events it emitted. */
-    async function monitored(initialPorts = {}) {
-        invoke.mockImplementation((cmd) =>
+    async function monitored(initialPorts: PortsMap = {}) {
+        invoke.mockImplementation((cmd: string) =>
             Promise.resolve(cmd === "plugin:serialplugin|available_ports" ? initialPorts : 7),
         );
         const serial = new TauriSerial();
         await vi.waitFor(() => expect(serial.portListChannelId).toBe(7));
 
-        const events = [];
+        const events: [string, string][] = [];
         for (const name of ["addedDevice", "removedDevice"]) {
-            serial.addEventListener(name, (event) => events.push([name, event.detail.path]));
+            serial.addEventListener(name, (event) =>
+                events.push([name, (event as CustomEvent<{ path: string }>).detail.path]),
+            );
         }
         return { serial, channel: lastChannel(), events };
     }
@@ -715,13 +745,13 @@ describe("TauriSerial hotplug", () => {
         channel.onmessage({ kind: "added", path: PORT, info: STM32 });
         channel.onmessage({ kind: "added", path: PORT, info: STM32 });
 
-        expect([...serial.handles.keys()]).toEqual([PORT]);
+        expect([...handlesOf(serial).keys()]).toEqual([PORT]);
     });
 
     it("does not change the transport when a listener changes an event detail", async () => {
         const { serial, channel, events } = await monitored();
         serial.addEventListener("addedDevice", (event) => {
-            event.detail.path = "changed";
+            (event as CustomEvent<{ path: string }>).detail.path = "changed";
         });
 
         channel.onmessage({ kind: "added", path: PORT, info: STM32 });
@@ -743,7 +773,7 @@ describe("TauriSerial hotplug", () => {
         channel.onmessage({ kind: "removed", path: PORT });
 
         expect(events).toEqual([]);
-        expect([...serial.handles.keys()]).toEqual([PORT]);
+        expect([...handlesOf(serial).keys()]).toEqual([PORT]);
     });
 
     it("ignores the previous subscription once the monitor has restarted", async () => {
@@ -760,8 +790,8 @@ describe("TauriSerial hotplug", () => {
     it("waits for an in-flight subscribe before tearing the monitor down", async () => {
         // Otherwise the subscribe stores its channel id after the teardown read
         // it, and the monitor keeps enumerating for the whole connection.
-        let resolveWatch;
-        invoke.mockImplementation((cmd) => {
+        let resolveWatch: ((channelId: number) => void) | undefined;
+        invoke.mockImplementation((cmd: string) => {
             if (cmd === "plugin:serialplugin|watch_ports") {
                 return new Promise((resolve) => {
                     resolveWatch = resolve;
@@ -773,7 +803,7 @@ describe("TauriSerial hotplug", () => {
         await vi.waitFor(() => expect(resolveWatch).toBeDefined());
 
         const stopped = serial.stopDeviceMonitoring();
-        resolveWatch(7);
+        resolveWatch?.(7);
         await stopped;
 
         expect(argsFor("plugin:serialplugin|unwatch_ports")).toEqual({ channelId: 7 });

@@ -244,6 +244,19 @@ describe("TauriDfuTransport hotplug", () => {
         expect(transport.currentDeviceName).toBeNull();
     });
 
+    // Two boards share a path. The map keeps one of them, and the order of the enumeration can
+    // change between polls. The open board is still attached, so its handle stays.
+    it("keeps the open device when two boards share a path and the enumeration order changes", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        const transport = await makeOpenTransport();
+        await transport._checkDeviceChanges();
+
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
+        await transport._checkDeviceChanges();
+
+        expect(transport.currentDeviceName).toBe("001:12");
+    });
+
     it("reports a board that re-enumerated under the same serial as removed and added, and forgets the open handle", async () => {
         handlers.dfu_list_devices = () => [stmDfu()];
         const transport = await makeOpenTransport();
