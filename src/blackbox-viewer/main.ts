@@ -787,14 +787,10 @@ export function bootstrapViewer(): () => void {
             if (!graphStore.graphConfig || graphStore.graphConfigPitotBoundsMigrated) {
                 return false;
             }
-            if (chartUnits.speedUnits !== 1) {
-                rescaleGraphBounds(
-                    [graphStore.graphConfig, graphStore.lastGraphConfig, activeGraphConfig.getGraphs()],
-                    { ...chartUnits, speedUnits: 1 },
-                    chartUnits,
-                    PITOT_ONLY,
-                );
-            }
+            migrateLegacyPitotBounds(
+                [graphStore.graphConfig, graphStore.lastGraphConfig, activeGraphConfig.getGraphs()],
+                chartUnits,
+            );
             graphStore.graphConfigPitotBoundsMigrated = true;
             return true;
         }
