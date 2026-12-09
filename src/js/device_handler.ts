@@ -95,8 +95,11 @@ function eventDetail<T>(event: Event): T {
 // How the log names each list.
 const LIST_LABELS: Record<DeviceType, string> = { serial: "serial", usb: "DFU", bluetooth: "bluetooth", tcp: "bridge" };
 
-/** The path in a device removal event: the event carries a path string or a device. */
-function removedPath(device: { path?: string } | string | null | undefined): string | null {
+/** A device removal event: it carries a path string or a device. */
+type RemovedDevice = { path?: string } | string | null | undefined;
+
+/** The path in a device removal event. */
+function removedPath(device: RemovedDevice): string | null {
     return (typeof device === "string" ? device : device?.path) || null;
 }
 
@@ -163,7 +166,7 @@ class DeviceHandler {
         });
     }
 
-    removedSerialDevice(device: { path?: string } | string | null | undefined) {
+    removedSerialDevice(device: RemovedDevice) {
         console.log(`${this.logHead} Device removal event received:`, device);
 
         const devicePath = removedPath(device);
@@ -207,7 +210,7 @@ class DeviceHandler {
         });
     }
 
-    removedUsbDevice(device: { path?: string } | string | null | undefined) {
+    removedUsbDevice(device: RemovedDevice) {
         console.log(`${this.logHead} USB device removal event received:`, device);
 
         const devicePath = removedPath(device);
