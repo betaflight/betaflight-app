@@ -87,6 +87,7 @@ export interface Lease {
      * The address of the link that the lease has open, or null. Not reactive: Discovery reads it
      * imperatively to keep the selection on the device. connect() sets it when the open does not
      * fail and disconnect() clears it. The DFU flash, which opens no serial link, sets it itself.
+     * Discovery reads it on the operation lease only; for a session it reads connectedTo.
      */
     linkAddress: ResolvedAddress | null;
     /** Ends the lease, and the child lease that it has. Calling it again does nothing. */

@@ -188,7 +188,7 @@ class Discovery {
         const wasSelectedPort = selectionIs(store.selected, devicePath);
 
         void updatePromise.then(() => {
-            // A DFU removal always selects again; another removal only when it took the selection.
+            // A DFU removal always selects again. Another removal selects again only when its device was selected.
             if (wasSelectedPort || protocol === "usb") {
                 this.selectActivePort();
             }

@@ -317,14 +317,6 @@ export class UsbDfuProtocol extends EventTarget {
         });
     }
 
-    /** The device list that the open device is in. */
-    readonly connectionType = "usb";
-
-    /** Path of the open device (as getDevices() lists it), or null when none is open. */
-    get connectionId(): string | null {
-        return this.transport.connectionId;
-    }
-
     getDevices(): Promise<DfuPort[]> {
         return this.transport.getDevices();
     }

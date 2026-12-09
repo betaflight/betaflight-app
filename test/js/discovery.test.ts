@@ -38,17 +38,12 @@ import { createPinia, setActivePinia } from "pinia";
 const { serial, dfuProtocol, isExpertModeEnabled, isAndroid } = vi.hoisted(() => {
     return {
         serial: {
-            connected: false,
-            connectionId: null as string | null,
-            protocol: null as "serial" | "bluetooth" | "tcp" | "virtual" | null,
             addEventListener: vi.fn(),
             removeEventListener: vi.fn(),
             getDevices: vi.fn(async (): Promise<Array<{ path: string; displayName: string }>> => []),
             requestPermissionDevice: vi.fn(),
         },
         dfuProtocol: {
-            connectionType: "usb" as const,
-            connectionId: null as string | null,
             getDevices: vi.fn(async () => []),
             requestPermission: vi.fn(),
             addEventListener: vi.fn(),
@@ -120,10 +115,6 @@ function pinReconnectTarget(address: DeviceAddress) {
 function resetPortHandler() {
     vi.clearAllMocks();
     setActivePinia(createPinia());
-    serial.connected = false;
-    serial.connectionId = null;
-    serial.protocol = null;
-    dfuProtocol.connectionId = null;
     isExpertModeEnabled.mockReturnValue(true);
     isAndroid.mockReturnValue(false);
     devices().lists.serial = [];
@@ -423,20 +414,11 @@ describe("Discovery.selectActivePort — open manual link", () => {
         devices().lists.serial = [FC];
     });
 
-    afterEach(() => {
-        serial.connected = false;
-        serial.protocol = null;
-        serial.connectionId = null;
-    });
-
     // A manual target is in no device list. A device event while its link is open must not move
     // the selection to the new device: a Save and Reboot would then wait for, and reconnect to,
     // the wrong device.
     it("keeps the manual selection when a device is added while the manual link is open", () => {
         useConnectionStore().connectedTo = { ...MANUAL, target: MANUAL_TARGET };
-        serial.connected = true;
-        serial.protocol = "tcp";
-        serial.connectionId = MANUAL_TARGET;
 
         expect(addFc()).toEqual(MANUAL);
         expect(devices().selected).toEqual(MANUAL);
