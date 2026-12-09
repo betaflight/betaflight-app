@@ -20,6 +20,7 @@
  */
 
 import { reactive, computed, ref } from "vue";
+import { hourMinuteFormatter } from "../js/utils/flightWindow";
 import geomagnetism from "geomagnetism";
 import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
 import { ispConnected } from "../js/utils/connection";
@@ -83,8 +84,8 @@ export interface CurrentWeather {
 
 /** Today's entry of Open-Meteo `daily`; a missing or zero value is stored as null. */
 export interface DailyWeather {
-    sunrise: string | null;
-    sunset: string | null;
+    sunrise: number | null;
+    sunset: number | null;
     daylightDuration: number | null;
     uvIndexMax: number | null;
     temperatureMax: number | null;
@@ -92,7 +93,8 @@ export interface DailyWeather {
 }
 
 export interface HourlyWeather {
-    time: string;
+    /** Epoch ms */
+    time: number;
     windSpeed10m: number;
     windSpeed80m: number;
     windSpeed120m: number;
@@ -113,8 +115,8 @@ export interface ForecastDay {
     windMax: number | null;
     gustsMax: number | null;
     precipProbability: number | null;
-    sunrise: string | null;
-    sunset: string | null;
+    sunrise: number | null;
+    sunset: number | null;
 }
 
 export interface StormLevel {
@@ -293,21 +295,19 @@ function getKpStatus(kp: Reading): StatusResult {
     return { level: "danger", label: "preflightKpStorm", cssClass: "status-danger" };
 }
 
-function getWindStatus(windSpeed: Reading, gusts: Reading): StatusResult {
+/** Wind ratings by the stronger of wind and gusts, in m/s, weakest first */
+export const WIND_STATUS_SCALE = [
+    { below: 5, level: "good", label: "preflightWindCalm" },
+    { below: 8, level: "good", label: "preflightWindLight" },
+    { below: 11, level: "moderate", label: "preflightWindModerate" },
+    { below: 14, level: "warning", label: "preflightWindStrong" },
+    { below: Infinity, level: "danger", label: "preflightWindDangerous" },
+] as const satisfies readonly { below: number; level: StatusLevel; label: string }[];
+
+export function getWindStatus(windSpeed: Reading, gusts: Reading): StatusResult {
     const maxWind = Math.max(windSpeed || 0, gusts || 0);
-    if (maxWind < 5) {
-        return { level: "good", label: "preflightWindCalm", cssClass: "status-good" };
-    }
-    if (maxWind < 8) {
-        return { level: "good", label: "preflightWindLight", cssClass: "status-good" };
-    }
-    if (maxWind < 11) {
-        return { level: "moderate", label: "preflightWindModerate", cssClass: "status-moderate" };
-    }
-    if (maxWind < 14) {
-        return { level: "warning", label: "preflightWindStrong", cssClass: "status-warning" };
-    }
-    return { level: "danger", label: "preflightWindDangerous", cssClass: "status-danger" };
+    const { level, label } = WIND_STATUS_SCALE.find((status) => maxWind < status.below) ?? WIND_STATUS_SCALE.at(-1)!;
+    return { level, label, cssClass: `status-${level}` };
 }
 
 function getVisibilityStatus(vis: Reading): StatusResult {
@@ -494,12 +494,21 @@ function getUvStatus(uv: Reading): StatusResult {
     return { level: "danger", label: "preflightUvVeryHigh", cssClass: "status-danger" };
 }
 
-function formatTime(isoString: string | null | undefined): string {
-    if (!isoString) {
+const toMs = (seconds: number | null | undefined) => (seconds ? seconds * 1000 : null);
+
+// Noon local time, so a daylight saving shift can't move it to another day
+const localDateOf = (midnight: number, utcOffset: number) =>
+    new Date((midnight + utcOffset + 43_200) * 1000).toISOString().slice(0, 10);
+
+function formatTime(time: number | null | undefined): string {
+    if (time == null) {
         return "-";
     }
-    const match = /T(\d{2}:\d{2})/.exec(String(isoString));
-    return match ? match[1] : "-";
+    try {
+        return hourMinuteFormatter(weather.timezone ?? undefined).format(time);
+    } catch {
+        return "-";
+    }
 }
 
 // ── Module-scoped singleton state ──────────────────────────────────────────────
@@ -781,8 +790,10 @@ async function fetchWeather(lat: number, lon: number): Promise<void> {
             ].join(","),
             wind_speed_unit: "ms",
             forecast_hours: "12",
+            past_hours: "1",
             forecast_days: "5",
             timezone: "auto",
+            timeformat: "unixtime",
         });
 
         const response = await fetch(`https://api.open-meteo.com/v1/forecast?${params}`);
@@ -815,8 +826,8 @@ async function fetchWeather(lat: number, lon: number): Promise<void> {
         weather.timezone = typeof data.timezone === "string" ? data.timezone : null;
 
         weather.daily = {
-            sunrise: data.daily.sunrise?.[0] || null,
-            sunset: data.daily.sunset?.[0] || null,
+            sunrise: toMs(data.daily.sunrise?.[0]),
+            sunset: toMs(data.daily.sunset?.[0]),
             daylightDuration: data.daily.daylight_duration?.[0] ?? null,
             uvIndexMax: data.daily.uv_index_max?.[0] ?? null,
             temperatureMax: data.daily.temperature_2m_max?.[0] ?? null,
@@ -827,7 +838,7 @@ async function fetchWeather(lat: number, lon: number): Promise<void> {
         const hourlyLen = data.hourly.time?.length || 0;
         for (let i = 0; i < hourlyLen; i++) {
             weather.hourly.push({
-                time: data.hourly.time[i],
+                time: data.hourly.time[i] * 1000,
                 windSpeed10m: data.hourly.wind_speed_10m[i],
                 windSpeed80m: data.hourly.wind_speed_80m[i],
                 windSpeed120m: data.hourly.wind_speed_120m[i],
@@ -844,7 +855,7 @@ async function fetchWeather(lat: number, lon: number): Promise<void> {
         const forecastLen = data.daily.time?.length || 0;
         for (let i = 0; i < forecastLen; i++) {
             weather.forecast.push({
-                date: data.daily.time[i],
+                date: localDateOf(data.daily.time[i], data.utc_offset_seconds ?? 0),
                 weatherCode: data.daily.weather_code?.[i] ?? null,
                 weatherDescription: WMO_CODES[data.daily.weather_code?.[i]] || "preflightLevelUnknown",
                 tempMax: data.daily.temperature_2m_max?.[i] ?? null,
@@ -852,8 +863,8 @@ async function fetchWeather(lat: number, lon: number): Promise<void> {
                 windMax: data.daily.wind_speed_10m_max?.[i] ?? null,
                 gustsMax: data.daily.wind_gusts_10m_max?.[i] ?? null,
                 precipProbability: data.daily.precipitation_probability_max?.[i] ?? null,
-                sunrise: data.daily.sunrise?.[i] ?? null,
-                sunset: data.daily.sunset?.[i] ?? null,
+                sunrise: toMs(data.daily.sunrise?.[i]),
+                sunset: toMs(data.daily.sunset?.[i]),
             });
         }
 

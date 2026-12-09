@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { usePreflight, type CurrentWeather } from "../../src/composables/usePreflight";
 import { set as setConfig } from "../../src/js/ConfigStorage";
@@ -689,6 +710,71 @@ describe("usePreflight flight-window weather", () => {
                 temperatureMin: 0,
             });
             expect(String(fetch.mock.calls[0][0])).toContain("timezone=auto");
+        } finally {
+            fetch.mockRestore();
+        }
+    });
+});
+
+describe("usePreflight hourly weather", () => {
+    it("requests unixtime and shows times and dates in the location's zone", async () => {
+        // Berlin repeats the 2 am hour when summer time ends on 25 October 2026
+        const firstHour = Date.UTC(2026, 9, 24, 23) / 1000;
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                timezone: "Europe/Berlin",
+                utc_offset_seconds: 7200,
+                current: {},
+                daily: { time: [Date.UTC(2026, 9, 24, 22) / 1000] },
+                hourly: {
+                    time: [0, 1, 2, 3].map((i) => firstHour + i * 3600),
+                    wind_speed_10m: [],
+                    wind_speed_80m: [],
+                    wind_speed_120m: [],
+                    wind_gusts_10m: [],
+                    precipitation_probability: [],
+                    visibility: [],
+                    cloud_cover: [],
+                    temperature_2m: [],
+                    dew_point_2m: [],
+                },
+            }),
+        } as Response);
+        try {
+            await preflight.fetchWeather(52.5, 13.4);
+            expect(String(fetch.mock.calls[0][0])).toContain("timeformat=unixtime");
+            expect(preflight.weather.forecast?.[0].date).toBe("2026-10-25");
+            expect(preflight.weather.hourly?.map((row) => preflight.formatTime(row.time))).toEqual([
+                "01:00",
+                "02:00",
+                "02:00",
+                "03:00",
+            ]);
+        } finally {
+            fetch.mockRestore();
+        }
+    });
+});
+
+describe("usePreflight weather in a time zone the runtime doesn't know", () => {
+    it("still loads the forecast and shows no hour labels", async () => {
+        const midnight = Date.UTC(2026, 6, 1) / 1000;
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue({
+            ok: true,
+            json: async () => ({
+                timezone: "Not/AZone",
+                utc_offset_seconds: 0,
+                current: {},
+                daily: { time: [midnight] },
+                hourly: { time: [] },
+            }),
+        } as Response);
+        try {
+            await preflight.fetchWeather(0, 0);
+            expect(preflight.weather.error).toBeNull();
+            expect(preflight.weather.forecast?.[0].date).toBe("2026-07-01");
+            expect(preflight.formatTime(midnight * 1000)).toBe("-");
         } finally {
             fetch.mockRestore();
         }
