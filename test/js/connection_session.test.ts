@@ -1220,6 +1220,60 @@ describe("connection_session reboot target — recorded when the reboot starts",
         }
     });
 
+    // The Presets and CLI tabs show no reboot dialog, and the loop keeps the failures of its retries
+    // quiet. The end of the window reports that the FC did not reconnect.
+    describe("a reboot window that ends without a reconnect", () => {
+        function rebootWithoutReconnect(tab: string) {
+            useDevicesStore().autoConnect = true;
+            useNavigationStore().activeTab = tab;
+            establishConnection();
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true }); // the FC goes away and does not come back
+            // Each retry fails to open.
+            serial.connect.mockImplementation(() => {
+                setTimeout(() => serialHandlers.connect?.({ detail: false }), 0);
+            });
+            dialogStore.open.mockClear();
+        }
+
+        function failureDialogs() {
+            return dialogStore.open.mock.calls.filter(
+                (c) =>
+                    c[0] === "InformationDialog" &&
+                    (c[1] as { text?: string })?.text === "rebootFlightControllerFailed",
+            ).length;
+        }
+
+        afterEach(() => serial.connect.mockReset());
+
+        it("reports the failure when no reboot dialog shows it (Presets tab)", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets");
+                vi.advanceTimersByTime(30000);
+
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(failureDialogs()).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("leaves the report to the reboot dialog when it is open", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("configuration");
+                dialogStore.activeDialog = { type: "RebootDialog" };
+                vi.advanceTimersByTime(30000);
+
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(failureDialogs()).toBe(0);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+    });
+
     // A CLI save closes the port before the reconnect cycle starts. The close clears the connected
     // address, and a device event can move the selection to a fallback in that gap.
     it("keeps the target that a CLI save recorded before the port closed", () => {

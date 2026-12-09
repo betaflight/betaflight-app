@@ -1145,6 +1145,7 @@ function rebootReconnect() {
                 getConnectionState().concludeReboot(connectionStore.connectionValid);
                 if (!connectionStore.connectionValid) {
                     dropTabAfterReconnect();
+                    reportRebootFailure(mayConnect);
                 }
                 releaseKeptRebootLink();
                 return;
@@ -1171,6 +1172,21 @@ function rebootReconnect() {
             }
         }, REBOOT_RECONNECT_RETRY_MS);
     }, REBOOT_FLUSH_DELAY_MS);
+}
+
+/**
+ * Reports a reboot window that ends without a reconnect. While the loop retried, it kept the
+ * failures of its retries quiet (abortConnection), so the end of the window reports them. The
+ * reboot dialog shows the result itself; the CLI and Presets tabs do not show that dialog.
+ * @param retried - the loop retried the connect (Auto-Connect on, no flasher tab)
+ */
+function reportRebootFailure(retried: boolean) {
+    if (!retried || useDialogStore().activeDialog?.type === "RebootDialog") {
+        return;
+    }
+    const message = i18n.getMessage("rebootFlightControllerFailed");
+    gui_log(message);
+    showConnectionFailedDialog(message);
 }
 
 function showRebootDialog() {
