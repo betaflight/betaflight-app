@@ -481,7 +481,7 @@ describe("TauriSerial connect", () => {
         expect(connected).toBe(false);
         expect(outcomes).toEqual([false]);
         expect(serial.connected).toBe(false);
-        expect(serial.connectionId).toBe(null);
+        expect(serial.connectionId).toBeNull();
         expect(commands()).toContain("plugin:serialplugin|close");
     });
 
@@ -661,7 +661,7 @@ describe("TauriSerial receive", () => {
         await serial.disconnect();
 
         expect(argsFor("plugin:serialplugin|unwatch")).toEqual({ channelId });
-        expect(serial.dataChannelId).toBe(null);
+        expect(serial.dataChannelId).toBeNull();
     });
 });
 
@@ -807,6 +807,6 @@ describe("TauriSerial hotplug", () => {
         await stopped;
 
         expect(argsFor("plugin:serialplugin|unwatch_ports")).toEqual({ channelId: 7 });
-        expect(serial.portListChannelId).toBe(null);
+        expect(serial.portListChannelId).toBeNull();
     });
 });

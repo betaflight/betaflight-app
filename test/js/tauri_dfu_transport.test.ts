@@ -257,6 +257,19 @@ describe("TauriDfuTransport hotplug", () => {
         expect(transport.currentDeviceName).toBe("001:12");
     });
 
+    it("forgets the open device when it leaves the bus after a shared-path reorder", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        const transport = await makeOpenTransport();
+        await transport._checkDeviceChanges();
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
+        await transport._checkDeviceChanges();
+
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" })];
+        await transport._checkDeviceChanges();
+
+        expect(transport.currentDeviceName).toBeNull();
+    });
+
     it("reports a board that re-enumerated under the same serial as removed and added, and forgets the open handle", async () => {
         handlers.dfu_list_devices = () => [stmDfu()];
         const transport = await makeOpenTransport();

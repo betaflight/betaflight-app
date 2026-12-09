@@ -257,18 +257,17 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
             return isNew && this.handles.get(port.path) === port.port.deviceName;
         });
 
+        // Forget the open device when it left the bus, before the removal events (as WebUSB does).
+        // Check the full enumeration, not the map: the map keeps one device per path, so a board
+        // that shares a path with the open device can hide it, or hide that it is gone.
+        if (this.currentDeviceName && !currentPorts.some((port) => port.port.deviceName === this.currentDeviceName)) {
+            this.currentDeviceName = null;
+            this._invalidateDescriptorCache();
+        }
+
         for (const [path, deviceName] of previous) {
             if (this.handles.get(path) === deviceName) {
                 continue;
-            }
-            // The map keeps one device per path. When two boards share a path and the order of the
-            // enumeration changes, the open device stays attached: check the full enumeration.
-            if (
-                deviceName === this.currentDeviceName &&
-                !currentPorts.some((port) => port.port.deviceName === deviceName)
-            ) {
-                this.currentDeviceName = null;
-                this._invalidateDescriptorCache();
             }
             // The map keeps only the deviceName, so the removal event gives only the path.
             this.dispatchEvent(new CustomEvent("removedDevice", { detail: { path } }));
