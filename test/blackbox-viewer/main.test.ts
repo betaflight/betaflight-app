@@ -374,25 +374,36 @@ describe("legacy pitot bounds migration", () => {
         expect(gc.graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(200, 9);
     });
 
-    it("leaves the global flag unset when the workspaces write fails, and retries", () => {
-        // Simulate quota failure on the first write of workspaceGraphConfigs.
+    it("migrates a workspace again on the next startup when its write fails", () => {
+        // Keep km/h as the current unit, so a second conversion changes the values.
+        useSettingsStore(pinia).userSettings.speedInMetersPerSecond = false;
 
+        // Simulate a quota failure: ignore each write of workspaceGraphConfigs.
         const originalSet = PrefStorage.prototype.set;
-        const spy = vi.spyOn(PrefStorage.prototype, "set").mockImplementation(function (
+        vi.spyOn(PrefStorage.prototype, "set").mockImplementation(function (
             this: InstanceType<typeof PrefStorage>,
             key: string,
             value: unknown,
         ) {
             if (key === "workspaceGraphConfigs") {
-                return; // simulate quota failure: swallow the write
+                return;
             }
             return originalSet.call(this, key, value);
         });
-
         teardown = bootstrapViewer();
+        teardown!();
+        vi.restoreAllMocks();
 
-        // The write failed, so the global shortcut is not set.
-        expect(localStorage.getItem("pitotBoundsMigratedV3")).toBeNull();
-        spy.mockRestore();
+        // Second startup: the write succeeds. 100 m/s is 360 km/h, and 200 m/s is 720 km/h.
+        teardown = bootstrapViewer();
+        teardown!();
+        expect(savedWorkspaces()[1].pitotBoundsMigrated).toBe(true);
+        expect(savedWorkspaces()[1].graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(360, 9);
+        expect(savedGraphConfig().graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(720, 9);
+
+        // Third startup: all records have the flag, so no value changes.
+        teardown = bootstrapViewer();
+        expect(savedWorkspaces()[1].graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(360, 9);
+        expect(savedGraphConfig().graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(720, 9);
     });
 });
