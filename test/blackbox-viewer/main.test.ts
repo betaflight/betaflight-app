@@ -346,6 +346,7 @@ describe("legacy pitot bounds migration", () => {
     afterEach(() => {
         teardown?.();
         teardown = null;
+        vi.restoreAllMocks();
         vi.useRealTimers();
         vi.unstubAllGlobals();
     });
