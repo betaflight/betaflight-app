@@ -58,7 +58,7 @@ import { defineComponent, computed, ref } from "vue";
 import type { DropdownMenuItem } from "@nuxt/ui";
 import { useConnectionStore } from "../../stores/connection";
 import { useConnectionBookmarksStore, type ConnectionBookmark } from "../../stores/connectionBookmarks";
-import DeviceHandler from "../../js/device_handler";
+import Discovery from "../../js/discovery";
 import { getPlatformOptions } from "../../js/platform";
 import { useDevicesStore, type DeviceEntry, type DeviceType } from "../../stores/devices";
 import {
@@ -139,14 +139,14 @@ function buildPermissionItems() {
         items.push({
             label: i18n.getMessage("portsSelectPermission"),
             icon: "i-lucide-plug-zap",
-            onSelect: () => DeviceHandler.requestDevicePermission("serial"),
+            onSelect: () => Discovery.requestDevicePermission("serial"),
         });
     }
     if (getPlatformOptions().bluetooth) {
         items.push({
             label: i18n.getMessage("portsSelectPermissionBluetooth"),
             icon: "i-lucide-bluetooth",
-            onSelect: () => DeviceHandler.requestDevicePermission("bluetooth"),
+            onSelect: () => Discovery.requestDevicePermission("bluetooth"),
         });
     }
     return items;
@@ -290,7 +290,7 @@ export default defineComponent({
             }
 
             if (!devicesStore.selected) {
-                DeviceHandler.selectActivePort();
+                Discovery.selectActivePort();
                 if (devicesStore.selected) {
                     connectDisconnect();
                     return;
@@ -301,7 +301,7 @@ export default defineComponent({
                     openConnectDialog("manual");
                     return;
                 }
-                await DeviceHandler.requestDevicePermission("serial");
+                await Discovery.requestDevicePermission("serial");
                 if (devicesStore.selected) {
                     connectDisconnect();
                 }

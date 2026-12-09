@@ -167,7 +167,7 @@ import { get as getStorage, set as setStorage } from "../../js/SessionStorage";
 import BuildApi from "../../js/BuildApi";
 import { hasCustomDefaultsArea } from "../../js/ConfigInserter";
 import { getTracking } from "../../js/Analytics";
-import DeviceHandler from "../../js/device_handler";
+import Discovery from "../../js/discovery";
 import { getPlatformOptions } from "../../js/platform";
 import { useDevicesStore } from "../../stores/devices";
 import { gui_log } from "../../js/gui_log";
@@ -1407,7 +1407,7 @@ export default defineComponent({
 
         // DFU permission request — moved here from the global ConnectButton dropdown
         const showDfuButton = getPlatformOptions().usb;
-        const handleRequestDfuPermission = () => DeviceHandler.requestDevicePermission("usb");
+        const handleRequestDfuPermission = () => Discovery.requestDevicePermission("usb");
 
         // Click event handlers for buttons
         const handleExitDfu = async () => {

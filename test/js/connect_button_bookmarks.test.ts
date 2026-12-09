@@ -9,8 +9,8 @@ import { effectScope, type Ref } from "vue";
 // then what the connection session opens — see connection_session.test.ts.
 // ---------------------------------------------------------------------------
 
-const { DeviceHandler, connectDisconnect, expertMode, networkOnly } = vi.hoisted(() => ({
-    DeviceHandler: {
+const { Discovery, connectDisconnect, expertMode, networkOnly } = vi.hoisted(() => ({
+    Discovery: {
         selectActivePort: vi.fn(),
         requestDevicePermission: vi.fn(),
     },
@@ -19,7 +19,7 @@ const { DeviceHandler, connectDisconnect, expertMode, networkOnly } = vi.hoisted
     networkOnly: { enabled: false },
 }));
 
-vi.mock("../../src/js/device_handler", () => ({ __esModule: true, default: DeviceHandler }));
+vi.mock("../../src/js/discovery", () => ({ __esModule: true, default: Discovery }));
 vi.mock("../../src/js/platform", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/platform")>()),
     getPlatformOptions: () => ({ serial: false, bluetooth: false, usb: false, tcp: false }),
@@ -72,8 +72,8 @@ beforeEach(() => {
     connectDisconnect.mockClear();
     expertMode.enabled = true;
     networkOnly.enabled = false;
-    DeviceHandler.selectActivePort.mockReset();
-    DeviceHandler.requestDevicePermission.mockReset();
+    Discovery.selectActivePort.mockReset();
+    Discovery.requestDevicePermission.mockReset();
     // The device store's real manual-mode gate: the network-only browser, or the development
     // option behind expert mode.
     useDevicesStore().$patch({ showManualMode: true, selected: null, portOverride: "" });
@@ -162,7 +162,7 @@ describe("connecting to a bookmark from the dropdown", () => {
 
         expect(api.dialogOpen.value).toBe(true);
         expect(api.dialogMode.value).toBe("manual");
-        expect(DeviceHandler.requestDevicePermission).not.toHaveBeenCalled();
+        expect(Discovery.requestDevicePermission).not.toHaveBeenCalled();
         expect(connectDisconnect).not.toHaveBeenCalled();
     });
 });

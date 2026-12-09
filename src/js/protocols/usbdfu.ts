@@ -317,14 +317,6 @@ export class UsbDfuProtocol extends EventTarget {
         });
     }
 
-    /** The device list that the open device is in. */
-    readonly connectionType = "usb";
-
-    /** Path of the open device (as getDevices() lists it), or null when none is open. */
-    get connectionId(): string | null {
-        return this.transport.connectionId;
-    }
-
     getDevices(): Promise<DfuPort[]> {
         return this.transport.getDevices();
     }
@@ -444,6 +436,11 @@ export class UsbDfuProtocol extends EventTarget {
         this.transport
             .open(this.connectedDevice!)
             .then(() => {
+                // Discovery keeps the selection on the open device through the lease. The lease
+                // ends before the device closes (cleanup()), so nothing clears this.
+                if (this.options?.lease) {
+                    this.options.lease.linkAddress = { type: "usb", id: this.connectedDevice!.path };
+                }
                 void this.claimInterface(0);
             })
             .catch((error: unknown) => {

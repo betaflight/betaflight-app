@@ -52,7 +52,7 @@
  * (registerLeaseLink()); this module does not import it.
  */
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from "vue";
-import type { ConnectableAddress } from "./device_address";
+import type { ConnectableAddress, ResolvedAddress } from "./device_address";
 import type { WebSerialPort } from "./protocols/WebSerial";
 import type { SerialConnectOptions } from "./serial";
 
@@ -83,6 +83,13 @@ export interface Lease {
     readonly flash: boolean;
     /** True after release(). A released lease cannot be used again. */
     readonly released: boolean;
+    /**
+     * The address of the link that the lease has open, or null. Not reactive: Discovery reads it
+     * imperatively to keep the selection on the device. connect() sets it when the open does not
+     * fail and disconnect() clears it. The DFU flash, which opens no serial link, sets it itself.
+     * Discovery reads it on the operation lease only; for a session it reads connectedTo.
+     */
+    linkAddress: ResolvedAddress | null;
     /** Ends the lease, and the child lease that it has. Calling it again does nothing. */
     release(): void;
     /**
@@ -150,6 +157,7 @@ interface LeaseHost {
 class OwnedLease implements Lease {
     private _released = false;
     readonly children = new Set<OwnedLease>();
+    linkAddress: ResolvedAddress | null = null;
 
     constructor(
         readonly owner: string,
@@ -186,10 +194,15 @@ class OwnedLease implements Lease {
             callback?.(false);
             return false;
         }
-        return link().connect(address, options, callback);
+        const result = await link().connect(address, options, callback);
+        if (result !== false) {
+            this.linkAddress = address;
+        }
+        return result;
     }
 
     async disconnect(callback?: LinkCallback): Promise<boolean | void> {
+        this.linkAddress = null;
         if (!this.mayClose()) {
             console.warn(
                 `${LOG_HEAD} disconnect refused: the lease of "${this.owner}" ended and another lease is held`,

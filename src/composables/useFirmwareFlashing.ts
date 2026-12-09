@@ -27,7 +27,7 @@ import { getTracking } from "../js/Analytics";
 import read_hex_file from "../js/workers/hex_parser";
 import STM32 from "../js/protocols/webstm32";
 import ESP32 from "../js/protocols/esp32";
-import DeviceHandler from "../js/device_handler";
+import Discovery from "../js/discovery";
 import { getDfuProtocol } from "../js/platform";
 import type { Lease } from "../js/connection_manager";
 import type { ParsedHex } from "../js/workers/hex_parser";
@@ -426,7 +426,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
                 filename: filename || null,
             });
             void getDfuProtocol().connect(selection.id, firmware, flashing_options);
-        } else if (selection?.type === "serial" && DeviceHandler.isListedDevice(selection)) {
+        } else if (selection?.type === "serial" && Discovery.isListedDevice(selection)) {
             if (noRebootSequence) {
                 flashing_options.no_reboot = true;
             } else {

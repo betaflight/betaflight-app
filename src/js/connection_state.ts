@@ -24,11 +24,11 @@
  *
  * Tracks the current lifecycle PHASE plus the operational flags the session reads (linkOpen,
  * intentionalDisconnect, the attempt's origin). Read by the serial and reboot paths —
- * connection_session, serial_backend, device_handler. FLASHING is not stored: the state shows it
+ * connection_session, serial_backend, discovery. FLASHING is not stored: the state shows it
  * while the flash lease of the connection manager is held. The UI reads the connection store's
  * connectionValid, not this. State lives in Vue `ref`s, so a `computed` over a getter would track
  * it if a consumer ever needs that. Leaf module: at runtime it imports only `vue` (no Pinia, no
- * serial_backend or connection_session; the device_handler import is type-only), so the
+ * serial_backend or connection_session; the discovery import is type-only), so the
  * serial/port layer can import it without a cycle or an active-pinia requirement. The app instance
  * is in the Pinia store src/stores/connectionInstances.ts (getConnectionState()).
  *
@@ -40,7 +40,7 @@
  */
 import { ref } from "vue";
 import type { ConnectionManager } from "./connection_manager";
-import type { DeviceDescriptor } from "./device_handler";
+import type { DeviceDescriptor } from "./discovery";
 import type { ResolvedAddress } from "./device_address";
 
 /** Lifecycle phases (read-model values). */

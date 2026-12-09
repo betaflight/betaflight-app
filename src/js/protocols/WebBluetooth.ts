@@ -228,7 +228,7 @@ class WebBluetooth extends SerialTransport {
         return {
             path: `bluetooth_${device.id}`,
             // A device may advertise no name. Fall back to its id, as CapacitorBle falls back to
-            // the address, so the picker shows something and device_handler can match on it.
+            // the address, so the picker shows something and discovery can match on it.
             displayName: device.name || device.id,
             vendorId: "unknown",
             productId: device.id,

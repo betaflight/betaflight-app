@@ -38,7 +38,7 @@ const { handler, serialConnect, guiLog, capabilitiesOf } = vi.hoisted(() => {
     };
 });
 
-vi.mock("../../src/js/device_handler", () => ({ default: handler }));
+vi.mock("../../src/js/discovery", () => ({ default: handler }));
 vi.mock("../../src/js/serial", async () => {
     const serial = {
         connect: serialConnect,

@@ -4,6 +4,8 @@ const { dfu } = vi.hoisted(() => ({
     dfu: {
         requestPermission: vi.fn(),
         dispatchEvent: vi.fn(),
+        // The serial facade subscribes to the device events of the DFU protocol.
+        addEventListener: vi.fn(),
         transport: undefined as { emitsAddedDeviceOnPermissionGrant?: boolean } | undefined,
     },
 }));
