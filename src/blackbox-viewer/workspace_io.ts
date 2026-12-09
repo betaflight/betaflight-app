@@ -255,12 +255,11 @@ export async function loadWorkspaces(
         if (chartUnits) {
             const configs = (workspaces as WorkspaceList).map((workspace) => workspace?.graphConfig);
 
-            // Files older than v3 hold pitot[0] bounds in m/s while chartUnits records the units
-            // of every other field. Convert them to the recorded units first, so the rescale below
-            // keeps the raw range they stood for.
+            // Files older than version 3 keep pitot[0] bounds in m/s. Convert them to the recorded units first.
+            // The rescale below then keeps the raw range of these bounds.
             const fileVersion = isVersioned ? (tmp.version as number) : 1;
-            if (fileVersion < 3 && fileUnits.speedUnits !== 1) {
-                rescaleGraphBounds(configs, { ...fileUnits, speedUnits: 1 }, fileUnits, PITOT_ONLY);
+            if (fileVersion < PITOT_IN_CHART_UNITS_VERSION) {
+                migrateLegacyPitotBounds(configs, fileUnits);
             }
 
             rescaleGraphBounds(configs, fileUnits, chartUnits());
