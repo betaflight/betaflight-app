@@ -69,16 +69,15 @@ export class DFUAuthRequiredError extends Error {
     }
 }
 
-/** A DFU-capable USB device as the transports list it (`createPort()`). */
+/**
+ * A DFU-capable USB device as the transports list it (`createPort()`). It holds no device
+ * handle: `open()` finds the device by its path.
+ */
 export interface DfuPort {
     path: string;
     displayName: string;
     vendorId?: number;
     productId?: number;
-    manufacturerName?: string;
-    productName?: string;
-    /** The transport's own device handle (a WebUSB `USBDevice`, or the native Android device info). */
-    port?: unknown;
 }
 
 /** Setup packet of a DFU class control transfer. */
@@ -116,9 +115,8 @@ export interface DfuTransport extends EventTarget {
     getDevices(): Promise<DfuPort[]>;
     requestPermission(): Promise<DfuPort | null>;
     waitForDfuDevice(timeout: number, interval: number): Promise<DfuPort | null>;
-    /** Path of the open device (as getDevices() lists it), or null when none is open. */
-    readonly connectionId: string | null;
-    open(devicePort: DfuPort): Promise<void>;
+    /** Opens the first device with this path in a fresh enumeration. Rejects when no device has the path. */
+    open(path: string): Promise<void>;
     close(): Promise<void>;
     claimInterface(interfaceNumber: number): Promise<void>;
     /** SET_INTERFACE: selects the memory of a DfuSe device with one alternate setting per memory. */
@@ -243,7 +241,7 @@ export class UsbDfuProtocol extends EventTarget {
     options?: DfuFlashOptions;
     progressWeights?: ProgressWeights;
     upload_time_start?: number;
-    connectedDevice?: DfuPort;
+    connectedPath?: string;
 
     readonly request = {
         DETACH: 0x00, // OUT, Requests the device to leave DFU mode and enter the application.
@@ -420,7 +418,7 @@ export class UsbDfuProtocol extends EventTarget {
             return;
         }
 
-        this.connectedDevice = deviceFound;
+        this.connectedPath = deviceFound.path;
         return this.openDevice();
     }
 
@@ -434,12 +432,12 @@ export class UsbDfuProtocol extends EventTarget {
 
     openDevice(): void {
         this.transport
-            .open(this.connectedDevice!)
+            .open(this.connectedPath!)
             .then(() => {
                 // Discovery keeps the selection on the open device through the lease. The lease
                 // ends before the device closes (cleanup()), so nothing clears this.
                 if (this.options?.lease) {
-                    this.options.lease.linkAddress = { type: "usb", id: this.connectedDevice!.path };
+                    this.options.lease.linkAddress = { type: "usb", id: this.connectedPath! };
                 }
                 void this.claimInterface(0);
             })

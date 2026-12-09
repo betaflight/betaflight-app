@@ -84,7 +84,6 @@ export interface WebBluetoothPort {
     displayName: string;
     vendorId: "unknown";
     productId: string;
-    port: BleDevice;
 }
 
 type SendCallback = (result: { error: unknown; bytesSent: number }) => void;
@@ -116,7 +115,11 @@ class WebBluetooth extends SerialTransport {
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
     lastWrite: null;
-    devices: WebBluetoothPort[];
+    /**
+     * The listed devices, by path. Only this transport reads the handles: getDevices() and the
+     * events give new entries without them.
+     */
+    private readonly handles = new Map<string, BleDevice>();
     device: BleDevice | null;
     logHead: string;
     bluetooth: BluetoothApi | undefined;
@@ -141,7 +144,6 @@ class WebBluetooth extends SerialTransport {
         this.connectionInfo = null;
         this.lastWrite = null;
 
-        this.devices = [];
         this.device = null;
 
         this.logHead = "[BLUETOOTH]";
@@ -171,42 +173,34 @@ class WebBluetooth extends SerialTransport {
         this.bluetooth.addEventListener("gattserverdisconnected", (e) =>
             this.handleRemovedDevice(e.target as BleDevice),
         );
-
-        this._bootstrap();
-    }
-
-    // Kept out of the constructor body, which must not start async work (Sonar S7059).
-    private _bootstrap(): void {
-        // loadDevices() catches and logs its own failures.
-        void this.loadDevices();
     }
 
     handleNewDevice(device: BleDevice): WebBluetoothPort {
         const added = this.createPort(device);
-        this.devices.push(added);
+        this.handles.set(added.path, device);
         this.dispatchEvent(new CustomEvent<WebBluetoothPort>("addedDevice", { detail: added }));
 
         return added;
     }
 
     handleRemovedDevice(device: BleDevice): void {
-        const removed = this.devices.find((port) => port.port === device);
+        const removed = this.createPort(device);
 
-        // The list does not hold this device. Both `disconnect` and `gattserverdisconnected`
+        // The map does not hold this device. Both `disconnect` and `gattserverdisconnected`
         // can report the same device, so the second event finds nothing. There is no device to
         // report.
-        if (!removed) {
+        if (this.handles.get(removed.path) !== device) {
             return;
         }
 
-        this.devices = this.devices.filter((port) => port.port !== device);
+        this.handles.delete(removed.path);
         this.dispatchEvent(new CustomEvent<WebBluetoothPort>("removedDevice", { detail: removed }));
     }
 
     // Unsolicited disconnect (the device's gattserverdisconnected/disconnect event). Tear the
     // connection down so the session returns to the landing tab. The guard skips the
     // re-entrant event our own gatt.disconnect() triggers. The device is intentionally NOT
-    // removed from the list — BLE links drop transiently (reboot/boot bounce) and the paired
+    // removed from the map — BLE links drop transiently (reboot/boot bounce) and the paired
     // device can be reconnected by path, so removing it would only force needless re-discovery.
     handleDisconnect(): void {
         if (this.closeRequested) {
@@ -218,8 +212,8 @@ class WebBluetooth extends SerialTransport {
 
     // Derive a stable path from the Web Bluetooth device.id. That id is the
     // browser's persistent per-device identifier, so the SAME device always
-    // yields the SAME path across loadDevices()/refreshes — surviving an FC
-    // reboot that rebuilds the device list. A bare counter (the old behaviour)
+    // yields the SAME path each time getDevices() builds the entries — surviving an FC
+    // reboot that lists the devices again. A bare counter (the old behaviour)
     // was an ordinal reassigned/reset on every rebuild, so a pinned path could
     // silently re-map to a different device. Mirrors CapacitorBle's
     // `bluetooth-${address}`; the `bluetooth` prefix keeps serial.js
@@ -232,7 +226,6 @@ class WebBluetooth extends SerialTransport {
             displayName: device.name || device.id,
             vendorId: "unknown",
             productId: device.id,
-            port: device,
         };
     }
 
@@ -267,22 +260,8 @@ class WebBluetooth extends SerialTransport {
         return false;
     }
 
-    async loadDevices(): Promise<void> {
-        try {
-            const ports = await this.getDevices();
-
-            // getDevices() returns the already-built port wrappers, so rebuild from
-            // each wrapper's underlying Web Bluetooth device (port.port). Because the
-            // path is derived from device.id, re-running loadDevices() is idempotent:
-            // the same device keeps the same path across refreshes.
-            this.devices = ports.map((wrapper) => this.createPort(wrapper.port));
-        } catch (error) {
-            console.error(`${this.logHead} Failed to load devices:`, error);
-        }
-    }
-
-    async requestPermissionDevice(): Promise<WebBluetoothPort | null | undefined> {
-        let newPermissionPort: WebBluetoothPort | null | undefined = null;
+    async requestPermissionDevice(): Promise<WebBluetoothPort | null> {
+        let newPermissionPort: WebBluetoothPort | null = null;
 
         const uuids: string[] = [];
         bluetoothDevices.forEach((device) => {
@@ -294,8 +273,9 @@ class WebBluetooth extends SerialTransport {
         try {
             // Without Web Bluetooth this throws, and the catch below reports it.
             const userSelectedPort = await this.bluetooth!.requestDevice(options);
-            newPermissionPort = this.devices.find((port) => port.port === userSelectedPort);
-            newPermissionPort ??= this.handleNewDevice(userSelectedPort);
+            const listed = this.createPort(userSelectedPort);
+            newPermissionPort =
+                this.handles.get(listed.path) === userSelectedPort ? listed : this.handleNewDevice(userSelectedPort);
             console.info(`${this.logHead} User selected Bluetooth device from permissions:`, newPermissionPort.path);
         } catch (error) {
             console.error(`${this.logHead} User didn't select any Bluetooth device when requesting permission:`, error);
@@ -304,7 +284,8 @@ class WebBluetooth extends SerialTransport {
     }
 
     async getDevices(): Promise<WebBluetoothPort[]> /* NOSONAR: implements the async SerialProtocol interface */ {
-        return this.devices;
+        // The path comes from device.id, so a new entry for a device has the same path each time.
+        return [...this.handles.values()].map((device) => this.createPort(device));
     }
 
     getAvailability(): void {
@@ -334,7 +315,7 @@ class WebBluetooth extends SerialTransport {
         this.closeRequested = false;
 
         // An unknown path throws here, and serial.connect() logs the rejection.
-        const device = this.devices.find((listed) => listed.path === path)!.port;
+        const device = this.handles.get(path)!;
         this.device = device;
 
         console.log(`${this.logHead} Opening connection with ID: ${path}, Baud: ${options.baudRate}`);

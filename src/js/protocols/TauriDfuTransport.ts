@@ -35,9 +35,14 @@ export interface NativeUsbDevice {
     manufacturerName: string | null;
 }
 
-/** A DFU device as this transport lists it: the port is the native device info. */
-export interface TauriDfuPort extends DfuPort {
+/** A DFU device from a fresh enumeration, with its native device info. getDevices() removes `port`. */
+interface TauriDfuPort extends DfuPort {
     port: NativeUsbDevice;
+}
+
+/** The listed entry of a device, without its native device info. */
+function toEntry({ path, displayName, vendorId, productId }: TauriDfuPort): DfuPort {
+    return { path, displayName, vendorId, productId };
 }
 
 /** How dfu.rs serialises a failed command. */
@@ -86,19 +91,16 @@ function toError(error: unknown): Error {
  * Events: "addedDevice", "removedDevice"
  */
 class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
-    ports: TauriDfuPort[];
+    /** Path → native deviceName of the devices the poll saw last. Only the poll diff uses it. */
+    private readonly handles = new Map<string, string>();
     currentDeviceName: string | null;
-    /** Path of the open device (as getDevices() lists it), or null when none is open. */
-    connectionId: string | null;
     deviceMonitorInterval: ReturnType<typeof setInterval> | null;
     deviceCheckInFlight: boolean;
 
     constructor() {
         super();
         this.logHead = "[TAURI DFU]";
-        this.ports = [];
         this.currentDeviceName = null;
-        this.connectionId = null;
         this.deviceMonitorInterval = null;
         this.deviceCheckInFlight = false;
 
@@ -130,8 +132,6 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
             displayName: `Betaflight ${device.productName || "DFU Device"}`,
             vendorId: device.vendorId,
             productId: device.productId,
-            manufacturerName: device.manufacturerName ?? undefined,
-            productName: device.productName ?? undefined,
             port: device,
         };
     }
@@ -148,7 +148,8 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         return devices.filter((device) => this._matchesFilter(device)).map((device) => this.createPort(device));
     }
 
-    async getDevices(): Promise<TauriDfuPort[]> {
+    /** Like _listPorts(), but logs a failed enumeration and returns no devices. */
+    private async _listPortsOrNone(): Promise<TauriDfuPort[]> {
         try {
             return await this._listPorts();
         } catch (error) {
@@ -157,22 +158,26 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         }
     }
 
+    async getDevices(): Promise<DfuPort[]> {
+        return (await this._listPortsOrNone()).map(toEntry);
+    }
+
     /** No prompt to show: hands back the first connected DFU device, if any. */
-    async requestPermission(): Promise<TauriDfuPort | null> {
-        const ports = await this.getDevices();
-        const port = ports[0];
+    async requestPermission(): Promise<DfuPort | null> {
+        const [port] = await this._listPortsOrNone();
         if (!port) {
             console.log(`${this.logHead} No DFU device connected`);
             return null;
         }
-        if (!this.ports.some((known) => known.path === port.path)) {
-            this.ports.push(port);
-            this.dispatchEvent(new CustomEvent("addedDevice", { detail: port }));
+        const entry = toEntry(port);
+        if (!this.handles.has(port.path)) {
+            this.handles.set(port.path, port.port.deviceName);
+            this.dispatchEvent(new CustomEvent("addedDevice", { detail: entry }));
         }
-        return port;
+        return entry;
     }
 
-    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<TauriDfuPort | null> {
+    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<DfuPort | null> {
         const start = Date.now();
 
         // Snapshot already-connected DFU devices by count so only a newly
@@ -238,34 +243,56 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         // its usb_<serial> path when it re-enumerates between polls, but not its address, and
         // the native handle opened on the old address is dead. Report it as removed and added,
         // as WebUSB's disconnect and connect events would.
-        const samePort = (a: TauriDfuPort, b: TauriDfuPort) =>
-            a.path === b.path && a.port.deviceName === b.port.deviceName;
-        const removedPorts = this.ports.filter((old) => !currentPorts.some((port) => samePort(port, old)));
-        const addedPorts = currentPorts.filter((port) => !this.ports.some((old) => samePort(old, port)));
-        this.ports = currentPorts;
-
-        for (const removed of removedPorts) {
-            if (removed.port.deviceName === this.currentDeviceName) {
-                this.currentDeviceName = null;
-                this.connectionId = null;
-                this._invalidateDescriptorCache();
+        // Copy the old map before the refresh replaces its contents.
+        const previous = new Map(this.handles);
+        this.handles.clear();
+        for (const port of currentPorts) {
+            if (!this.handles.has(port.path)) {
+                this.handles.set(port.path, port.port.deviceName);
             }
-            this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
+        }
+        const addedPorts = currentPorts.filter((port) => {
+            const isNew = previous.get(port.path) !== port.port.deviceName;
+            // Only the first device with a path is in the map. Do not announce the path twice.
+            return isNew && this.handles.get(port.path) === port.port.deviceName;
+        });
+
+        // Forget the open device when it left the bus, before the removal events (as WebUSB does).
+        // Check the full enumeration, not the map: the map keeps one device per path, so a board
+        // that shares a path with the open device can hide it, or hide that it is gone.
+        if (this.currentDeviceName && !currentPorts.some((port) => port.port.deviceName === this.currentDeviceName)) {
+            this.currentDeviceName = null;
+            this._invalidateDescriptorCache();
+        }
+
+        for (const [path, deviceName] of previous) {
+            if (this.handles.get(path) === deviceName) {
+                continue;
+            }
+            // The map keeps only the deviceName, so the removal event gives only the path.
+            this.dispatchEvent(new CustomEvent("removedDevice", { detail: { path } }));
         }
         for (const added of addedPorts) {
-            this.dispatchEvent(new CustomEvent("addedDevice", { detail: added }));
+            this.dispatchEvent(new CustomEvent("addedDevice", { detail: toEntry(added) }));
         }
     }
 
     // ===== Device Lifecycle =====
 
-    /** Opens one of this transport's own ports, whose `port` is the native device info. */
-    async open(devicePort: TauriDfuPort): Promise<void> {
+    /**
+     * Opens the first device with this path in a fresh enumeration. Do not use the poll map: after
+     * a reboot into DFU the board keeps its path but gets a new deviceName, and the map can still
+     * hold the old one.
+     */
+    async open(path: string): Promise<void> {
+        const devicePort = (await this._listPorts()).find((port) => port.path === path);
+        if (!devicePort) {
+            throw new Error(`DFU device not found: ${path}`);
+        }
         const { deviceName } = devicePort.port;
         await this._invoke("open", { deviceName });
         this._invalidateDescriptorCache();
         this.currentDeviceName = deviceName;
-        this.connectionId = devicePort.path;
         console.log(`${this.logHead} DFU device opened: ${devicePort.displayName}`);
     }
 
@@ -296,7 +323,6 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
             console.log(`${this.logHead} DFU device closed`);
         } finally {
             this.currentDeviceName = null;
-            this.connectionId = null;
             this._invalidateDescriptorCache();
         }
     }

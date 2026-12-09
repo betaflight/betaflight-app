@@ -200,26 +200,38 @@ class Discovery {
     }
 
     /**
-     * Request permission for a device of the specified type
-     * @param {string} protocol - Type of device ('serial', 'bluetooth', 'usb')
+     * Asks the user for access to a device of a type, then lists the device and selects it. The
+     * UI and the flasher ask for permission only here, so the device list and the selection
+     * always show a granted device. webstm32.grantDfuPermission() is the one exception: Discovery
+     * gets its device from the addedDevice event.
+     * @param protocol - the type of device to ask for
+     * @returns the granted device, or null when the user cancels or the request fails. This is
+     *          the granted device also when the selection stays on another device (a connected
+     *          device or a manual target keeps it).
      */
-    async requestDevicePermission(protocol: "serial" | "bluetooth" | "usb") {
+    async requestDevicePermission(protocol: "serial" | "bluetooth" | "usb"): Promise<ListedAddress | null> {
         try {
             const port = await (protocol === "usb"
                 ? dfuProtocol.requestPermission()
-                : serial.requestPermissionDevice(useDevicesStore().showAllSerialDevices, protocol));
+                : // Discovery owns the permission requests (#5889 task 24).
+                  // eslint-disable-next-line no-restricted-properties
+                  serial.requestPermissionDevice(useDevicesStore().showAllSerialDevices, protocol));
 
-            if (port) {
-                console.log(`${this.logHead} Permission granted for ${protocol} device:`, port);
-
-                await this.updateDeviceList(protocol);
-
-                this.selectActivePort(listedAddress(protocol, port.path));
-            } else {
+            if (!port) {
                 console.log(`${this.logHead} Permission request cancelled or failed for ${protocol} device`);
+                return null;
             }
+
+            console.log(`${this.logHead} Permission granted for ${protocol} device:`, port);
+
+            await this.updateDeviceList(protocol);
+
+            const granted = listedAddress(protocol, port.path);
+            this.selectActivePort(granted);
+            return granted;
         } catch (error) {
             console.error(`${this.logHead} Error requesting permission for ${protocol} device:`, error);
+            return null;
         }
     }
 

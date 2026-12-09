@@ -207,6 +207,14 @@ export default [
                     message:
                         "Do not compare a device path with a kind name: compare the address `type` instead (#5889).",
                 },
+                {
+                    // Shares this block: flat config replaces the options of a rule, so a block of
+                    // its own would switch off the selectors above.
+                    selector:
+                        "CallExpression[callee.property.name='requestPermission'][callee.object.callee.name='getDfuProtocol']",
+                    message:
+                        "Ask for DFU permission through Discovery.requestDevicePermission('usb'), which lists and selects the granted device (#5889 task 24).",
+                },
             ],
         },
     },
@@ -229,6 +237,12 @@ export default [
                     property,
                     message: "Open and close the link through a lease of the connection manager (#5889 task 9).",
                 })),
+                {
+                    object: "serial",
+                    property: "requestPermissionDevice",
+                    message:
+                        "Ask for device permission through Discovery.requestDevicePermission(), which lists and selects the granted device (#5889 task 24).",
+                },
             ],
         },
     },

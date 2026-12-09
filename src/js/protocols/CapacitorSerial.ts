@@ -107,13 +107,12 @@ export interface CapacitorSerialOptions {
     monitorDevices?: boolean;
 }
 
-/** A port as this transport lists it; `device` is the native device info. */
+/** A port as this transport lists it. It holds no native device info. */
 export interface CapacitorSerialPort {
     path: string;
     displayName: string;
     vendorId: number;
     productId: number;
-    device: NativeSerialDevice;
 }
 
 /** The `connect` detail on success, the shape WebSerial reports; `false` on failure. */
@@ -160,8 +159,10 @@ class CapacitorSerial extends SerialTransport {
     closedWhileOpening: boolean;
     transmitting: boolean;
     connectionInfo: CapacitorSerialConnectionInfo | null;
-    ports: CapacitorSerialPort[];
-    currentDevice: CapacitorSerialPort | null;
+    /** The native device info of each listed device, by path. */
+    private readonly handles = new Map<string, NativeSerialDevice>();
+    /** The native device info of the connected device. */
+    currentDevice: NativeSerialDevice | null;
     /**
      * Settles once the native listeners are registered, and rejects if that failed.
      * connect() awaits it, so a transport that cannot hear the device never reports a
@@ -182,7 +183,6 @@ class CapacitorSerial extends SerialTransport {
         this.transmitting = false;
         this.connectionInfo = null;
 
-        this.ports = [];
         this.currentDevice = null;
         this._listening = null;
 
@@ -263,12 +263,17 @@ class CapacitorSerial extends SerialTransport {
         this.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
     }
 
+    /**
+     * Stores the native device info. Returns the new entry, or undefined when the device
+     * is already listed. A listed device gets no second addedDevice event.
+     */
     handleDeviceAttached(device: NativeSerialDevice): CapacitorSerialPort | undefined {
         const added = this.createPort(device);
-        if (this.ports.some((port) => port.path === added.path)) {
+        const listed = this.handles.has(added.path);
+        this.handles.set(added.path, device);
+        if (listed) {
             return;
         }
-        this.ports.push(added);
         this.dispatchEvent(new CustomEvent<CapacitorSerialPort>("addedDevice", { detail: added }));
         console.log(`${logHead} Device attached:`, added.path);
         return added;
@@ -276,11 +281,13 @@ class CapacitorSerial extends SerialTransport {
 
     handleDeviceDetached(device: NativeSerialDevice): void {
         const deviceKey = this.getDeviceKey(device);
-        const removed = this.ports.find((port) => port.path === deviceKey);
+        const known = this.handles.get(deviceKey);
 
-        if (removed) {
+        if (known) {
+            const removed = this.createPort(known);
             // Check if this was the currently connected device
-            const wasConnected = this.connected && this.currentDevice?.path === deviceKey;
+            const wasConnected =
+                this.connected && this.currentDevice !== null && this.getDeviceKey(this.currentDevice) === deviceKey;
 
             if (wasConnected) {
                 console.warn(`${logHead} Currently connected device detached, cleaning up connection state`);
@@ -293,8 +300,8 @@ class CapacitorSerial extends SerialTransport {
                 this.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
             }
 
-            // Remove from ports list
-            this.ports = this.ports.filter((port) => port.path !== deviceKey);
+            // Remove the native device info
+            this.handles.delete(deviceKey);
             this.dispatchEvent(new CustomEvent<CapacitorSerialPort>("removedDevice", { detail: removed }));
             console.log(`${logHead} Device detached:`, removed.path);
         }
@@ -309,7 +316,6 @@ class CapacitorSerial extends SerialTransport {
             displayName: displayName,
             vendorId: device.vendorId,
             productId: device.productId,
-            device: device,
         };
     }
 
@@ -333,16 +339,20 @@ class CapacitorSerial extends SerialTransport {
     async loadDevices(): Promise<void> {
         try {
             const result = await nativeSerial().getDevices();
-            this.ports = result.devices.map((device) => this.createPort(device));
-            console.log(`${logHead} Loaded ${this.ports.length} devices`);
+            this.handles.clear();
+            for (const device of result.devices) {
+                this.handles.set(this.getDeviceKey(device), device);
+            }
+            console.log(`${logHead} Loaded ${this.handles.size} devices`);
         } catch (error) {
             console.error(`${logHead} Error loading devices:`, error);
-            this.ports = [];
+            this.handles.clear();
         }
     }
 
-    async requestPermissionDevice(): Promise<CapacitorSerialPort | null | undefined> {
-        let newPermissionPort: CapacitorSerialPort | null | undefined = null;
+    /** Returns the entry of the granted device, also when the device is already listed. */
+    async requestPermissionDevice(): Promise<CapacitorSerialPort | null> {
+        let newPermissionPort: CapacitorSerialPort | null = null;
 
         try {
             console.log(`${logHead} Requesting USB permissions...`);
@@ -351,8 +361,10 @@ class CapacitorSerial extends SerialTransport {
                 console.log(`${logHead} No device selected or permission denied`);
                 return null;
             }
-            newPermissionPort = this.handleDeviceAttached(userSelectedPort.devices[0]);
-            console.log(`${logHead} Permission granted for ${newPermissionPort?.path}`);
+            const granted = userSelectedPort.devices[0];
+            this.handleDeviceAttached(granted);
+            newPermissionPort = this.createPort(granted);
+            console.log(`${logHead} Permission granted for ${newPermissionPort.path}`);
         } catch (error) {
             console.error(`${logHead} Error requesting permission:`, error);
             return null;
@@ -362,7 +374,7 @@ class CapacitorSerial extends SerialTransport {
 
     async getDevices(): Promise<CapacitorSerialPort[]> {
         await this.loadDevices();
-        return this.ports;
+        return Array.from(this.handles.values(), (device) => this.createPort(device));
     }
 
     async connect(path: string, options?: SerialConnectOptions): Promise<boolean> {
@@ -382,11 +394,11 @@ class CapacitorSerial extends SerialTransport {
         try {
             await this._listening;
 
-            let device = this.ports.find((port) => port.path === path);
+            let device = this.handles.get(path);
             if (!device) {
                 // An instance that does not monitor devices lists them only when asked.
                 await this.loadDevices();
-                device = this.ports.find((port) => port.path === path);
+                device = this.handles.get(path);
             }
             if (!device) {
                 console.error(`${logHead} Device not found:`, path);
@@ -396,7 +408,7 @@ class CapacitorSerial extends SerialTransport {
 
             // Use the native deviceId directly from the device object
             // The deviceId from usb-serial-for-android is in format "vendorId:productId:deviceNum"
-            const deviceId = device.device.deviceId;
+            const deviceId = device.deviceId;
 
             console.log(`${logHead} Connecting to device:`, deviceId, "at", baudRate, "baud");
 

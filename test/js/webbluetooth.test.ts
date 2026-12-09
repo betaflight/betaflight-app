@@ -33,7 +33,7 @@ import type { BluetoothDeviceProfile } from "../../src/js/protocols/devices";
 // refresh. The stable identifier is the Web Bluetooth `device.id`. These tests
 // prove:
 //   (a) the same device.id yields the same path across repeated createPort and
-//       across loadDevices() rebuilds (stability — the core bug),
+//       getDevices() calls (stability — the core bug),
 //   (b) two different device.ids get distinct paths,
 //   (c) the path still starts with "bluetooth" and selectProtocol routes it to
 //       the BLE protocol,
@@ -126,28 +126,20 @@ describe("WebBluetooth stable device identity", () => {
 
         expect(first.path).toBe("bluetooth_dev-aaaa");
         expect(second.path).toBe(first.path);
-        expect(first.port).toBe(device);
     });
 
-    it("(a) keeps the same path across loadDevices() rebuilds for the same device", async () => {
+    it("(a) keeps the same path across getDevices() calls for the same device", async () => {
         const WebBluetooth = await loadWebBluetooth();
         const bt = new WebBluetooth();
 
-        const device = makeFakeDevice("dev-stable");
-        // Seed the list as if the device had been discovered/paired.
-        bt.devices = [bt.createPort(device)];
-        const pathAfterFirst = bt.devices[0].path;
+        // Seed the map as if the device had been discovered/paired.
+        bt.handleNewDevice(makeFakeDevice("dev-stable"));
 
-        // Simulate an FC-reboot refresh that rebuilds the device list.
-        await bt.loadDevices();
-        const pathAfterSecond = bt.devices[0].path;
+        const first = await bt.getDevices();
+        const second = await bt.getDevices();
 
-        await bt.loadDevices();
-        const pathAfterThird = bt.devices[0].path;
-
-        expect(pathAfterSecond).toBe(pathAfterFirst);
-        expect(pathAfterThird).toBe(pathAfterFirst);
-        expect(bt.devices[0].port).toBe(device);
+        expect(first.map((device) => device.path)).toEqual(["bluetooth_dev-stable"]);
+        expect(second.map((device) => device.path)).toEqual(["bluetooth_dev-stable"]);
     });
 
     it("(b) assigns distinct paths to two different device.ids", async () => {
@@ -188,9 +180,8 @@ describe("WebBluetooth stable device identity", () => {
 
         const deviceA = makeFakeDevice("dev-a");
         const deviceB = makeFakeDevice("dev-b");
-        bt.devices = [bt.createPort(deviceA), bt.createPort(deviceB)];
-        const pathA = bt.devices[0].path;
-        const pathB = bt.devices[1].path;
+        const pathA = bt.handleNewDevice(deviceA).path;
+        const pathB = bt.handleNewDevice(deviceB).path;
 
         const removed: (string | undefined)[] = [];
         bt.addEventListener("removedDevice", (e) => removed.push(detail<{ path: string } | undefined>(e)?.path));
@@ -200,7 +191,7 @@ describe("WebBluetooth stable device identity", () => {
         expect(removed).toEqual([pathA]);
         expect(removed).not.toContain(pathB);
         // B survives with its own stable path.
-        expect(bt.devices.map((p) => p.path)).toEqual([pathB]);
+        expect((await bt.getDevices()).map((p) => p.path)).toEqual([pathB]);
     });
 
     it("(d) connect() resolves the right device by the stable path and sets connectionId to it", async () => {
@@ -209,8 +200,8 @@ describe("WebBluetooth stable device identity", () => {
 
         const deviceA = makeFakeDevice("dev-a");
         const deviceB = makeFakeDevice("dev-b");
-        bt.devices = [bt.createPort(deviceA), bt.createPort(deviceB)];
-        const pathB = bt.devices[1].path;
+        bt.handleNewDevice(deviceA);
+        const pathB = bt.handleNewDevice(deviceB).path;
 
         // Stub the gatt/notification pipeline so connect() reaches the success path
         // without exercising the (unchanged) characteristic logic.
@@ -225,6 +216,74 @@ describe("WebBluetooth stable device identity", () => {
         expect(bt.device).toBe(deviceB);
         expect(bt.connectionId).toBe(pathB);
         expect(bt.connected).toBe(true);
+    });
+});
+
+describe("WebBluetooth handle map", () => {
+    it("getDevices() gives entries without the native device", async () => {
+        const WebBluetooth = await loadWebBluetooth();
+        const bt = new WebBluetooth();
+        bt.handleNewDevice(makeFakeDevice("dev-a", "Speedybee"));
+
+        expect(await bt.getDevices()).toEqual([
+            { path: "bluetooth_dev-a", displayName: "Speedybee", vendorId: "unknown", productId: "dev-a" },
+        ]);
+    });
+
+    it("a change to the returned list does not change the next getDevices() result", async () => {
+        const WebBluetooth = await loadWebBluetooth();
+        const bt = new WebBluetooth();
+        // Wait for a load that the constructor starts, so that it cannot replace the list below.
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        bt.handleNewDevice(makeFakeDevice("dev-b"));
+        bt.handleNewDevice(makeFakeDevice("dev-a"));
+
+        const listed = await bt.getDevices();
+        listed.sort((x, y) => x.path.localeCompare(y.path));
+        listed[0].path = "changed";
+        listed.pop();
+
+        expect((await bt.getDevices()).map((device) => device.path)).toEqual(["bluetooth_dev-b", "bluetooth_dev-a"]);
+    });
+
+    it("sends addedDevice and removedDevice once each, with the path (regression guard)", async () => {
+        const WebBluetooth = await loadWebBluetooth();
+        const bt = new WebBluetooth();
+        const device = makeFakeDevice("dev-ev");
+        const events: string[] = [];
+        bt.addEventListener("addedDevice", (e) => events.push(`added ${detail<{ path: string }>(e).path}`));
+        bt.addEventListener("removedDevice", (e) => events.push(`removed ${detail<{ path: string }>(e).path}`));
+
+        bt.handleNewDevice(device);
+        // Both `disconnect` and `gattserverdisconnected` report the same device.
+        bt.handleRemovedDevice(device);
+        bt.handleRemovedDevice(device);
+
+        expect(events).toEqual(["added bluetooth_dev-ev", "removed bluetooth_dev-ev"]);
+    });
+
+    it("a permission grant for a listed device returns its entry and sends no addedDevice", async () => {
+        const WebBluetooth = await loadWebBluetooth();
+        const bt = new WebBluetooth();
+        const device = makeFakeDevice("dev-grant", "Speedybee");
+        bt.handleNewDevice(device);
+        const bluetooth = (
+            globalThis.navigator as unknown as { bluetooth: { requestDevice: ReturnType<typeof vi.fn> } }
+        ).bluetooth;
+        bluetooth.requestDevice.mockResolvedValue(device);
+        const added = vi.fn();
+        bt.addEventListener("addedDevice", added);
+
+        const granted = await bt.requestPermissionDevice();
+
+        expect(granted).toEqual({
+            path: "bluetooth_dev-grant",
+            displayName: "Speedybee",
+            vendorId: "unknown",
+            productId: "dev-grant",
+        });
+        expect(added).not.toHaveBeenCalled();
+        expect(await bt.getDevices()).toHaveLength(1);
     });
 });
 
@@ -254,7 +313,7 @@ describe("WebBluetooth openCanceled abort contract", () => {
     it("a connect whose openCanceled was set resolves to connect:false, not connected", async () => {
         const WebBluetooth = await loadWebBluetooth();
         const bt = new WebBluetooth();
-        bt.devices = [bt.createPort(makeFakeDevice("dev-abort"))];
+        const { path } = bt.handleNewDevice(makeFakeDevice("dev-abort"));
 
         // Cancel mid-open: set openCanceled during the gatt pipeline. The GATT link
         // did not establish (canceled), so gatt.connected stays false — the
@@ -270,7 +329,7 @@ describe("WebBluetooth openCanceled abort contract", () => {
         const results: unknown[] = [];
         bt.addEventListener("connect", (e) => results.push(detail(e)));
 
-        await bt.connect(bt.devices[0].path, { baudRate: 115200 });
+        await bt.connect(path, { baudRate: 115200 });
 
         // The connected branch must NOT have been taken...
         expect(bt.connected).toBe(false);
@@ -314,7 +373,7 @@ describe("WebBluetooth notification teardown (deaf-session prevention)", () => {
         const WebBluetooth = await loadWebBluetooth();
         const bt = new WebBluetooth();
         const device = makeFakeDevice("dev-notify");
-        bt.devices = [bt.createPort(device)];
+        bt.handleNewDevice(device);
         bt.device = device;
         const characteristic = makeReadCharacteristic();
         // A partial fake: teardown only removes its listener and stops notifications.
@@ -338,7 +397,7 @@ describe("WebBluetooth listener hygiene (no leak across reconnects)", () => {
         const WebBluetooth = await loadWebBluetooth();
         const bt = new WebBluetooth();
         const device = makeFakeDevice("dev-leak");
-        bt.devices = [bt.createPort(device)];
+        bt.handleNewDevice(device);
 
         // Drive connect() to the "connected" branch (both device listeners get added).
         bt.gattConnect = vi.fn(async () => undefined);
@@ -406,7 +465,7 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
             { uuid: GAP, getCharacteristics: vi.fn(async () => []) },
             { uuid: FFE0, getCharacteristics: vi.fn(async () => characteristics) },
         ]);
-        bt.devices = [bt.createPort(device)];
+        bt.handleNewDevice(device);
         const results: unknown[] = [];
         bt.addEventListener("connect", (e) => results.push(detail(e)));
         await bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
@@ -448,8 +507,6 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
             const { bt, results } = await connectTo(characteristics);
             const device = bt.device as ReturnType<typeof makeFakeDevice>;
             await bt.disconnect();
-            // The constructor loads the browser's device list, which is empty here.
-            bt.devices = [bt.createPort(device)];
             return { bt, results, ffe1, device };
         }
 
@@ -768,7 +825,7 @@ describe("WebBluetooth fixes surfaced by the TypeScript conversion", () => {
             const WebBluetooth = await loadWebBluetooth();
             const bt = new WebBluetooth();
             const device = makeFakeDevice("dev-late");
-            bt.devices = [bt.createPort(device)];
+            bt.handleNewDevice(device);
             // The link comes up (gatt.connected stays true) but the open was cancelled meanwhile.
             bt.gattConnect = vi.fn(async () => {
                 bt.openCanceled = true;

@@ -46,7 +46,6 @@ export interface TauriSerialPort {
     displayName: string;
     vendorId: number | undefined;
     productId: number | undefined;
-    serialNumber: string | undefined;
 }
 
 /** What `connect` records for the open session; a fresh object per session (see `send`). */
@@ -247,7 +246,8 @@ class TauriSerial extends SerialTransport {
     transmitting: boolean;
     connectionInfo: TauriSerialConnectionInfo | null;
 
-    ports: TauriSerialPort[];
+    /** The known-device ports, by path, in plugin order. A refresh replaces the whole map. */
+    private handles = new Map<string, PluginPortInfo>();
 
     isNeedBatchWrite: boolean;
 
@@ -271,8 +271,6 @@ class TauriSerial extends SerialTransport {
         this.closeRequested = false;
         this.transmitting = false;
         this.connectionInfo = null;
-
-        this.ports = [];
 
         this.connect = this.connect.bind(this);
         this.disconnect = this.disconnect.bind(this);
@@ -389,36 +387,44 @@ class TauriSerial extends SerialTransport {
     private _handlePortListEvent(event: PortListEvent): void {
         switch (event?.kind) {
             case "snapshot":
-                this._reconcilePorts(this._filterToKnownDevices(this._convertPortsMapToArray(event.ports ?? {})));
+                this._reconcilePorts(this._knownPorts(event.ports ?? {}));
                 break;
-            case "added":
-                this._reconcilePorts([
-                    ...this.ports.filter((port) => port.path !== event.path),
-                    ...this._filterToKnownDevices(this._convertPortsMapToArray({ [event.path]: event.info ?? {} })),
-                ]);
+            case "added": {
+                const next = new Map(this.handles);
+                next.delete(event.path);
+                for (const [path, info] of this._knownPorts({ [event.path]: event.info ?? {} })) {
+                    next.set(path, info);
+                }
+                this._reconcilePorts(next);
                 break;
-            case "removed":
-                this._reconcilePorts(this.ports.filter((port) => port.path !== event.path));
+            }
+            case "removed": {
+                const next = new Map(this.handles);
+                next.delete(event.path);
+                this._reconcilePorts(next);
                 break;
+            }
             default:
                 console.warn(`${logHead} Unknown port list event:`, event);
         }
     }
 
     /**
-     * Diff `currentPorts` against the cached list and emit the difference.
+     * Diff `currentPorts` against the cached map by path and emit the difference.
      *
      * Kept as a diff rather than trusting each event verbatim so a duplicate
      * `added` or a `removed` for a path already gone stays silent.
-     * @param currentPorts - The known-device ports as they now stand.
+     * @param currentPorts - The known-device ports as they now stand, by path.
      */
-    private _reconcilePorts(currentPorts: TauriSerialPort[]): void {
-        const removedPorts = this.ports.filter(
-            (oldPort) => !currentPorts.some((newPort) => newPort.path === oldPort.path),
-        );
-        const addedPorts = currentPorts.filter((newPort) => !this.ports.some((old) => old.path === newPort.path));
+    private _reconcilePorts(currentPorts: Map<string, PluginPortInfo>): void {
+        const removedPorts = [...this.handles]
+            .filter(([path]) => !currentPorts.has(path))
+            .map(([path, info]) => this._toEntry(path, info));
+        const addedPorts = [...currentPorts]
+            .filter(([path]) => !this.handles.has(path))
+            .map(([path, info]) => this._toEntry(path, info));
 
-        this.ports = currentPorts;
+        this.handles = currentPorts;
 
         for (const removed of removedPorts) {
             this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
@@ -432,44 +438,49 @@ class TauriSerial extends SerialTransport {
     }
 
     /**
-     * Convert the raw portsMap from the plugin into our standardized port
-     * objects.
+     * Build a new port entry from the plugin's port record. A caller can change
+     * the entry and the map stays the same.
      */
-    private _convertPortsMapToArray(portsMap: PluginPortsMap): TauriSerialPort[] {
-        return Object.entries(portsMap).map(([path, info]) => {
-            const vendorId = parseId(info.vid);
-            const productId = parseId(info.pid);
+    private _toEntry(path: string, info: PluginPortInfo): TauriSerialPort {
+        const vendorId = parseId(info.vid);
+        const productId = parseId(info.pid);
+        return { path, displayName: this.getDisplayName(path, vendorId, productId), vendorId, productId };
+    }
 
-            return {
-                path,
-                displayName: this.getDisplayName(path, vendorId, productId),
-                vendorId,
-                productId,
-                serialNumber: info.serial_number,
-            };
-        });
+    /** New entries for the ports in the map, in plugin order. */
+    private _entries(): TauriSerialPort[] {
+        return [...this.handles].map(([path, info]) => this._toEntry(path, info));
     }
 
     /**
-     * Filter ports to only include known Betaflight-compatible devices.
+     * Keep only the ports of known Betaflight-compatible devices, by path, in
+     * plugin order.
      */
-    private _filterToKnownDevices(ports: TauriSerialPort[]): TauriSerialPort[] {
-        return ports.filter((port) => {
-            if (!port.vendorId || !port.productId) {
-                return false;
+    private _knownPorts(portsMap: PluginPortsMap): Map<string, PluginPortInfo> {
+        const known = new Map<string, PluginPortInfo>();
+        for (const [path, info] of Object.entries(portsMap)) {
+            const vendorId = parseId(info.vid);
+            const productId = parseId(info.pid);
+            if (
+                vendorId &&
+                productId &&
+                serialDevices.some((d) => d.vendorId === vendorId && d.productId === productId)
+            ) {
+                known.set(path, info);
             }
-            return serialDevices.some((d) => d.vendorId === port.vendorId && d.productId === port.productId);
-        });
+        }
+        return known;
     }
 
     async loadDevices(): Promise<TauriSerialPort[]> {
         try {
             const portsMap = await invoke<PluginPortsMap>("plugin:serialplugin|available_ports");
-            const allPorts = this._convertPortsMapToArray(portsMap);
-            this.ports = this._filterToKnownDevices(allPorts);
+            this.handles = this._knownPorts(portsMap);
 
-            console.log(`${logHead} Found ${this.ports.length} serial ports (filtered from ${allPorts.length})`);
-            return this.ports;
+            console.log(
+                `${logHead} Found ${this.handles.size} serial ports (filtered from ${Object.keys(portsMap).length})`,
+            );
+            return this._entries();
         } catch (error) {
             console.error(`${logHead} Error loading devices:`, error);
             return [];
@@ -584,7 +595,7 @@ class TauriSerial extends SerialTransport {
                 return await this._abortOpen(path);
             }
 
-            const activePort = this.ports.find((p) => p.path === path);
+            const activePort = this.handles.get(path);
             this.connected = true;
             this.connectionId = path;
             this.bitrate = baudRate;
@@ -593,9 +604,9 @@ class TauriSerial extends SerialTransport {
             this.connectionInfo = {
                 connectionId: path,
                 bitrate: this.bitrate,
-                vendorId: activePort?.vendorId,
-                productId: activePort?.productId,
-                serialNumber: activePort?.serialNumber,
+                vendorId: parseId(activePort?.vid),
+                productId: parseId(activePort?.pid),
+                serialNumber: activePort?.serial_number,
             };
 
             this.isNeedBatchWrite = this.checkIsNeedBatchWrite();
@@ -675,7 +686,7 @@ class TauriSerial extends SerialTransport {
      */
     async requestPermissionDevice(): Promise<TauriSerialPort | null> {
         await this.loadDevices();
-        const port = this.ports[0] ?? null;
+        const port = this._entries()[0] ?? null;
         if (port) {
             console.info(`${logHead} Selected port from refresh:`, port.path);
         }
@@ -907,7 +918,7 @@ class TauriSerial extends SerialTransport {
 
     async getDevices(): Promise<TauriSerialPort[]> {
         await this.loadDevices();
-        return this.ports;
+        return this._entries();
     }
 }
 

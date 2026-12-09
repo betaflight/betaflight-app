@@ -83,6 +83,12 @@ async function loadWebSerial() {
     return mod.default;
 }
 
+/** Lists the ports through getPorts(), as the browser gives them, and returns their paths in that order. */
+async function listPorts(ws: { getDevices(): Promise<{ path: string }[]> }, ...ports: WebSerialPort[]) {
+    getPortsResult = ports;
+    return (await ws.getDevices()).map((device) => device.path);
+}
+
 describe("WebSerial stable device identity", () => {
     it("(a) returns the same path for the same SerialPort object across repeated createPort calls", async () => {
         const WebSerial = await loadWebSerial();
@@ -94,7 +100,6 @@ describe("WebSerial stable device identity", () => {
 
         expect(first.path).toMatch(/^serial_\d+$/);
         expect(second.path).toBe(first.path);
-        expect(first.port).toBe(port);
     });
 
     it("(a) keeps the same path across loadDevices() rebuilds for the reused SerialPort object", async () => {
@@ -104,14 +109,12 @@ describe("WebSerial stable device identity", () => {
         const port = makeFakePort();
         getPortsResult = [port];
 
-        await ws.loadDevices();
-        const pathAfterFirst = ws.ports[0].path;
+        const [pathAfterFirst] = await ws.getDevices();
 
         // The browser gives back the same object.
-        await ws.loadDevices();
-        const pathAfterSecond = ws.ports[0].path;
+        const [pathAfterSecond] = await ws.getDevices();
 
-        expect(pathAfterSecond).toBe(pathAfterFirst);
+        expect(pathAfterSecond.path).toBe(pathAfterFirst.path);
     });
 
     it("(b) assigns distinct paths to two different SerialPort objects", async () => {
@@ -130,9 +133,7 @@ describe("WebSerial stable device identity", () => {
 
         const portA = makeFakePort();
         const portB = makeFakePort();
-        ws.ports = [ws.createPort(portA), ws.createPort(portB)];
-        const pathA = ws.ports[0].path;
-        const pathB = ws.ports[1].path;
+        const [pathA, pathB] = await listPorts(ws, portA, portB);
 
         const removed: string[] = [];
         ws.addEventListener("removedDevice", (e) => removed.push((e as CustomEvent<{ path: string }>).detail.path));
@@ -141,8 +142,9 @@ describe("WebSerial stable device identity", () => {
 
         expect(removed).toEqual([pathA]);
         expect(removed).not.toContain(pathB);
-        // B survives in the list with its own id.
-        expect(ws.ports.map((p) => p.path)).toEqual([pathB]);
+        // B survives in the map with its own id.
+        expect(ws.getNativePort(pathA)).toBeUndefined();
+        expect(ws.getNativePort(pathB)).toBe(portB);
     });
 
     // A plug-in gives a burst of connect events, and loadDevices() keeps only the port that
@@ -154,7 +156,7 @@ describe("WebSerial stable device identity", () => {
         const ws = new WebSerial();
 
         const listed = makeFakePort();
-        ws.ports = [ws.createPort(listed)];
+        const [path] = await listPorts(ws, listed);
 
         const removed: unknown[] = [];
         ws.addEventListener("removedDevice", (e) => removed.push((e as CustomEvent).detail));
@@ -162,7 +164,7 @@ describe("WebSerial stable device identity", () => {
         ws.handleRemovedDevice(makeFakePort());
 
         expect(removed).toEqual([]);
-        expect(ws.ports).toHaveLength(1);
+        expect(ws.getNativePort(path)).toBe(listed);
     });
 
     // A burst of device events starts several refreshes at once. getPorts() gives no order
@@ -181,13 +183,16 @@ describe("WebSerial stable device identity", () => {
 
         const slow = ws.loadDevices();
         await ws.loadDevices();
+        const newerPath = ws.createPort(newer).path;
+        const olderPath = ws.createPort(older).path;
 
-        expect(ws.ports.map((device) => device.port)).toEqual([newer]);
+        expect(ws.getNativePort(newerPath)).toBe(newer);
 
         resolveSlow?.([older]);
         await slow;
 
-        expect(ws.ports.map((device) => device.port)).toEqual([newer]);
+        expect(ws.getNativePort(newerPath)).toBe(newer);
+        expect(ws.getNativePort(olderPath)).toBeUndefined();
     });
 
     it("connect() resolves the live SerialPort via the stable id and sets connectionId to it", async () => {
@@ -196,8 +201,7 @@ describe("WebSerial stable device identity", () => {
 
         const portA = makeFakePort();
         const portB = makeFakePort();
-        ws.ports = [ws.createPort(portA), ws.createPort(portB)];
-        const pathB = ws.ports[1].path;
+        const [, pathB] = await listPorts(ws, portA, portB);
         expect(ws.connectionId).toBeNull();
 
         const ok = await ws.connect(pathB, { baudRate: 115200 });
@@ -219,9 +223,9 @@ describe("WebSerial stable device identity", () => {
         const port = makeFakePort();
         const reader = { read: vi.fn().mockResolvedValue({ done: true }), cancel: vi.fn(), releaseLock: vi.fn() };
         Object.defineProperty(port, "readable", { get: () => ({ getReader: () => reader }) });
-        ws.ports = [ws.createPort(port)];
+        const [path] = await listPorts(ws, port);
 
-        await ws.connect(ws.ports[0].path, { baudRate: 115200 });
+        await ws.connect(path, { baudRate: 115200 });
         await vi.waitFor(() => expect(reader.releaseLock).toHaveBeenCalled());
 
         await ws.disconnect();
@@ -240,9 +244,9 @@ describe("WebSerial stable device identity", () => {
             releaseLock: vi.fn(),
         };
         Object.defineProperty(port, "readable", { get: () => ({ getReader: () => reader }) });
-        ws.ports = [ws.createPort(port)];
+        const [path] = await listPorts(ws, port);
 
-        await ws.connect(ws.ports[0].path, { baudRate: 115200 });
+        await ws.connect(path, { baudRate: 115200 });
         await ws.disconnect();
 
         expect(reader.cancel).toHaveBeenCalledTimes(1);
@@ -253,11 +257,78 @@ describe("WebSerial stable device identity", () => {
         const ws = new WebSerial();
 
         const port = makeFakePort();
-        const created = ws.createPort(port);
-        ws.ports = [created];
+        const [path] = await listPorts(ws, port);
 
-        expect(ws.getNativePort(created.path)).toBe(port);
+        expect(ws.getNativePort(path)).toBe(port);
         expect(ws.getNativePort("serial_999")).toBeUndefined();
+    });
+});
+
+describe("WebSerial handle map", () => {
+    it("getDevices() gives entries without the SerialPort", async () => {
+        const WebSerial = await loadWebSerial();
+        const ws = new WebSerial();
+        getPortsResult = [makeFakePort(0x10c4, 0xea60)];
+
+        const [entry] = await ws.getDevices();
+
+        expect(entry).toEqual({
+            path: expect.stringMatching(/^serial_\d+$/),
+            displayName: "Betaflight CP210",
+            vendorId: 0x10c4,
+            productId: 0xea60,
+        });
+    });
+
+    it("a change to the returned list does not change the next getDevices() result", async () => {
+        const WebSerial = await loadWebSerial();
+        const ws = new WebSerial();
+        const [pathA, pathB] = await listPorts(ws, makeFakePort(), makeFakePort());
+        const listed = await ws.getDevices();
+        listed.reverse();
+        listed[0].path = "changed";
+        // A failed refresh keeps the map, so the next result comes from the same map.
+        vi.mocked(serialApi().getPorts).mockRejectedValueOnce(new Error("refresh failed"));
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        expect((await ws.getDevices()).map((device) => device.path)).toEqual([pathA, pathB]);
+        vi.restoreAllMocks();
+    });
+
+    it("sends addedDevice and removedDevice once each, with the path (regression guard)", async () => {
+        const WebSerial = await loadWebSerial();
+        const ws = new WebSerial();
+        const port = makeFakePort();
+        const events: string[] = [];
+        ws.addEventListener("addedDevice", (e) =>
+            events.push(`added ${(e as CustomEvent<{ path: string }>).detail.path}`),
+        );
+        ws.addEventListener("removedDevice", (e) =>
+            events.push(`removed ${(e as CustomEvent<{ path: string }>).detail.path}`),
+        );
+
+        const { path } = ws.handleNewDevice(port);
+        ws.handleRemovedDevice(port);
+        ws.handleRemovedDevice(port);
+
+        expect(events).toEqual([`added ${path}`, `removed ${path}`]);
+    });
+
+    it("a permission grant for a listed port returns its entry and sends no addedDevice", async () => {
+        const WebSerial = await loadWebSerial();
+        const ws = new WebSerial();
+        const port = makeFakePort();
+        const [path] = await listPorts(ws, port);
+        vi.mocked(
+            (serialApi() as unknown as { requestPort: () => Promise<WebSerialPort> }).requestPort,
+        ).mockResolvedValue(port);
+        const added = vi.fn();
+        ws.addEventListener("addedDevice", added);
+
+        const granted = await ws.requestPermissionDevice();
+
+        expect(granted).toEqual({ path, displayName: "Betaflight CP210", vendorId: 0x10c4, productId: 0xea60 });
+        expect(added).not.toHaveBeenCalled();
     });
 });
 
@@ -287,9 +358,9 @@ describe("WebSerial line options", () => {
         const WebSerial = await loadWebSerial();
         const ws = new WebSerial();
         const port = makeFakePort();
-        ws.ports = [ws.createPort(port)];
+        const [path] = await listPorts(ws, port);
 
-        const ok = await ws.connect(ws.ports[0].path, { baudRate: 115200, parityBit: "even", stopBits: "one" });
+        const ok = await ws.connect(path, { baudRate: 115200, parityBit: "even", stopBits: "one" });
 
         expect(ok).toBe(true);
         expect(port.open).toHaveBeenCalledWith({ baudRate: 115200, parity: "even", stopBits: 1 });
@@ -300,10 +371,10 @@ describe("WebSerial line options", () => {
         const WebSerial = await loadWebSerial();
         const ws = new WebSerial();
         const port = makeFakePort();
-        ws.ports = [ws.createPort(port)];
+        const [path] = await listPorts(ws, port);
         vi.spyOn(console, "error").mockImplementation(() => {});
 
-        const ok = await ws.connect(ws.ports[0].path, { baudRate: 115200, stopBits: "1.5" });
+        const ok = await ws.connect(path, { baudRate: 115200, stopBits: "1.5" });
 
         expect(ok).toBe(false);
         expect(port.open).not.toHaveBeenCalled();

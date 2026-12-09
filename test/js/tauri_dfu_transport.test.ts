@@ -89,7 +89,10 @@ function makeTransport() {
 async function makeOpenTransport() {
     const transport = makeTransport();
     handlers.dfu_open = () => null;
-    await transport.open(transport.createPort(stmDfu()));
+    const list = handlers.dfu_list_devices;
+    handlers.dfu_list_devices = () => [stmDfu()];
+    await transport.open("usb_STM32SERIAL");
+    handlers.dfu_list_devices = list;
     return transport;
 }
 
@@ -113,13 +116,32 @@ describe("TauriDfuTransport enumeration", () => {
 
         const ports = await transport.getDevices();
 
-        expect(ports.map((port) => port.port.deviceName)).toEqual(["001:12", "001:13"]);
-        expect(ports[0]).toMatchObject({
-            path: "usb_STM32SERIAL",
-            displayName: "Betaflight STM32 BOOTLOADER",
-            vendorId: 0x0483,
-            productId: 0xdf11,
-        });
+        expect(ports).toEqual([
+            {
+                path: "usb_STM32SERIAL",
+                displayName: "Betaflight STM32 BOOTLOADER",
+                vendorId: 0x0483,
+                productId: 0xdf11,
+            },
+            {
+                path: "usb_STM32SERIAL",
+                displayName: "Betaflight STM32 BOOTLOADER",
+                vendorId: 0x2e3c,
+                productId: 0xdf11,
+            },
+        ]);
+    });
+
+    it("gives entries with no native device info, and a change to them does not change the next list", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13", serialNumber: "AAAA" })];
+        const transport = makeTransport();
+
+        const first = await transport.getDevices();
+        expect(first[0]).not.toHaveProperty("port");
+        first.sort((a, b) => a.path.localeCompare(b.path));
+        first[0].path = "changed";
+
+        expect((await transport.getDevices()).map((port) => port.path)).toEqual(["usb_STM32SERIAL", "usb_AAAA"]);
     });
 
     it("names a device without a serial number by its bus address", async () => {
@@ -153,6 +175,7 @@ describe("TauriDfuTransport enumeration", () => {
         expect(first?.path).toBe("usb_STM32SERIAL");
         expect(second?.path).toBe("usb_STM32SERIAL");
         expect(added).toHaveBeenCalledTimes(1);
+        expect((added.mock.calls[0][0] as CustomEvent).detail).not.toHaveProperty("port");
         expect(transport.emitsAddedDeviceOnPermissionGrant).toBe(true);
     });
 
@@ -177,8 +200,22 @@ describe("TauriDfuTransport hotplug", () => {
         handlers.dfu_list_devices = () => [];
         await transport._checkDeviceChanges();
 
+        expect(added).toHaveBeenCalledTimes(1);
+        expect(removed).toHaveBeenCalledTimes(1);
         expect((added.mock.calls[0][0] as CustomEvent).detail.path).toBe("usb_STM32SERIAL");
         expect((removed.mock.calls[0][0] as CustomEvent).detail.path).toBe("usb_STM32SERIAL");
+    });
+
+    it("announces a path once when two devices share it, and not again at the next poll", async () => {
+        const transport = makeTransport();
+        const added = vi.fn();
+        transport.addEventListener("addedDevice", added);
+
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        await transport._checkDeviceChanges();
+        await transport._checkDeviceChanges();
+
+        expect(added).toHaveBeenCalledTimes(1);
     });
 
     it("does not report a board mid-flash as removed when enumeration fails", async () => {
@@ -204,7 +241,33 @@ describe("TauriDfuTransport hotplug", () => {
         handlers.dfu_list_devices = () => [];
         await transport._checkDeviceChanges();
 
-        expect(transport.connectionId).toBeNull();
+        expect(transport.currentDeviceName).toBeNull();
+    });
+
+    // Two boards share a path. The map keeps one of them, and the order of the enumeration can
+    // change between polls. The open board is still attached, so its handle stays.
+    it("keeps the open device when two boards share a path and the enumeration order changes", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        const transport = await makeOpenTransport();
+        await transport._checkDeviceChanges();
+
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
+        await transport._checkDeviceChanges();
+
+        expect(transport.currentDeviceName).toBe("001:12");
+    });
+
+    it("forgets the open device when it leaves the bus after a shared-path reorder", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        const transport = await makeOpenTransport();
+        await transport._checkDeviceChanges();
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
+        await transport._checkDeviceChanges();
+
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" })];
+        await transport._checkDeviceChanges();
+
+        expect(transport.currentDeviceName).toBeNull();
     });
 
     it("reports a board that re-enumerated under the same serial as removed and added, and forgets the open handle", async () => {
@@ -220,7 +283,7 @@ describe("TauriDfuTransport hotplug", () => {
         await transport._checkDeviceChanges();
 
         expect(events).toEqual(["removed usb_STM32SERIAL", "added usb_STM32SERIAL"]);
-        expect(transport.connectionId).toBeNull();
+        expect(transport.currentDeviceName).toBeNull();
     });
 
     it("polls on its own once constructed", async () => {
@@ -261,25 +324,61 @@ describe("TauriDfuTransport hotplug", () => {
 });
 
 describe("TauriDfuTransport device lifecycle", () => {
-    it("opens the device by its native name and reports it connected", async () => {
+    it("opens the device by its native name and keeps the name", async () => {
         const transport = await makeOpenTransport();
 
         expect(argsFor("dfu_open")).toEqual({ deviceName: "001:12" });
-        expect(transport.connectionId).toBe("usb_STM32SERIAL");
+        expect(transport.currentDeviceName).toBe("001:12");
+    });
+
+    // Regression guard: the old open() took the entry of a fresh getDevices() call, so it also
+    // used the new deviceName. This test makes sure that open(path) does not use the poll map.
+    it("opens the new deviceName when the poll map still holds the old one for the path", async () => {
+        handlers.dfu_list_devices = () => [stmDfu()];
+        const transport = makeTransport();
+        await transport._checkDeviceChanges();
+        handlers.dfu_open = () => null;
+
+        // The board rebooted into DFU: the same serial number, a new bus address.
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:42" })];
+        await transport.open("usb_STM32SERIAL");
+
+        expect(argsFor("dfu_open")).toEqual({ deviceName: "001:42" });
+    });
+
+    it("opens the first device with the path", async () => {
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:20" }), stmDfu({ deviceName: "001:21" })];
+        handlers.dfu_open = () => null;
+        const transport = makeTransport();
+
+        await transport.open("usb_STM32SERIAL");
+
+        expect(argsFor("dfu_open")).toEqual({ deviceName: "001:20" });
+    });
+
+    it("rejects a path that no device has, and opens nothing", async () => {
+        handlers.dfu_list_devices = () => [stmDfu()];
+        handlers.dfu_open = () => null;
+        const transport = makeTransport();
+
+        await expect(transport.open("usb_unknown")).rejects.toThrow("DFU device not found: usb_unknown");
+        expect(argsFor("dfu_open")).toBeUndefined();
+        expect(transport.currentDeviceName).toBeNull();
     });
 
     it("raises a SecurityError when the OS refuses access, which usbdfu turns into the udev notice", async () => {
         handlers.dfu_open = () => {
             throw { kind: "permissionDenied", message: "Permission denied (os error 13)" };
         };
+        handlers.dfu_list_devices = () => [stmDfu()];
         const transport = makeTransport();
 
-        const error = await transport.open(transport.createPort(stmDfu())).catch((e: unknown) => e);
+        const error = await transport.open("usb_STM32SERIAL").catch((e: unknown) => e);
 
         expect(error).toBeInstanceOf(Error);
         expect((error as Error).name).toBe("SecurityError");
         expect((error as Error).message).toBe("Permission denied (os error 13)");
-        expect(transport.connectionId).toBeNull();
+        expect(transport.currentDeviceName).toBeNull();
     });
 
     it("keeps 'busy' in a failed claim's message, which usbdfu retries on", async () => {
@@ -322,7 +421,7 @@ describe("TauriDfuTransport device lifecycle", () => {
 
         await expect(transport.close()).rejects.toThrow("close failed");
 
-        expect(transport.connectionId).toBeNull();
+        expect(transport.currentDeviceName).toBeNull();
     });
 
     it("resets only an open device", async () => {

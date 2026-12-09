@@ -40,7 +40,6 @@ export interface TauriBlePort {
     vendorId: "unknown";
     /** The CoreBluetooth UUID, which is all there is to identify the peripheral by. */
     productId: string;
-    port: BleScannedDevice;
 }
 
 /** What the Rust `ble_connect` command reports: the GATT service that matched. */
@@ -72,7 +71,8 @@ class TauriBle extends SerialTransport {
     };
 
     deviceDescription: BluetoothDeviceProfile | null;
-    devices: TauriBlePort[];
+    /** The scan records of the last scan, by path. A failed scan keeps the last map. */
+    private readonly handles = new Map<string, BleScannedDevice>();
     _connectedDevice: TauriBlePort | null;
     _unlisten: UnlistenFn[];
     logHead: string;
@@ -83,7 +83,6 @@ class TauriBle extends SerialTransport {
 
         this.deviceDescription = null;
 
-        this.devices = [];
         this._connectedDevice = null;
         this._unlisten = [];
 
@@ -108,7 +107,6 @@ class TauriBle extends SerialTransport {
             displayName: device.name || device.id,
             vendorId: "unknown",
             productId: device.id,
-            port: device,
         };
     }
 
@@ -144,11 +142,15 @@ class TauriBle extends SerialTransport {
     async getDevices(): Promise<TauriBlePort[]> {
         try {
             const found = await invoke<BleScannedDevice[]>("ble_scan");
-            this.devices = found.map((device) => this.createPort(device));
+            this.handles.clear();
+            for (const device of found) {
+                this.handles.set(`bluetooth_${device.id}`, device);
+            }
         } catch (e) {
             console.error(`${this.logHead} Scan failed: ${e}`);
         }
-        return this.devices;
+        // New entries, so that a caller that changes them does not change the map.
+        return [...this.handles.values()].map((device) => this.createPort(device));
     }
 
     // No OS device chooser on macOS — a scan surfaces the permission prompt and refreshes
@@ -174,8 +176,8 @@ class TauriBle extends SerialTransport {
             return false;
         }
         try {
-            const device = this.devices.find((d) => d.path === path);
-            const id = device ? device.port.id : path.replace(/^bluetooth_/, "");
+            const device = this.handles.get(path);
+            const id = device ? device.id : path.replace(/^bluetooth_/, "");
 
             // Drop listeners left over from a previous connection before re-registering,
             // otherwise reconnects leak listeners and duplicate receive/disconnect handling.
@@ -202,7 +204,7 @@ class TauriBle extends SerialTransport {
             const result = await invoke<BleConnectResult>("ble_connect", { id, devices: descriptors });
 
             this.deviceDescription = bluetoothDevices.find((d) => d.serviceUuid === result.serviceUuid) ?? null;
-            this._connectedDevice = device ?? this._portInfo(id);
+            this._connectedDevice = this.createPort(device ?? { id });
             this.connected = true;
             this.connectionId = path;
             this.bytesReceived = 0;
@@ -220,10 +222,6 @@ class TauriBle extends SerialTransport {
             this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             return false;
         }
-    }
-
-    _portInfo(id: string): TauriBlePort {
-        return { path: `bluetooth_${id}`, displayName: id, vendorId: "unknown", productId: id, port: { id } };
     }
 
     disconnect(): Promise<boolean> {
