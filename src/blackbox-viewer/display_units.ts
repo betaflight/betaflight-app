@@ -137,6 +137,14 @@ const UNIT_FACTORS = new Map<string, (units: ChartUnits) => number>([
 /** Fields whose bounds older files stored in different units from the rest; migrated before the rescale. */
 export const PITOT_ONLY: ReadonlySet<string> = new Set(["pitot[0]"]);
 
+/** Convert pitot[0] bounds that older versions saved in m/s to `units`. */
+export function migrateLegacyPitotBounds(
+    configs: ReadonlyArray<GraphPanelConfig[] | null | undefined>,
+    units: ChartUnits,
+): void {
+    rescaleGraphBounds(configs, { ...units, speedUnits: 1 }, units, PITOT_ONLY);
+}
+
 /**
  * Graph bounds are stored in chart units, and the grapher turns them back into raw values with the current
  * units. When those change, convert the stored bounds so they keep the raw range they stood for. Configs
