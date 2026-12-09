@@ -1284,6 +1284,24 @@ describe("connection_session reboot target — recorded when the reboot starts",
             }
         });
 
+        it("ends the window at its deadline when the FC did not reboot (the serial link stays open)", () => {
+            vi.useFakeTimers();
+            try {
+                useDevicesStore().autoConnect = true;
+                useNavigationStore().activeTab = "presets";
+                establishConnection();
+                reinitializeConnection(); // the FC ignores the reboot: no disconnect event
+                dialogStore.open.mockClear();
+
+                vi.advanceTimersByTime(30000);
+
+                expect(getConnectionState().linkOpen).toBe(true);
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
         it("leaves the report to the reboot dialog when it is open", () => {
             vi.useFakeTimers();
             try {

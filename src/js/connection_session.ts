@@ -718,7 +718,8 @@ function setConnectionTimeout() {
                 // Progress-based deadline: bytes in the last stall slice mean the FC is
                 // answering, just slowly (BLE bridges chunk MSP into small GATT frames) —
                 // grant another slice rather than restart the handshake. Only a silent
-                // link is dropped; the reboot window still bounds total time.
+                // link is dropped. The reboot window waits for this handshake, so a link that
+                // keeps sending bytes but never completes the handshake can extend the window.
                 if (rebootHandshakeSawTraffic) {
                     rebootHandshakeSawTraffic = false;
                     setConnectionTimeout();
@@ -1129,11 +1130,13 @@ function rebootReconnect() {
             // A retry that still runs settles before the window ends. An open ends when it opens,
             // or when its connectAttempt watchdog (10 s, 20 s for a manual target) fires. If the
             // window ended first, the session lease would end while the open runs, and an open
-            // that completes then has no owner (#5889 task 9). A handshake ends when it connects,
-            // or when it fails; the window then reports the result once. This also delays a window
-            // that Auto-Connect off or the flasher tab ends. An open that completes after its
-            // watchdog is a separate case: the transport must close it (serial.cancelPendingOpen).
-            const retryRunning = Boolean(connectionStore.connectingTo) || state.linkOpen;
+            // that completes then has no owner (#5889 task 9). A handshake (HANDSHAKING) ends when
+            // it connects, or when it fails; the window then reports the result once. A serial link
+            // that the flush kept open (the FC did not reboot) runs no handshake, so the window
+            // still ends at its deadline. This also delays a window that Auto-Connect off or the
+            // flasher tab ends. An open that completes after its watchdog is a separate case: the
+            // transport must close it (serial.cancelPendingOpen).
+            const retryRunning = Boolean(connectionStore.connectingTo) || state.state === ConnPhase.HANDSHAKING;
             if (!connectionStore.connectionValid && retryRunning && state.isRebootWindowOpen) {
                 return;
             }
