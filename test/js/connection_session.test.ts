@@ -241,7 +241,7 @@ import MSP from "../../src/js/msp";
 import MSPCodes from "../../src/js/msp/MSPCodes";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { EventBus } from "../../src/components/eventBus";
-import { __resetConnectionStateForTests, getConnectionState } from "../../src/js/connection_state";
+import { __resetConnectionStateForTests, getConnectionState, State } from "../../src/js/connection_state";
 import {
     __resetConnectionManagerForTests,
     getConnectionManager,
@@ -304,6 +304,8 @@ function establishConnection() {
     expect(serial.connect).toHaveBeenCalled();
     // onOpen needs connecting_to so connected_to is set; beginConnect set it.
     serialHandlers.connect({ detail: true });
+    // The mocked MSP chain stalls in the handshake. A reboot starts from a connected FC.
+    getConnectionState().setPhase(State.CONNECTED);
 }
 
 // Drive the module into a "connected" state for a VIRTUAL port. beginConnect passes
@@ -1298,6 +1300,53 @@ describe("connection_session reboot target — recorded when the reboot starts",
                 expect(getConnectionState().linkOpen).toBe(true);
                 expect(getConnectionState().isRebootWindowOpen).toBe(false);
             } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("waits for a handshake that the user started before the flush", () => {
+            vi.useFakeTimers();
+            try {
+                useDevicesStore().autoConnect = false;
+                establishConnection();
+                reinitializeConnection();
+                serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
+                vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
+
+                // Before the flush, the user connects again; the handshake gets no answer yet.
+                connectDisconnect();
+                serialHandlers.connect({ detail: true });
+
+                vi.advanceTimersByTime(1500 + 1000); // the flush, then the first tick
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+                expect(getConnectionState().isRebootWindowOpen).toBe(true);
+            } finally {
+                vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined);
+                vi.useRealTimers();
+            }
+        });
+
+        it("retries when the flush drops the link of a handshake that started before it", () => {
+            vi.useFakeTimers();
+            try {
+                useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+                useDevicesStore().autoConnect = true;
+                useNavigationStore().activeTab = "cli";
+                establishConnection();
+                reinitializeConnection();
+                serialHandlers.disconnect({ detail: true }); // the BLE link drops on the reboot
+                connectDisconnect(); // the user connects again before the flush
+                serialHandlers.connect({ detail: true }); // the handshake gets no answer
+                serial.connected = true;
+                serial.connect.mockClear();
+
+                vi.advanceTimersByTime(1500); // the flush keeps the GATT link, resets the app state
+                expect(getConnectionState().state).toBe(State.RECONNECTING);
+
+                vi.advanceTimersByTime(1000);
+                expect(serial.connect).toHaveBeenCalled(); // the loop retries
+            } finally {
+                vi.advanceTimersByTime(60000); // drain
                 vi.useRealTimers();
             }
         });

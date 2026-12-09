@@ -1093,7 +1093,11 @@ function rebootReconnect() {
         }
 
         // Entering the retry phase: REBOOTING -> RECONNECTING in the connection state read-model.
-        getConnectionState().reconnectStarted();
+        // A handshake that started before the flush (the user connected again) keeps HANDSHAKING,
+        // so that the loop waits for it. If the flush dropped its link, no handshake runs.
+        if (getConnectionState().state !== ConnPhase.HANDSHAKING || !isConnected()) {
+            getConnectionState().reconnectStarted();
+        }
 
         // Wait for the rebooted FC. With Auto-Connect on, retry the connection: early attempts
         // may reach a still-booting FC and get dropped; the device stays listed (we never remove
