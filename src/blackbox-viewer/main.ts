@@ -465,9 +465,6 @@ export function bootstrapViewer(): () => void {
     // Save current config
     function onSaveWorkspace(id: number, title: string) {
         const currentGraphConfig = graphStore.graphConfig;
-        if (!currentGraphConfig) {
-            return;
-        }
         workspaceStore.workspaceGraphConfigs[id] = {
             title,
             graphConfig: currentGraphConfig,
