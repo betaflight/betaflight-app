@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { reactive } from "vue";
 import { useFirmwareSelection, type FirmwareSelectionDeps } from "../../src/composables/useFirmwareSelection";
 import { createFlasherState, type TargetDetail } from "../../src/components/tabs/firmware-flasher/flasherState";
@@ -80,7 +80,11 @@ function setup() {
 }
 
 describe("useFirmwareSelection.selectFirmware", () => {
-    it("writes nothing for a board or version that is no longer selected", async () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("writes nothing for a version that is no longer selected", async () => {
         const { api, state, selection, deps, selectFirmware } = setup();
         const target = deferred<TargetDetail>();
         api.loadTarget.mockReturnValue(target.promise);
