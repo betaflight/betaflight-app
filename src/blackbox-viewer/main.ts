@@ -772,14 +772,7 @@ export function bootstrapViewer(): () => void {
                 if (!workspace || workspace.pitotBoundsMigrated) {
                     continue;
                 }
-                if (chartUnits.speedUnits !== 1) {
-                    rescaleGraphBounds(
-                        [workspace.graphConfig],
-                        { ...chartUnits, speedUnits: 1 },
-                        chartUnits,
-                        PITOT_ONLY,
-                    );
-                }
+                migrateLegacyPitotBounds([workspace.graphConfig], chartUnits);
                 workspace.pitotBoundsMigrated = true;
                 changed = true;
             }
