@@ -862,43 +862,17 @@ export function bootstrapViewer(): () => void {
             return true;
         }
 
-        prefs.get(PITOT_BOUNDS_MIGRATED_PREF, function (migrated) {
-            if (migrated) {
-                return;
-            }
-
-            const workspacesChanged = migrateWorkspacePitotBounds(workspaceStore.workspaceGraphConfigs);
-            const graphConfigChanged = migrateGraphConfigPitotBounds();
-
-            if (workspacesChanged) {
-                prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
-            }
-            if (graphConfigChanged && graphStore.graphConfig) {
-                prefs.set("graphConfig", {
-                    graphConfig: graphStore.graphConfig,
-                    pitotBoundsMigrated: true,
-                } satisfies StoredGraphConfig);
-            }
-
-            // PrefStorage.set() swallows quota errors, so read back before trusting the
-            // global shortcut. A failed write leaves the per-workspace markers unset and
-            // only the workspaces still unmarked are migrated again next startup.
-            prefs.get("workspaceGraphConfigs", function (savedWorkspaces) {
-                prefs.get("graphConfig", function (savedGraphConfig) {
-                    const workspacesOk = workspacesMatchMigrated(
-                        workspaceStore.workspaceGraphConfigs,
-                        savedWorkspaces as WorkspaceList | undefined,
-                    );
-                    const graphConfigOk = graphConfigMatchesMigrated(
-                        graphStore.graphConfig,
-                        savedGraphConfig as StoredGraphConfig | GraphPanelConfig[] | undefined,
-                    );
-                    if (workspacesOk && graphConfigOk) {
-                        prefs.set(PITOT_BOUNDS_MIGRATED_PREF, true);
-                    }
-                });
-            });
-        });
+        // Each record keeps its migration flag in the same JSON as its bounds.
+        // If a write fails, the flag stays unset, and the next startup migrates that record again.
+        if (migrateWorkspacePitotBounds(workspaceStore.workspaceGraphConfigs)) {
+            prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
+        }
+        if (migrateGraphConfigPitotBounds() && graphStore.graphConfig) {
+            prefs.set("graphConfig", {
+                graphConfig: graphStore.graphConfig,
+                pitotBoundsMigrated: true,
+            } satisfies StoredGraphConfig);
+        }
 
         syncChartUnits();
 
