@@ -116,8 +116,6 @@ export abstract class SerialTransport extends EventTarget {
     bitrate = 0;
     bytesSent = 0;
     bytesReceived = 0;
-    /** The number of failed sends. */
-    failed = 0;
     /** What this transport can do. A transport sets the capabilities that it has. */
     readonly capabilities: TransportCapabilities = NO_CAPABILITIES;
 

@@ -83,7 +83,6 @@ describe("SerialTransport — the state every transport shares", () => {
             bitrate: 0,
             bytesSent: 0,
             bytesReceived: 0,
-            failed: 0,
         });
     });
 

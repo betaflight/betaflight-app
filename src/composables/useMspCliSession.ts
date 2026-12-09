@@ -80,7 +80,6 @@ export interface BatchResult {
 export interface MspCliSession {
     isBatchRunning: Ref<boolean>;
     send: typeof send;
-    sendSave: typeof sendSave;
     readDumpAll: typeof readDumpAll;
     runBatch: (commands: string[], options?: BatchOptions) => Promise<BatchResult>;
     cancel: () => void;
@@ -141,31 +140,8 @@ export function send(command: string, { timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS }
     });
 }
 
-export function sendSave(): Promise<string[]> {
-    return send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
-}
-
 export function readDumpAll(): Promise<string[]> {
     return send("diff all", { timeoutMs: DUMP_READ_TIMEOUT_MS });
-}
-
-/**
- * Call before a CLI command that reboots the FC (`save`, `exit`), and call scheduleReconnect()
- * after it. The reboot target is recorded while the link is still open.
- */
-export function prepareReconnect(): void {
-    prepareRebootReconnect();
-}
-
-/**
- * A CLI `save`/`exit` has already rebooted the FC. Hand the wait to the session's reconnect
- * cycle — the same one a Save & Reboot uses, minus the reboot command it does not need to send.
- * The cycle drops the stale link, retries while Auto-Connect is on, and ends the window on a
- * deadline. Previously this path ran its own 500 ms timeout and put the connection state into
- * RECONNECTING with no window, so a device that never came back left the phase there for good.
- */
-export function scheduleReconnect(): void {
-    scheduleRebootReconnect();
 }
 
 // A `save`/`exit` reboots the FC. The reply ends on the "Rebooting" line (MSP decoder). If the port
@@ -229,19 +205,25 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
     return null;
 }
 
+/**
+ * Save and reconnect. A CLI `save` reboots the FC. The reboot window opens before the save, while
+ * the link is open, so that the reboot target is recorded. After the save, the session's reconnect
+ * cycle (the one a Save & Reboot uses) drops the stale link, retries while Auto-Connect is on, and
+ * ends the window on a deadline.
+ */
 export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     let saveError: unknown = null;
     let response: string[] = [];
-    prepareReconnect();
+    prepareRebootReconnect();
     try {
-        response = await sendSave();
+        response = await send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
     } catch (error) {
         if (isConnectionClosedError(error)) {
             // Save accepted; the FC is rebooting (the port closed before it could reply).
             console.debug("Save reboot: connection closed before response (expected).");
         } else {
             saveError = error;
-            console.error("sendSave failed:", error);
+            console.error("The save failed:", error);
         }
     }
 
@@ -255,7 +237,7 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
         return { ok: false, error };
     }
 
-    scheduleReconnect();
+    scheduleRebootReconnect();
     return { ok: saveError === null, error: saveError };
 }
 
@@ -264,7 +246,7 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
  * saveAndReconnect(), the reboot window opens before `exit`, and the reconnect starts after it.
  */
 export async function exitAndReconnect(): Promise<void> {
-    prepareReconnect();
+    prepareRebootReconnect();
     try {
         await send("exit");
     } catch (error) {
@@ -273,7 +255,7 @@ export async function exitAndReconnect(): Promise<void> {
             console.error("Failed to send exit:", error);
         }
     } finally {
-        scheduleReconnect();
+        scheduleRebootReconnect();
     }
 }
 
@@ -344,7 +326,6 @@ export function useMspCliSession(): MspCliSession {
     return {
         isBatchRunning,
         send,
-        sendSave,
         readDumpAll,
         runBatch,
         cancel,

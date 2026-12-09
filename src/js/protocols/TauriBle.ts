@@ -211,7 +211,6 @@ class TauriBle extends SerialTransport {
             this.connectionId = path;
             this.bytesReceived = 0;
             this.bytesSent = 0;
-            this.failed = 0;
 
             this.addEventListener("receive", this.handleReceiveBytes);
 

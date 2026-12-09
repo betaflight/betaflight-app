@@ -77,13 +77,11 @@ const logHead = "[CONNECTION-SESSION]";
 // Set when MSP.onTimeout initiates teardown, so onClosed() raises the notice after the close
 // settles rather than having it clobbered by onClosed's own dialog dismissal.
 let connectionTimeoutPending = false;
-// Handle for the BLE/manual reboot flush-timeout / reconnect-retry chain (rebootReconnect).
+// Handle for the reboot flush-timeout / reconnect-retry chain (rebootReconnect).
 // Tracked so an intentional disconnect during the reboot window can cancel it — otherwise the
 // retry would resurrect a connection the user just cancelled.
 let rebootReconnectTimerId: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | false = false;
 
-// The transport-open flag lives in the connection state (linkOpen, set with setLinkOpen).
-// A local read-through helper keeps the call sites short.
 const isConnected = () => getConnectionState().linkOpen;
 
 // The intentional-disconnect flag — telling an intentional disconnect apart
@@ -288,7 +286,6 @@ function connectFromDeeplink() {
 
 export function initializeConnectionSession() {
     const connectionStore = useConnectionStore();
-    // tab_switch imports this module dynamically: a static import would cycle.
 
     EventBus.$on("device-handler:auto-select-serial-device", function () {
         if (
@@ -329,7 +326,7 @@ export function initializeConnectionSession() {
 
     // On page unload (refresh / tab close) close the serial port so the FC
     // gets a clean disconnect and reconnection works without a physical replug.
-    // Unconditional shutdown — ungated by isConnected/connect_lock. A page
+    // Unconditional shutdown — ungated by isConnected/connectLock. A page
     // unload mid-reconnect (loop still running) or while the flasher holds the
     // lock must still cancel the loop, stop timers and force-close the transport,
     // otherwise the FC is left holding a half-open port until a physical replug.
@@ -548,7 +545,7 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // change what the connection is labelled as or compared against.
     connectionStore.connectingTo = address;
 
-    // lock port select & baud while we are connecting / connected
+    // lock the device picker while we are connecting / connected
     useDevicesStore().setPickerDisabled(true);
 
     // Safety net for the pre-open phase: some protocols (e.g. a ws:// endpoint that errors
@@ -597,15 +594,13 @@ export function connectDisconnect({ automatic = false } = {}) {
     }
 
     // The flasher owns the port while FLASHING; hard-block connect/disconnect
-    // (defence-in-depth alongside connect_lock, for flows that grab the raw port).
+    // (defence-in-depth alongside connectLock, for flows that grab the raw port).
     // FLASHING is cleared by the flasher's exits and, as a safety net, by
     // resetConnection — so a post-flash reconnect is never blocked.
     if (getConnectionState().isFlashing) {
         console.log(`${logHead} connect/disconnect ignored — flashing in progress`);
         return;
     }
-
-    // GUI control overrides the user control
 
     if (isConnected()) {
         beginDisconnect();
@@ -639,7 +634,7 @@ function finishClose() {
     // close problems dialog
     document.getElementById("dialogReportProblems-closebtn")?.click();
 
-    // unlock port select & baud
+    // unlock the device picker
     useDevicesStore().setPickerDisabled(false);
 
     if (wasConnected) {
@@ -756,7 +751,7 @@ function resetConnection() {
 
     resetApplication();
 
-    // unlock port select & baud
+    // unlock the device picker
     useDevicesStore().setPickerDisabled(false);
 }
 
@@ -1065,7 +1060,7 @@ function dropTabAfterReconnect() {
     useNavigationStore().tabAfterReconnect = null;
 }
 
-// Drive the disconnect/reconnect cycle for a BLE/manual reboot. The link bounces (or survives)
+// Drive the disconnect/reconnect cycle for a reboot. The link bounces (or survives)
 // as the FC restarts, and no single disconnect event marks "FC ready". Runs whether or not the
 // reboot dialog is shown.
 function rebootReconnect() {
@@ -1125,10 +1120,9 @@ function rebootReconnect() {
         // comes round — this loop is the backstop for when that event does not arrive, and the
         // owner that ends the window either way.
         rebootReconnectTimerId = setInterval(() => {
-            // Stop when the window has run out OR another owner already concluded it:
-            // the reboot dialog's check timer and this loop share one window, and
-            // whoever reaches the deadline first nulls it — a closed window reads as
-            // not-expired, so a live loop must treat "no longer open" as a stop too.
+            // Stop when the window has run out OR another path already concluded it (a refused
+            // save, a user disconnect, a connect): a closed window reads as not-expired, so a
+            // live loop must treat "no longer open" as a stop too.
             const state = getConnectionState();
             const timedOut = state.rebootWindowExpired || !state.isRebootWindowOpen;
             // Read live: Auto-Connect can be switched off mid-window, and the user can walk

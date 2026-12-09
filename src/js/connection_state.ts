@@ -24,7 +24,7 @@
  *
  * Tracks the current lifecycle PHASE plus the operational flags the session reads
  * (linkOpen, intentionalDisconnect, the attempt's origin). Read by the serial, reboot and
- * flashing paths — connection_session, serial_backend, device_handler, useMspCliSession, useFirmwareFlashing,
+ * flashing paths — connection_session, serial_backend, device_handler, useFirmwareFlashing,
  * webstm32; the UI reads the connection store's connectionValid, not this. State lives in Vue
  * `ref`s, so a `computed` over a getter would track it if a consumer ever needs that. Leaf
  * module: at runtime it imports only `vue` (no Pinia, no serial_backend or connection_session; the device_handler

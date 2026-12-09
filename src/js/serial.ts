@@ -101,10 +101,6 @@ export interface SerialProtocol extends SerialTransport {
     getConnectedDevice(): unknown;
 }
 
-/**
- * Base Serial class that manages all protocol implementations
- * and handles event forwarding.
- */
 /** An open of a transport, from connect() until it settles. */
 interface OpenRecord {
     instance: SerialProtocol;
@@ -113,13 +109,13 @@ interface OpenRecord {
     settled: boolean;
 }
 
+/** The serial facade: it routes each connect to the transport of the address type, and forwards the transport events. */
 class Serial extends EventTarget {
     /**
-     * The transport of the current connection. Read directly by msp.ts and port_usage.
+     * The transport of the current connection. Only this facade reads it.
      * Null until the first connect, undefined after a connect to a slot this platform lacks.
      */
     _protocol: SerialProtocol | null | undefined;
-    _eventHandlers: Record<string, unknown>;
     logHead: string;
     _protocols: TransportSlot[];
     /**
@@ -136,7 +132,6 @@ class Serial extends EventTarget {
     constructor() {
         super();
         this._protocol = null;
-        this._eventHandlers = {};
         this._replacedCloses = new WeakSet();
         this._opens = new Map();
 
