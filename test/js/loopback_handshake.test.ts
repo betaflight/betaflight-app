@@ -129,6 +129,20 @@ describe("loopback mock FC", () => {
         expect(useDevicesStore().pickerDisabled).toBe(false);
     }, 10000);
 
+    it("does not continue the handshake when the link drops while arming is disabled", async () => {
+        // The FC does not answer MSP_SET_ARMING_DISABLED, so the handshake waits for it.
+        loopback().overrides.set(MSPCodes.MSP_SET_ARMING_DISABLED, () => null);
+        connectDisconnect();
+        await vi.waitFor(() => expect(loopback().requestCodes).toContain(MSPCodes.MSP_SET_ARMING_DISABLED));
+
+        await serial.disconnect(); // the link drops: the teardown cancels the request
+        await new Promise((resolve) => setTimeout(resolve, 50));
+
+        expect(useConnectionStore().connectionValid).toBe(false);
+        expect(getConnectionState().state).not.toBe(State.CONNECTED);
+        expect(loopback().requestCodes).not.toContain(MSPCodes.MSP_SET_RTC);
+    });
+
     it("aborts the handshake when the FC reports an API version it cannot parse", async () => {
         loopback().overrides.set(MSPCodes.MSP_API_VERSION, () => []);
 

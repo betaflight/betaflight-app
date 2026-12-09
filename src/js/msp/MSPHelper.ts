@@ -27,7 +27,8 @@ import semver from "semver";
 import vtxDeviceStatusFactory from "../utils/VtxDeviceStatus/VtxDeviceStatusFactory";
 import MSP from "../msp";
 import MSPCodes, { MSP2TextType } from "./MSPCodes";
-import { MspCrcError } from "./mspErrors";
+import { MspCrcError, isMspCancelled } from "./mspErrors";
+import { serial } from "../serial";
 import { MspBuffer, MspDataView } from "./mspBytes";
 import {
     API_VERSION_1_45,
@@ -801,28 +802,42 @@ class MspHelper {
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
 
-        // The request always ends: after its retries it fails, and the caller continues. A legacy
-        // request does not call back on a timeout, so a disconnect from a FC that does not answer
-        // waited for ever. notifyTimeout is off: one lost request does not drop the link.
+        const applied = () => {
+            if (target.armingDisabled) {
+                gui_log(i18n.getMessage("armingDisabled"));
+            } else {
+                gui_log(i18n.getMessage("armingEnabled"));
+                gui_log(
+                    i18n.getMessage(
+                        target.runawayTakeoffPreventionDisabled
+                            ? "runawayTakeoffPreventionDisabled"
+                            : "runawayTakeoffPreventionEnabled",
+                    ),
+                );
+            }
+            onCompleteCallback?.();
+        };
+
+        // No link: nothing to wait for, so the caller continues at once.
+        if (!serial.connected) {
+            applied();
+            return;
+        }
+
+        // A legacy request does not call back on a timeout, so a disconnect from a FC that does
+        // not answer waited for ever. Thus the caller continues after any failure too (a timeout,
+        // a CRC error). Only a request that the teardown cancels does not call back: the link
+        // closed, and the teardown owns what follows (else a handshake would continue on a closed
+        // link). notifyTimeout is off: one lost request does not drop the link.
         MSP.promise(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), {
             notifyTimeout: false,
-        })
-            .then(() => {
-                if (target.armingDisabled) {
-                    gui_log(i18n.getMessage("armingDisabled"));
-                } else {
-                    gui_log(i18n.getMessage("armingEnabled"));
-                    gui_log(
-                        i18n.getMessage(
-                            target.runawayTakeoffPreventionDisabled
-                                ? "runawayTakeoffPreventionDisabled"
-                                : "runawayTakeoffPreventionEnabled",
-                        ),
-                    );
-                }
-            })
-            .catch((error: unknown) => console.warn("MSP_SET_ARMING_DISABLED got no answer:", error))
-            .finally(() => onCompleteCallback?.());
+        }).then(applied, (error: unknown) => {
+            if (isMspCancelled(error)) {
+                return;
+            }
+            console.warn("MSP_SET_ARMING_DISABLED failed:", error);
+            onCompleteCallback?.();
+        });
     }
 
     loadSerialConfig(callback?: () => void) {
