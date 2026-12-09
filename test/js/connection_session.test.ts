@@ -1223,15 +1223,15 @@ describe("connection_session reboot target — recorded when the reboot starts",
     // The Presets and CLI tabs show no reboot dialog, and the loop keeps the failures of its retries
     // quiet. The end of the window reports that the FC did not reconnect.
     describe("a reboot window that ends without a reconnect", () => {
-        function rebootWithoutReconnect(tab: string) {
+        function rebootWithoutReconnect(tab: string, opens = false) {
             useDevicesStore().autoConnect = true;
             useNavigationStore().activeTab = tab;
             establishConnection();
             reinitializeConnection();
             serialHandlers.disconnect({ detail: true }); // the FC goes away and does not come back
-            // Each retry fails to open.
+            // Each retry fails to open, or it opens and its handshake gets no answer.
             serial.connect.mockImplementation(() => {
-                setTimeout(() => serialHandlers.connect?.({ detail: false }), 0);
+                setTimeout(() => serialHandlers.connect?.({ detail: opens }), 0);
             });
             dialogStore.open.mockClear();
         }
@@ -1251,6 +1251,31 @@ describe("connection_session reboot target — recorded when the reboot starts",
             try {
                 rebootWithoutReconnect("presets");
                 vi.advanceTimersByTime(30000);
+
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(failureDialogs()).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("waits for a handshake that still runs, then reports a stall once", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(30000);
+
+                // The retry opened, and its handshake gets no answer: the window waits for it.
+                expect(getConnectionState().isRebootWindowOpen).toBe(true);
+                expect(failureDialogs()).toBe(0);
+
+                // The stall watchdog drops the link; the next tick ends the window and reports.
+                serial.connect.mockImplementation(() => {
+                    setTimeout(() => serialHandlers.connect?.({ detail: false }), 0);
+                });
+                const stall = timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").at(-1);
+                (stall![1] as () => void)();
+                vi.advanceTimersByTime(2000);
 
                 expect(getConnectionState().isRebootWindowOpen).toBe(false);
                 expect(failureDialogs()).toBe(1);

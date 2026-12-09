@@ -1126,15 +1126,15 @@ function rebootReconnect() {
             // picking up the board.
             const waitedOut = !mayConnect && (driven || flasherOwnsPort() || ourDeviceBack);
 
-            // A retry that is still opening settles before the window ends: it opens, or its
-            // connectAttempt watchdog (10 s, 20 s for a manual target) ends it. If the window
-            // ended first, the session lease would end while the open runs, and an open that
-            // completes then has no owner (#5889 task 9). This also delays a window that Auto-
-            // Connect off or the flasher tab ends. A retry in its handshake keeps the lease (the
-            // link is open). An open that completes after its watchdog is a separate case: the
-            // transport must close it (serial.cancelPendingOpen).
-            const retryOpening = Boolean(connectionStore.connectingTo) && !state.linkOpen;
-            if (!connectionStore.connectionValid && retryOpening && state.isRebootWindowOpen) {
+            // A retry that still runs settles before the window ends. An open ends when it opens,
+            // or when its connectAttempt watchdog (10 s, 20 s for a manual target) fires. If the
+            // window ended first, the session lease would end while the open runs, and an open
+            // that completes then has no owner (#5889 task 9). A handshake ends when it connects,
+            // or when it fails; the window then reports the result once. This also delays a window
+            // that Auto-Connect off or the flasher tab ends. An open that completes after its
+            // watchdog is a separate case: the transport must close it (serial.cancelPendingOpen).
+            const retryRunning = Boolean(connectionStore.connectingTo) || state.linkOpen;
+            if (!connectionStore.connectionValid && retryRunning && state.isRebootWindowOpen) {
                 return;
             }
             if (connectionStore.connectionValid || timedOut || waitedOut) {
