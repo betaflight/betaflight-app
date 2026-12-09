@@ -23,7 +23,13 @@ import FileSystem from "../js/FileSystem";
 import { loadHeaderLayout, saveHeaderLayout, type HeaderLayout } from "./header_layout";
 import type { GraphPanelConfig } from "./stores/graph";
 import type { WorkspaceList } from "./stores/workspace";
-import { LEGACY_CHART_UNITS, migrateLegacyPitotBounds, parseChartUnits, rescaleGraphBounds, type ChartUnits } from "./display_units";
+import {
+    LEGACY_CHART_UNITS,
+    migrateLegacyPitotBounds,
+    parseChartUnits,
+    rescaleGraphBounds,
+    type ChartUnits,
+} from "./display_units";
 
 // Files with `pitotInChartUnits: true` keep pitot[0] bounds in chartUnits, as all other unit fields do.
 // Files without the marker keep pitot[0] bounds in m/s, for all values of speedUnits.
@@ -144,12 +150,18 @@ export async function saveWorkspaces(
 
     // Built before the first await: while the dialog is open the units can change, which rescales the
     // bounds in place, and the file must record the units its bounds are in.
+    // `pitotBoundsMigrated` is internal bookkeeping, not part of the file format.
+    const workspaces = (workspaceGraphConfigs as WorkspaceList).map((workspace) =>
+        workspace ? { title: workspace.title, graphConfig: workspace.graphConfig } : workspace,
+    );
     const data = JSON.stringify(
         {
             version: WORKSPACE_EXPORT_VERSION,
-            workspaces: workspaceGraphConfigs,
+            workspaces,
             headerLayout: loadHeaderLayout(),
             ...(chartUnits && { chartUnits }),
+            // New exports keep pitot[0] bounds in chartUnits like every other unit-sensitive field.
+            pitotInChartUnits: true,
         },
         undefined,
         4,
@@ -255,10 +267,10 @@ export async function loadWorkspaces(
         if (chartUnits) {
             const configs = (workspaces as WorkspaceList).map((workspace) => workspace?.graphConfig);
 
-            // Files older than version 3 keep pitot[0] bounds in m/s. Convert them to the recorded units first.
-            // The rescale below then keeps the raw range of these bounds.
-            const fileVersion = isVersioned ? (tmp.version as number) : 1;
-            if (fileVersion < PITOT_IN_CHART_UNITS_VERSION) {
+            // Files without `pitotInChartUnits: true` keep pitot[0] bounds in m/s. Convert them to the
+            // recorded units first; the rescale below then keeps the raw range of these bounds.
+            const pitotInChartUnits = isPlainObject(tmp) && tmp.pitotInChartUnits === true;
+            if (!pitotInChartUnits) {
                 migrateLegacyPitotBounds(configs, fileUnits);
             }
 
