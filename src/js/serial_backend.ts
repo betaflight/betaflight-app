@@ -238,7 +238,8 @@ export function resetApplication() {
     // from this one and mis-classify a fresh link as still-alive in the dead-link check.
     MSP.last_received_timestamp = null;
 
-    // Whatever the selection is now (it can fall back to virtual); a virtual connect does not add it.
+    // Remove it whatever the selection is now. The selection can fall back to virtual.
+    // A virtual connect does not add it.
     serial.removeEventListener("receive", read_serial_adapter);
 
     hide("#tabs ul.mode-connected");
