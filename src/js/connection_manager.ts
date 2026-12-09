@@ -79,6 +79,8 @@ export interface Lease {
     /** Who holds the lease. For logs and tests. */
     readonly owner: string;
     readonly kind: LeaseKind;
+    /** True for the lease of a firmware flash. The connection state shows FLASHING while it is held. */
+    readonly flash: boolean;
     /** True after release(). A released lease cannot be used again. */
     readonly released: boolean;
     /** Ends the lease, and the child lease that it has. Calling it again does nothing. */
@@ -111,6 +113,8 @@ export interface Lease {
 export interface OperationOptions {
     /** The session lease of the session that the operation runs inside (a child lease). */
     parent?: Lease;
+    /** The lease is the lease of a firmware flash. */
+    flash?: boolean;
 }
 
 /** The result of withLease(): the value of the function, or no lease. */
@@ -152,6 +156,7 @@ class OwnedLease implements Lease {
         readonly kind: LeaseKind,
         private readonly host: LeaseHost,
         private readonly onRelease: (lease: OwnedLease) => void,
+        readonly flash = false,
     ) {}
 
     get released(): boolean {
@@ -273,11 +278,12 @@ export class ConnectionManager {
     /**
      * Takes an operation lease.
      * @param owner - who takes it
-     * @param options - parent: the live session lease, for an operation inside the session
+     * @param options - parent: the live session lease, for an operation inside the session;
+     *   flash: the lease of a firmware flash
      * @returns the lease, or null when a lease that blocks it is held, or the parent is not the
      *   live session lease
      */
-    acquireOperation(owner: string, { parent }: OperationOptions = {}): Lease | null {
+    acquireOperation(owner: string, { parent, flash = false }: OperationOptions = {}): Lease | null {
         if (this._operation.value) {
             return null;
         }
@@ -285,12 +291,18 @@ export class ConnectionManager {
         if (parent ? parent !== session : session !== null) {
             return null;
         }
-        const lease = new OwnedLease(owner, "operation", this.host, (ended) => {
-            session?.children.delete(ended);
-            if (this._operation.value === ended) {
-                this._operation.value = null;
-            }
-        });
+        const lease = new OwnedLease(
+            owner,
+            "operation",
+            this.host,
+            (ended) => {
+                session?.children.delete(ended);
+                if (this._operation.value === ended) {
+                    this._operation.value = null;
+                }
+            },
+            flash,
+        );
         session?.children.add(lease);
         this._operation.value = lease;
         return lease;

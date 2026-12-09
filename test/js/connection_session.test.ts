@@ -2097,6 +2097,17 @@ describe("connection_session link ownership", () => {
         });
     });
 
+    // A regression guard: a held flash lease refuses a connect (#5889 task 21).
+    it("does not connect while the flash lease is held", () => {
+        getConnectionManager().acquireOperation("firmware_flasher", { flash: true });
+        serial.connect.mockClear();
+
+        connectDisconnect();
+
+        expect(serial.connect).not.toHaveBeenCalled();
+        expect(getConnectionManager().session).toBeNull();
+    });
+
     it("ends the session lease when the connect fails", () => {
         connectDisconnect();
         expect(getConnectionManager().session).not.toBeNull();

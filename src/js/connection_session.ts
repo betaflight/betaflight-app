@@ -589,16 +589,8 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
  */
 export function connectDisconnect({ automatic = false } = {}) {
     const connectionStore = useConnectionStore();
+    // connectLock also covers a flash: the flash holds an operation lease to its end.
     if (connectionStore.connectLock) {
-        return;
-    }
-
-    // The flasher owns the port while FLASHING; hard-block connect/disconnect
-    // (defence-in-depth alongside connectLock, for flows that grab the raw port).
-    // FLASHING is cleared by the flasher's exits and, as a safety net, by
-    // resetConnection — so a post-flash reconnect is never blocked.
-    if (getConnectionState().isFlashing) {
-        console.log(`${logHead} connect/disconnect ignored — flashing in progress`);
         return;
     }
 
@@ -739,11 +731,6 @@ function setConnectionTimeout() {
 }
 
 function resetConnection() {
-    // Safety net: any normal teardown clears a lingering FLASHING state, so the
-    // hard-block above can never strand a post-flash reconnect even if a flasher
-    // exit path missed its endFlashing().
-    getConnectionState().endFlashing();
-
     // Remove them whatever the selection is now: after an unplug the selection can fall back to
     // virtual before this runs. A virtual connect does not add them.
     serial.removeEventListener("connect", connectHandler);
