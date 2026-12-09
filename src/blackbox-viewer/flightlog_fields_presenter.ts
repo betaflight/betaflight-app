@@ -314,12 +314,10 @@ function decodeSpeed(value: number, { speedUnits }: PresentContext): string {
 }
 
 /** Speed fields logged in cm/s, converted to and from the current speed unit. */
-function speedConverter(): FieldConverter {
-    return {
-        toFriendly: (value, { speedUnits }) => (value / 100) * speedFactor(speedUnits),
-        fromFriendly: (value, { speedUnits }) => (value * 100) / speedFactor(speedUnits),
-    };
-}
+const SPEED_CONVERTER: FieldConverter = {
+    toFriendly: (value, { speedUnits }) => (value / 100) * speedFactor(speedUnits),
+    fromFriendly: (value, { speedUnits }) => (value * 100) / speedFactor(speedUnits),
+};
 
 /** decodeFieldToFriendly() for each field it knows; any other field is shown as a whole number. */
 const FIELD_DECODERS = fieldTable<FieldDecoder>([
