@@ -124,7 +124,7 @@ let sessionLease: Lease | null = null;
  * @returns the session lease, or null when another owner holds a lease
  */
 function holdSessionLease(): Lease | null {
-    if (sessionLease && !sessionLease.released) {
+    if (sessionLease && sessionLease === getConnectionManager().session) {
         return sessionLease;
     }
     const next = getConnectionManager().acquireSession("connection_session");

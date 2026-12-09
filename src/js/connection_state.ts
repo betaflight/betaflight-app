@@ -29,7 +29,8 @@
  * `ref`s, so a `computed` over a getter would track it if a consumer ever needs that. Leaf
  * module: at runtime it imports only `vue` (no Pinia, no serial_backend or connection_session; the device_handler
  * import is type-only), so the serial/port layer can import it without a cycle or an
- * active-pinia requirement.
+ * active-pinia requirement. The app instance is in the Pinia store src/stores/connectionInstances.ts
+ * (getConnectionState()).
  *
  * There is no transition table and no reconnect token. A reconnect uses the port from the last
  * selection. selectActivePort() reads isReconnecting and keeps that selection. It does not

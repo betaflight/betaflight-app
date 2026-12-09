@@ -286,13 +286,6 @@ function resetMocks() {
     connectionStore.connectionValid = false;
 }
 
-// connection_session keeps its session lease in a module variable, and the next test has a fresh
-// Pinia with a new manager. End the leases of this test, so that the module sees its lease as released.
-afterEach(() => {
-    getConnectionManager().endSession();
-    getConnectionManager().operation?.release();
-});
-
 // Drive the module into a "connected" state without the heavy MSP chain.
 // connectDisconnect() (disconnected branch) -> beginConnect() registers the
 // handlers and calls serial.connect(); we then fire the captured "connect"
