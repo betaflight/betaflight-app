@@ -216,10 +216,6 @@ class WebBluetooth extends SerialTransport {
         void this.disconnect();
     }
 
-    getConnectedDevice(): BleDevice | null {
-        return this.device;
-    }
-
     // Derive a stable path from the Web Bluetooth device.id. That id is the
     // browser's persistent per-device identifier, so the SAME device always
     // yields the SAME path across loadDevices()/refreshes — surviving an FC

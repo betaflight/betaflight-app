@@ -22,6 +22,8 @@
 import { ref, type Ref } from "vue";
 import semver from "semver";
 import MSP from "../js/msp";
+import { gui_log } from "../js/gui_log";
+import { i18n } from "../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
 import { cancelRebootReconnect, prepareRebootReconnect, scheduleRebootReconnect } from "../js/connection_session";
 
@@ -105,7 +107,8 @@ function shouldSkip(line: string): boolean {
     return !trimmed || trimmed.startsWith("#");
 }
 
-function parseErrors(lines: readonly string[]): string[] {
+/** The `###ERROR` lines of a CLI reply. */
+export function parseErrors(lines: readonly string[]): string[] {
     return lines.filter((line) => line.startsWith(ERROR_PREFIX));
 }
 
@@ -239,6 +242,14 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
 
     scheduleRebootReconnect();
     return { ok: saveError === null, error: saveError };
+}
+
+/** saveAndReconnect() for a tab that does not handle the failure itself: it shows the failure in the log. */
+export async function saveAndLogFailure(): Promise<void> {
+    const { ok } = await saveAndReconnect();
+    if (!ok) {
+        gui_log(i18n.getMessage("configurationSaveFailed"));
+    }
 }
 
 /**

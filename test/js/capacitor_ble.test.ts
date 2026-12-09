@@ -149,7 +149,6 @@ describe("CapacitorBle transport", () => {
         expect(ble.connectionId).toBe(PATH);
         expect(ble.bitrate).toBe(57600);
         expect(ble.deviceDescription).toBe(CC2541);
-        expect(ble.getConnectedDevice()?.path).toBe(PATH);
         expect(connected.mock.calls[0][0].detail).toBe(true);
     });
 

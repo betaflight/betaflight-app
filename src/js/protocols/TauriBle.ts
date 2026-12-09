@@ -112,10 +112,6 @@ class TauriBle extends SerialTransport {
         };
     }
 
-    getConnectedDevice(): TauriBlePort | null {
-        return this._connectedDevice;
-    }
-
     isBT11CorruptionPattern(expectedChecksum: number, computedChecksum?: number): boolean {
         if (expectedChecksum !== 0xff || computedChecksum === 0xff) {
             return false;

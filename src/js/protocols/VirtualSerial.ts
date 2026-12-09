@@ -69,9 +69,6 @@ class VirtualSerial extends SerialTransport {
         }
         return false;
     }
-    getConnectedDevice(): string | null {
-        return this.connectionId;
-    }
     getDevices(): Promise<VirtualDevice[]> {
         return Promise.resolve([{ path: VIRTUAL }]);
     }

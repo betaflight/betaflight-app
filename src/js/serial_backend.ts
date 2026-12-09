@@ -262,14 +262,22 @@ export function releaseArming(done: () => void) {
     mspHelper?.enableArming(() => done());
 }
 
-/** Clears the connection timestamp when the link closes. */
-export function clearConnectionTimestamp() {
-    connectionTimestamp = null;
+/**
+ * Sets the connection timestamp, and copies it to the global CONNECTION object for the Vue
+ * components after a small delay, so that the Vue app is mounted.
+ */
+function setConnectionTimestamp(value: number | null) {
+    connectionTimestamp = value;
     setTimeout(() => {
         if (globalThis.vm?.CONNECTION) {
-            globalThis.vm.CONNECTION.timestamp = null;
+            globalThis.vm.CONNECTION.timestamp = connectionTimestamp;
         }
     }, 100);
+}
+
+/** Clears the connection timestamp when the link closes. */
+export function clearConnectionTimestamp() {
+    setConnectionTimestamp(null);
 }
 
 // Centralized helper: show version mismatch warning and switch to CLI
@@ -398,13 +406,7 @@ export function onOpenVirtual(hooksOfSession: SessionHooks) {
     connectionStore.virtualApiVersion =
         connectedTo?.type === "virtual" ? connectedTo.apiVersion : useDevicesStore().virtualApiVersion;
 
-    // Set connection timestamp for virtual connections
-    connectionTimestamp = Date.now();
-    setTimeout(() => {
-        if (globalThis.vm?.CONNECTION) {
-            globalThis.vm.CONNECTION.timestamp = connectionTimestamp;
-        }
-    }, 100);
+    setConnectionTimestamp(Date.now());
 
     mspHelper = new MspHelper();
 
@@ -557,15 +559,7 @@ async function processUid() {
         return;
     }
 
-    connectionTimestamp = Date.now();
-
-    // Update the global CONNECTION object for Vue components
-    // Use a small delay to ensure the Vue app is mounted
-    setTimeout(() => {
-        if (globalThis.vm?.CONNECTION) {
-            globalThis.vm.CONNECTION.timestamp = connectionTimestamp;
-        }
-    }, 100);
+    setConnectionTimestamp(Date.now());
 
     gui_log(i18n.getMessage("uniqueDeviceIdReceived", fcStore.config.deviceIdentifier));
 

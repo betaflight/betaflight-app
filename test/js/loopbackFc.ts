@@ -251,10 +251,6 @@ export class LoopbackFc extends SerialTransport {
         return Promise.resolve([]);
     }
 
-    getConnectedDevice(): string | null {
-        return this.connectionId;
-    }
-
     /** The MSP codes received, in order. */
     get requestCodes(): number[] {
         return this.requests.map((request) => request.code);

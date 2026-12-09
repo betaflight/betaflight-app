@@ -83,10 +83,6 @@ export class FakeTransport extends EventTarget {
 
     getDevices = vi.fn((): Promise<unknown[]> => Promise.resolve([]));
 
-    getConnectedDevice(): unknown {
-        return null;
-    }
-
     receive(data: Uint8Array): void {
         this.dispatchEvent(new CustomEvent("receive", { detail: data }));
     }

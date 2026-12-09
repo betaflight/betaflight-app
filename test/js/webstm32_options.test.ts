@@ -1,6 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import type { LeaseLink } from "../../src/js/connection_manager";
 
 const messages: string[] = [];
 
@@ -13,10 +12,7 @@ vi.mock("../../src/js/serial", async () => {
         removeEventListener: vi.fn(),
         capabilitiesOf: vi.fn(() => ({ serialOptions: true })),
     };
-    // The facade registers itself as the link of the leases; this mock does it in its place.
-    const { registerLeaseLink } = await import("../../src/js/connection_manager");
-    registerLeaseLink(serial as unknown as LeaseLink);
-    return { serial };
+    return (await import("./leaseLinkMock")).serialModule(serial);
 });
 
 import STM32 from "../../src/js/protocols/webstm32";

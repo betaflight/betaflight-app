@@ -239,10 +239,6 @@ class WebSerial extends SerialTransport {
         void this.disconnect();
     }
 
-    getConnectedDevice(): WebSerialPort | null {
-        return this.port;
-    }
-
     /**
      * Return the raw W3C SerialPort for a given path, so callers that need direct
      * port access (e.g. esptool-js for ESP32 flashing) can own open/close and signals.
