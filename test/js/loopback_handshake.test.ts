@@ -129,6 +129,38 @@ describe("loopback mock FC", () => {
         expect(useDevicesStore().pickerDisabled).toBe(false);
     }, 10000);
 
+    it("finishes a disconnect when a cleanup of the MSP queue cancels the arming release", async () => {
+        connectDisconnect();
+        await vi.waitFor(() => expect(useConnectionStore().connectionValid).toBe(true), { timeout: 2000 });
+
+        // The FC does not answer the release, and a tab switch clears the MSP queue meanwhile.
+        loopback().overrides.set(MSPCodes.MSP_SET_ARMING_DISABLED, () => null);
+        connectDisconnect();
+        await vi.waitFor(() =>
+            expect(loopback().requestCodes.filter((c) => c === MSPCodes.MSP_SET_ARMING_DISABLED)).toHaveLength(2),
+        );
+        MSP.callbacks_cleanup();
+
+        // The close does not wait for the retries of the release (3 x MSP.TIMEOUT).
+        await vi.waitFor(() => expect(serial.connected).toBe(false), { timeout: MSP.TIMEOUT / 2 });
+    });
+
+    it("finishes a disconnect when the arming release is cancelled because the link closed", async () => {
+        connectDisconnect();
+        await vi.waitFor(() => expect(useConnectionStore().connectionValid).toBe(true), { timeout: 2000 });
+
+        loopback().overrides.set(MSPCodes.MSP_SET_ARMING_DISABLED, () => null);
+        connectDisconnect();
+        await vi.waitFor(() =>
+            expect(loopback().requestCodes.filter((c) => c === MSPCodes.MSP_SET_ARMING_DISABLED)).toHaveLength(2),
+        );
+        MSP.disconnect_cleanup(); // cancels with the reason "disconnected"
+
+        await vi.waitFor(() => expect(serial.connected).toBe(false), { timeout: MSP.TIMEOUT / 2 });
+        expect(getConnectionState().linkOpen).toBe(false);
+        expect(useDevicesStore().pickerDisabled).toBe(false);
+    });
+
     it("does not continue the handshake when the link drops while arming is disabled", async () => {
         // The FC does not answer MSP_SET_ARMING_DISABLED, so the handshake waits for it.
         loopback().overrides.set(MSPCodes.MSP_SET_ARMING_DISABLED, () => null);

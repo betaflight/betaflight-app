@@ -253,11 +253,12 @@ export function resetApplication() {
 
 /**
  * Re-enables arming before an intentional disconnect, then calls back. Without a handshake (no
- * MSP helper) it does not call back.
- * @param done - called when the FC has answered
+ * MSP helper) it does not call back. The disconnect finishes after every end of the request, also
+ * after a cancel: the close sees the intentional mark and does not tear down the UI again.
+ * @param done - called when the release ends
  */
 export function releaseArming(done: () => void) {
-    mspHelper?.enableArming(done);
+    mspHelper?.enableArming(() => done());
 }
 
 /** Clears the connection timestamp when the link closes. */
@@ -607,7 +608,12 @@ async function processCraftName() {
     }
 
     fcStore.config.armingDisabled = false;
-    mspHelper!.disableArming(setRtc);
+    // A cancelled request (the link closed, or a disconnect cleared the queue) ends the handshake.
+    mspHelper!.disableArming((cancelled) => {
+        if (!cancelled) {
+            setRtc();
+        }
+    });
 }
 
 function setRtc() {
