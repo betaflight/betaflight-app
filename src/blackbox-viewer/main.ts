@@ -75,14 +75,14 @@ import { useGraphStore } from "./stores/graph";
 import { usePlaybackStore, GRAPH_STATE_PAUSED, type OffsetCacheEntry } from "./stores/playback";
 import { useWorkspaceStore, type WorkspaceList } from "./stores/workspace";
 import { useAppStore } from "./stores/app";
-import { CHART_UNITS_PREF, PITOT_BOUNDS_MIGRATED_PREF, useSettingsStore } from "./stores/settings";
+import { CHART_UNITS_PREF, useSettingsStore } from "./stores/settings";
 import {
     currentChartUnits,
     parseChartUnits,
     LEGACY_CHART_UNITS,
+    migrateLegacyPitotBounds,
     rescaleGraphBounds,
     sameChartUnits,
-    PITOT_ONLY,
     type ChartUnits,
 } from "./display_units";
 import { watch } from "vue";
