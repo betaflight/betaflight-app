@@ -29,14 +29,6 @@ import { createPinia, setActivePinia } from "pinia";
 
 const mspCleanup = vi.hoisted(() => vi.fn());
 
-// The stub is reactive because the real module is — discovery exports
-// reactive(new Discovery()). The store reads it through computed(), which only invalidates
-// on a reactive source, so a plain object literal here would stub out the very property the
-// store depends on and quietly freeze selectedDevice at its initial value.
-vi.mock("../../src/js/discovery", async () => {
-    const { reactive } = await import("vue");
-    return { default: reactive({ devicePicker: { selectedDevice: "noselection" } }) };
-});
 vi.mock("../../src/js/msp", () => ({ default: { callbacks_cleanup: mspCleanup } }));
 
 import { useConnectionStore } from "../../src/stores/connection";
