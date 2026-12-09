@@ -241,12 +241,8 @@ import MSP from "../../src/js/msp";
 import MSPCodes from "../../src/js/msp/MSPCodes";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { EventBus } from "../../src/components/eventBus";
-import { __resetConnectionStateForTests, getConnectionState, State } from "../../src/js/connection_state";
-import {
-    __resetConnectionManagerForTests,
-    getConnectionManager,
-    registerLeaseLink,
-} from "../../src/js/connection_manager";
+import { State } from "../../src/js/connection_state";
+import { registerLeaseLink } from "../../src/js/connection_manager";
 
 // As in the real store: connectLock is read-only and reads the connection manager.
 Object.defineProperty(connectionStore, "connectLock", {
@@ -255,6 +251,7 @@ Object.defineProperty(connectionStore, "connectLock", {
 import { useNavigationStore } from "../../src/stores/navigation";
 import { gui_log } from "../../src/js/gui_log";
 import { useConnectionStore } from "../../src/stores/connection";
+import { getConnectionManager, getConnectionState } from "../../src/stores/connectionInstances";
 
 // Reset all mock state and bring the module to a known DISCONNECTED state
 // before each test. Because module-private state (isConnected,
@@ -263,8 +260,8 @@ import { useConnectionStore } from "../../src/stores/connection";
 // down so the next test starts clean.
 function resetMocks() {
     vi.clearAllMocks();
-    // serial_backend reads the real flightController store: give every test a fresh one,
-    // whether or not its describe block installs a Pinia of its own.
+    // A fresh Pinia for every test, whether or not its describe block installs one: it also makes
+    // a new connection state and manager, so no case inherits a reboot phase or a lease.
     setActivePinia(createPinia());
     const connectionStore = useConnectionStore();
     Object.keys(serialHandlers).forEach((k) => delete serialHandlers[k]);
@@ -287,12 +284,14 @@ function resetMocks() {
     // Restore the connection flags the reboot/virtual tests mutate.
     connectionStore.virtualMode = false;
     connectionStore.connectionValid = false;
-    // The reboot tests drive the connection state into REBOOTING/RECONNECTING via
-    // reinitializeConnection(); reset the singleton so a later case can't inherit a
-    // non-IDLE phase (and a stale isReconnecting) from execution order.
-    __resetConnectionStateForTests();
-    __resetConnectionManagerForTests();
 }
+
+// connection_session keeps its session lease in a module variable, and the next test has a fresh
+// Pinia with a new manager. End the leases of this test, so that the module sees its lease as released.
+afterEach(() => {
+    getConnectionManager().endSession();
+    getConnectionManager().operation?.release();
+});
 
 // Drive the module into a "connected" state without the heavy MSP chain.
 // connectDisconnect() (disconnected branch) -> beginConnect() registers the
