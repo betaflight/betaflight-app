@@ -74,6 +74,20 @@ describe("MSP CLI queue", () => {
         ]);
     });
 
+    it("ends a rebooting command on the Rebooting line, which has no ETX", () => {
+        const results = [];
+        MSP.send_cli_command("save", (lines, error) => results.push({ lines, error }), { timeoutMs: 5000 });
+
+        // The FC prints the line and resets. A BLE link stays open, so no close ends the command.
+        const reply = "\r\n# saving\r\n\r\nRebooting";
+        MSP.read(toReadInfo([STX, ...Array.from(reply, (c) => c.codePointAt(0))]));
+
+        expect(results).toEqual([{ lines: ["", "# saving", "", "Rebooting"], error: null }]);
+        expect(MSP.state).toBe(MSP.decoder_states.IDLE);
+        vi.advanceTimersByTime(5000);
+        expect(results).toHaveLength(1);
+    });
+
     it("fires the callback with an error when a command times out", () => {
         const results = [];
         MSP.send_cli_command("slow", (lines, error) => results.push({ cmd: "slow", lines, error }), { timeoutMs: 100 });

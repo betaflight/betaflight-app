@@ -698,18 +698,21 @@ const MSP = {
     },
 };
 
+const CLI_REBOOT_LINE = "Rebooting";
+
+function endCliReply(msp: typeof MSP): void {
+    msp.cli_output.push(msp.cli_buffer.join(""));
+    msp.cli_buffer.length = 0;
+    msp.state = msp.decoder_states.IDLE;
+    msp.cli_callback?.(msp.cli_output);
+}
+
 // One handler per decoder state, fed a byte at a time by MSP.read().
 const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) => void>> = {
     [MSP.decoder_states.CLI_COMMAND](chunk) {
         switch (chunk) {
             case this.symbols.END_OF_TEXT:
-                this.cli_output.push(this.cli_buffer.join(""));
-                this.cli_buffer.length = 0;
-                this.state = this.decoder_states.IDLE;
-                if (this.cli_callback) {
-                    const response = this.cli_output;
-                    this.cli_callback(response);
-                }
+                endCliReply(this);
                 break;
             case this.symbols.LINE_FEED:
                 this.cli_output.push(this.cli_buffer.join(""));
@@ -720,6 +723,11 @@ const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) =>
                 break;
             default:
                 this.cli_buffer.push(String.fromCodePoint(chunk));
+                // A reboot (save, exit, bl, msc) ends the reply with this line and no ETX.
+                // The link can stay open (BLE), so end the reply here.
+                if (this.cli_buffer.length === CLI_REBOOT_LINE.length && this.cli_buffer.join("") === CLI_REBOOT_LINE) {
+                    endCliReply(this);
+                }
                 break;
         }
     },
