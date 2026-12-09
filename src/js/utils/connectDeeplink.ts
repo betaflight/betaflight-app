@@ -59,11 +59,10 @@ export function isDeeplinkTarget(value: string): boolean {
 }
 
 /**
- * The manual connection target named by a `?connect=` query parameter, if it is one the app
- * may open. Untrusted input — whatever a link contained — so anything that is not an allowed
- * network target is rejected rather than passed on.
+ * The value of a `?connect=` query parameter, trimmed. Untrusted input — whatever a link
+ * contained: parseAddress(value, "deeplink") applies the deeplink rules (isDeeplinkTarget).
  * @param search - a URL query string, e.g. window.location.search ("?connect=wss://…").
- * @returns the target to connect to (e.g. "wss://192.168.4.1:5761"), or null.
+ * @returns the trimmed value, or null when there is none.
  */
 export function parseConnectDeeplink(search: string): string | null {
     let value: string | null;
@@ -74,7 +73,5 @@ export function parseConnectDeeplink(search: string): string | null {
         return null;
     }
 
-    const target = (value ?? "").trim();
-
-    return isDeeplinkTarget(target) ? target : null;
+    return value?.trim() || null;
 }

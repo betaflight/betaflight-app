@@ -301,10 +301,6 @@ class TauriSerial extends SerialTransport {
             .catch((error) => console.error(`${logHead} Bootstrap failed:`, error));
     }
 
-    getConnectedDevice(): string | null {
-        return this.connectionId;
-    }
-
     handleFatalSerialError(): void {
         // On fatal errors (broken pipe, port gone) just disconnect cleanly. The
         // monitor loop resumes once we are disconnected and surfaces the removal

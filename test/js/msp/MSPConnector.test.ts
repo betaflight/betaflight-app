@@ -21,7 +21,6 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import type { LeaseLink } from "../../../src/js/connection_manager";
 
 const { serialMock } = vi.hoisted(() => ({
     serialMock: {
@@ -32,10 +31,7 @@ const { serialMock } = vi.hoisted(() => ({
     },
 }));
 vi.mock("../../../src/js/serial", async () => {
-    // The facade registers itself as the link of the leases; this mock does it in its place.
-    const { registerLeaseLink } = await import("../../../src/js/connection_manager");
-    registerLeaseLink(serialMock as unknown as LeaseLink);
-    return { serial: serialMock };
+    return (await import("../leaseLinkMock")).serialModule(serialMock);
 });
 // Listener bookkeeping only; stubbing these also keeps the flasher import cycle out of the test.
 vi.mock("../../../src/js/msp/MSPHelper", () => ({ default: vi.fn() }));

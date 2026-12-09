@@ -27,14 +27,13 @@ import MSPCodes from "../msp/MSPCodes";
 import { serial } from "../serial";
 import type { Lease } from "../connection_manager";
 import { isConnectable } from "../device_address";
-import { MIN_FC_VERSION_FOR_MSP_CLI, isMspCliSupported } from "../../composables/useMspCliSession";
+import { MIN_FC_VERSION_FOR_MSP_CLI, isMspCliSupported, parseErrors, send } from "../../composables/useMspCliSession";
 import semver from "semver";
 import { useFlightControllerStore } from "../../stores/fc";
 import { addTimeout, removeTimeout } from "../timers";
 import { useConnectionStore } from "../../stores/connection";
 import { DEFAULT_BAUDS, useDevicesStore } from "../../stores/devices";
 
-const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 const CONNECT_TIMEOUT_MS = 10000;
 const TIMEOUT_NAME = "msp_restore_timeout";
 // Time to let the `save` command flush to the FC before we tear down the connection.
@@ -186,19 +185,7 @@ class AutoRestore {
      * failure in `errors` and the log, so the batch carries on with the next line.
      */
     _sendCliCommand(command: string, errors: CliError[]): Promise<string[] | null> {
-        return new Promise<string[]>((resolve, reject) => {
-            MSP.send_cli_command(
-                command,
-                (data, error) => {
-                    if (error) {
-                        reject(error);
-                        return;
-                    }
-                    resolve(Array.isArray(data) ? data : []);
-                },
-                { timeoutMs: DEFAULT_COMMAND_TIMEOUT_MS },
-            );
-        }).catch((error) => {
+        return send(command).catch((error) => {
             const message = String(error?.message ?? error);
             errors.push({ command, error: message });
             gui_log(`CLI command failed: ${command} — ${message}`);
@@ -231,7 +218,7 @@ class AutoRestore {
 
                 // Check for error lines in response
                 if (response) {
-                    const errorLines = response.filter((l) => l?.startsWith("###ERROR"));
+                    const errorLines = parseErrors(response);
                     if (errorLines.length > 0) {
                         errors.push({ command: trimmed, error: errorLines.join("; ") });
                         gui_log(`CLI command failed: ${trimmed} — ${errorLines.join("; ")}`);

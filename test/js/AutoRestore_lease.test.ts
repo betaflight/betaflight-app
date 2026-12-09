@@ -20,7 +20,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LeaseLink } from "../../src/js/connection_manager";
 
 // The restore opens and closes the link through the lease that the flasher tab gives it (#5889 task 9).
 
@@ -33,10 +32,7 @@ vi.mock("../../src/js/serial", async () => {
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
     };
-    // The facade registers itself as the link of the leases; this mock does it in its place.
-    const { registerLeaseLink } = await import("../../src/js/connection_manager");
-    registerLeaseLink(serial as unknown as LeaseLink);
-    return { serial };
+    return (await import("./leaseLinkMock")).serialModule(serial);
 });
 vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));

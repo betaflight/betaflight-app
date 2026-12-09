@@ -75,16 +75,6 @@ class Websocket extends SerialTransport {
         };
     }
 
-    getConnectedDevice(): WebsocketDevice {
-        return {
-            path: this.address,
-            displayName: `Betaflight SITL`,
-            vendorId: 0,
-            productId: 0,
-            port: 0,
-        };
-    }
-
     async getDevices(): Promise<WebsocketDevice[]> /* NOSONAR: implements the async SerialProtocol interface */ {
         return [];
     }

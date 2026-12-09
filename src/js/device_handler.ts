@@ -333,8 +333,7 @@ class DeviceHandler {
         const store = useDevicesStore();
 
         // Match on the connectionId, which every transport sets to the device path on connect.
-        // Do not compare device objects: getConnectedDevice() gives a native handle, not the
-        // object in the device list. The connection type says which list the device is in.
+        // The connection type says which list the device is in.
         const protocol = serial.protocol;
         const connectionId = serial.connectionId;
         if (serial.connected && connectionId && protocol && protocol !== "virtual") {

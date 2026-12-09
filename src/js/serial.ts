@@ -98,7 +98,6 @@ export interface SerialProtocol extends SerialTransport {
      * instance per connection call it once they are done with one; the instance is unusable after.
      */
     dispose?(): Promise<void>;
-    getConnectedDevice(): unknown;
 }
 
 /** An open of a transport, from connect() until it settles. */
@@ -541,13 +540,6 @@ class Serial extends EventTarget {
         } catch (error) {
             console.error(`${this.logHead} Error during force close:`, error);
         }
-    }
-
-    /**
-     * Get the currently connected device
-     */
-    getConnectedDevice(): unknown {
-        return this._protocol?.getConnectedDevice() || null;
     }
 
     /**

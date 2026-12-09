@@ -256,7 +256,7 @@ import {
     MIN_FC_VERSION_FOR_MSP_CLI,
     isMspCliSupported,
     exitAndReconnect,
-    saveAndReconnect,
+    saveAndLogFailure,
     useMspCliSession,
 } from "@/composables/useMspCliSession";
 import { useDialog } from "@/composables/useDialog";
@@ -527,15 +527,7 @@ async function restoreBackup(backup: Backup) {
     }
 
     gui_log(t("userBackupRestoreSuccess"));
-    await saveOnFC();
-}
-
-// The FC did not confirm the save. Tell the user.
-async function saveOnFC() {
-    const { ok } = await saveAndReconnect();
-    if (!ok) {
-        gui_log(t("configurationSaveFailed"));
-    }
+    await saveAndLogFailure();
 }
 
 function closeRestoreErrors(saveAnyway: boolean) {
@@ -549,7 +541,7 @@ async function handleRestoreErrorsClose() {
     restoreSavePressed.value = false;
 
     if (savePressed) {
-        await saveOnFC();
+        await saveAndLogFailure();
         return;
     }
 

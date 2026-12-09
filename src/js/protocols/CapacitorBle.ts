@@ -132,10 +132,6 @@ class CapacitorBle extends SerialTransport {
         );
     }
 
-    getConnectedDevice(): CapacitorBleDevice | null {
-        return this.devices.find((d) => d.path === this.connectionId) || null;
-    }
-
     async getDevices(): Promise<CapacitorBleDevice[]> {
         if (!plugin) return [];
 

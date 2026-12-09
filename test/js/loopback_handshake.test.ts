@@ -117,6 +117,20 @@ describe("loopback mock FC", () => {
         expect(codes.slice(0, handshake.length)).toEqual(handshake);
     });
 
+    it("copies the connection timestamp to the global CONNECTION object, and clears it on disconnect", async () => {
+        const vm = { CONNECTION: { timestamp: null as number | null } };
+        (globalThis as unknown as { vm: typeof vm }).vm = vm;
+        try {
+            connectDisconnect();
+            await vi.waitFor(() => expect(vm.CONNECTION.timestamp).toEqual(expect.any(Number)), { timeout: 2000 });
+
+            await serial.disconnect();
+            await vi.waitFor(() => expect(vm.CONNECTION.timestamp).toBeNull(), { timeout: 2000 });
+        } finally {
+            delete (globalThis as unknown as { vm?: typeof vm }).vm;
+        }
+    });
+
     it("finishes a disconnect when the FC does not answer the arming release", async () => {
         connectDisconnect();
         await vi.waitFor(() => expect(useConnectionStore().connectionValid).toBe(true), { timeout: 2000 });

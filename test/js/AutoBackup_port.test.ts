@@ -20,7 +20,6 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { LeaseLink } from "../../src/js/connection_manager";
 
 // The backup before a flash connects to the selected serial port. The desktop app lists serial
 // ports under their OS path ("/dev/ttyACM0", "COM8"), not Web Serial's "serial_N", so a prefix
@@ -47,10 +46,7 @@ vi.mock("../../src/js/serial", async () => {
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
     };
-    // The facade registers itself as the link of the leases; this mock does it in its place.
-    const { registerLeaseLink } = await import("../../src/js/connection_manager");
-    registerLeaseLink(serial as unknown as LeaseLink);
-    return { serial };
+    return (await import("./leaseLinkMock")).serialModule(serial);
 });
 vi.mock("../../src/js/gui_log", () => ({ gui_log: guiLog }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));

@@ -21,7 +21,6 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
-import type { LeaseLink } from "../../src/js/connection_manager";
 
 const { platform, protocol, loader, transport, esptool } = vi.hoisted(() => {
     const loader = {
@@ -68,10 +67,7 @@ vi.mock("../../src/js/serial", async () => {
         }),
         capabilitiesOf: vi.fn(() => ({ nativePort: platform.nativePort })),
     };
-    // The facade registers itself as the link of the leases; this mock does it in its place.
-    const { registerLeaseLink } = await import("../../src/js/connection_manager");
-    registerLeaseLink(serial as unknown as LeaseLink);
-    return { serial };
+    return (await import("./leaseLinkMock")).serialModule(serial);
 });
 vi.mock("esptool-js", () => esptool);
 

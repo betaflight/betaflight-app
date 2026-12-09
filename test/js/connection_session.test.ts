@@ -114,10 +114,7 @@ vi.mock("../../src/js/cli_panel", () => ({
 }));
 
 vi.mock("../../src/js/serial", async () => {
-    // The facade registers itself as the link of the leases; this mock does it in its place.
-    const { registerLeaseLink } = await import("../../src/js/connection_manager");
-    registerLeaseLink(serial as unknown as LeaseLink);
-    return { __esModule: true, serial };
+    return (await import("./leaseLinkMock")).serialModule(serial);
 });
 
 // MSP — send_message is a no-op so onOpen's MSP chain stalls harmlessly

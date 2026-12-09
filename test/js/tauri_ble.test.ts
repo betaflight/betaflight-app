@@ -132,7 +132,7 @@ describe("TauriBle.connect", () => {
         expect(ble.connected).toBe(true);
         expect(ble.connectionId).toBe("bluetooth_uuid-1");
         expect(ble.deviceDescription?.name).toBe("CC2541");
-        expect(ble.getConnectedDevice()?.displayName).toBe("FC");
+        expect(ble._connectedDevice?.displayName).toBe("FC");
         expect(connects).toEqual([true]);
     });
 
@@ -143,7 +143,7 @@ describe("TauriBle.connect", () => {
         await ble.connect("bluetooth_uuid-9");
 
         expect(connectArgs().id).toBe("uuid-9");
-        expect(ble.getConnectedDevice()).toEqual(expect.objectContaining({ path: "bluetooth_uuid-9" }));
+        expect(ble.connectionId).toBe("bluetooth_uuid-9");
     });
 
     it("forwards notification bytes as receive events", async () => {
@@ -191,7 +191,6 @@ describe("TauriBle.disconnect", () => {
 
         expect(ble.connected).toBe(false);
         expect(ble.connectionId).toBeNull();
-        expect(ble.getConnectedDevice()).toBeNull();
         expect(disconnects).toEqual([true]);
     });
 

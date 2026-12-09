@@ -252,7 +252,7 @@ function disconnectHandler(event: Event) {
  * Honor a `?connect=` deeplink by opening the manual connection it names. A shared link (QR
  * code, bookmark, chat message) can point the configurator straight at a network target such
  * as an ELRS Wi-Fi module or a SITL endpoint, so it connects on load without the address being
- * typed. Only ws://, wss:// and tcp:// targets are accepted (see parseConnectDeeplink) — a
+ * typed. Only ws://, wss:// and tcp:// targets are accepted (see isDeeplinkTarget) — a
  * serial path in a link means nothing on someone else's machine.
  *
  * The parameter is stripped from the URL first: a refresh must not reconnect on its own (the FC

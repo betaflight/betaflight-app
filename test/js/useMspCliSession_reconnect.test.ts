@@ -91,7 +91,11 @@ vi.mock("../../src/js/msp", () => ({
     default: { send_cli_command: vi.fn() },
 }));
 
-import { exitAndReconnect, saveAndReconnect } from "../../src/composables/useMspCliSession";
+vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
+vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
+
+import { exitAndReconnect, saveAndLogFailure, saveAndReconnect } from "../../src/composables/useMspCliSession";
+import { gui_log } from "../../src/js/gui_log";
 import MSP from "../../src/js/msp";
 import { createPinia, setActivePinia } from "pinia";
 import { useDevicesStore } from "../../src/stores/devices";
@@ -206,6 +210,24 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         expect(prepareRebootReconnect).toHaveBeenCalledTimes(1);
         expect(cancelRebootReconnect).toHaveBeenCalledTimes(1);
         expect(scheduleRebootReconnect).not.toHaveBeenCalled();
+        errSpy.mockRestore();
+    });
+
+    // Presets and Backups show a failed save in the log; a save that reboots logs nothing.
+    it("logs a failed save, and does not log a save that reboots", async () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.(["###ERROR IN save: PLEASE FIX ERRORS THEN 'SAVE'"], null);
+        });
+        await saveAndLogFailure();
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("configurationSaveFailed");
+
+        vi.mocked(gui_log).mockClear();
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
+        await saveAndLogFailure();
+        expect(gui_log).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });
 

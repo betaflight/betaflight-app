@@ -47,14 +47,12 @@ describe("VirtualSerial EventTarget", () => {
     it("has no connectionId when it is not connected", async () => {
         const vs = await newVirtual();
         expect(vs.connectionId).toBeNull();
-        expect(vs.getConnectedDevice()).toBeNull();
 
         vs.connect("virtual", {});
         expect(vs.connectionId).toBe("virtual");
 
         vs.disconnect();
         expect(vs.connectionId).toBeNull();
-        expect(vs.getConnectedDevice()).toBeNull();
     });
 });
 

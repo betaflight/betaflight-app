@@ -140,10 +140,6 @@ class TauriTcp extends SerialTransport {
         return this._portInfo(url);
     }
 
-    getConnectedDevice(): TauriTcpDevice {
-        return this._portInfo(this.address);
-    }
-
     /**
      * @returns a port entry for the picker, or null when the bridge has no address yet
      */

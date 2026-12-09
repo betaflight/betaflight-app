@@ -528,10 +528,6 @@ class CapacitorSerial extends SerialTransport {
             return { bytesSent: 0 };
         }
     }
-
-    getConnectedDevice(): CapacitorSerialPort | null {
-        return this.currentDevice;
-    }
 }
 
 export default CapacitorSerial;

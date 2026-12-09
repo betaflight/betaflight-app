@@ -183,16 +183,6 @@ class CapacitorTcp extends SerialTransport {
         };
     }
 
-    getConnectedDevice(): CapacitorTcpDevice {
-        return {
-            path: this.address,
-            displayName: `Betaflight TCP`,
-            vendorId: 0,
-            productId: 0,
-            port: 0,
-        };
-    }
-
     async getDevices(): Promise<CapacitorTcpDevice[]> /* NOSONAR: implements the async SerialProtocol interface */ {
         return [];
     }
