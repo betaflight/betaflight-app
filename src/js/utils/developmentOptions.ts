@@ -65,7 +65,7 @@ export function applyDevelopmentOptions(options: DevelopmentOptions): void {
     setConfig(options);
 
     // The device store holds the picker's copy (already saved above, so patch it rather than
-    // call its saving setters); DeviceHandler reselects when it changes.
+    // call its saving setters); Discovery reselects when it changes.
     const patch: Partial<Record<"showVirtualMode" | "showManualMode" | "showAllSerialDevices", boolean>> = {};
     if (options.showVirtualMode !== undefined) {
         patch.showVirtualMode = options.showVirtualMode;

@@ -118,8 +118,8 @@ function samePaths(a: DeviceEntry[], b: DeviceEntry[]) {
  * selectActivePort() via getConnectionState().isReconnecting; the previously-selected port stays
  * put as the reconnect target.
  */
-class DeviceHandler {
-    logHead = "[DEVICEHANDLER]";
+class Discovery {
+    logHead = "[DISCOVERY]";
 
     constructor() {
         checkCompatibility();
@@ -453,4 +453,4 @@ class DeviceHandler {
 }
 
 // Plain, not reactive: what components display lives in the device store.
-export default new DeviceHandler();
+export default new Discovery();

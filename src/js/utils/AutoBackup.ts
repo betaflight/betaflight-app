@@ -20,7 +20,7 @@
  */
 
 import { ref } from "vue";
-import DeviceHandler from "../device_handler";
+import Discovery from "../discovery";
 import FileSystem from "../FileSystem";
 import { generateFilename } from "./generate_filename";
 import { gui_log } from "../gui_log";
@@ -417,7 +417,7 @@ class AutoBackup {
             if (this.callback) {
                 this.callback(true);
             }
-        } else if (selection?.type === "serial" && DeviceHandler.isListedDevice(selection)) {
+        } else if (selection?.type === "serial" && Discovery.isListedDevice(selection)) {
             this.boundHandleConnect = this.handleConnect.bind(this);
             serial.addEventListener("connect", this.boundHandleConnect, { once: true });
             // A refused connect (the flash lease ended) sends a "connect" event with false too.

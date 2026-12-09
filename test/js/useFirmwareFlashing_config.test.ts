@@ -26,7 +26,7 @@ const { dfuConnect } = vi.hoisted(() => ({ dfuConnect: vi.fn() }));
 
 vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({}) }));
 vi.mock("../../src/js/Analytics", () => ({ getTracking: () => null }));
-vi.mock("../../src/js/device_handler", () => ({
+vi.mock("../../src/js/discovery", () => ({
     default: {
         isListedDevice: () => false,
     },

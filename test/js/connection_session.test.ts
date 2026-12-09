@@ -149,7 +149,7 @@ vi.mock("../../src/js/port_usage", () => ({
     default: { initialize: vi.fn(), reset: vi.fn() },
 }));
 
-vi.mock("../../src/js/device_handler", () => ({
+vi.mock("../../src/js/discovery", () => ({
     __esModule: true,
     default: {
         initialize: vi.fn(),
@@ -232,7 +232,7 @@ import {
     reinitializeConnection,
     scheduleRebootReconnect,
 } from "../../src/js/connection_session";
-import DeviceHandler from "../../src/js/device_handler";
+import Discovery from "../../src/js/discovery";
 import { useDevicesStore } from "../../src/stores/devices";
 import { set as setConfig } from "../../src/js/ConfigStorage";
 import MSP from "../../src/js/msp";
@@ -1190,7 +1190,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
     });
 
     afterEach(() => {
-        vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
+        vi.mocked(Discovery.describeDevice).mockImplementation((address) => ({
             path: (address as { id: string }).id,
             vendorId: 1155,
             productId: 22336,
@@ -1335,7 +1335,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
                 establishConnection();
                 reinitializeConnection();
                 serialHandlers.disconnect({ detail: true }); // the FC re-enumerates
-                vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
+                vi.mocked(Discovery.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
 
                 // Before the flush, the user connects again; the handshake gets no answer yet.
                 connectDisconnect();
@@ -1345,7 +1345,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
                 expect(getConnectionState().state).toBe(State.HANDSHAKING);
                 expect(getConnectionState().isRebootWindowOpen).toBe(true);
             } finally {
-                vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined);
+                vi.mocked(Discovery.findDescribedDevice).mockReturnValue(undefined);
                 vi.useRealTimers();
             }
         });
@@ -1580,7 +1580,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
         const connectionStore = useConnectionStore();
         vi.useFakeTimers();
         try {
-            vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
+            vi.mocked(Discovery.describeDevice).mockImplementation((address) => ({
                 path: (address as { id: string }).id,
                 vendorId: 0x10c4, // CP210x
                 productId: 0xea60,
@@ -1593,7 +1593,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
 
             reinitializeConnection();
             // The port leaves the list before the flush timer fires: a new lookup finds nothing.
-            vi.mocked(DeviceHandler.describeDevice).mockReturnValue(null);
+            vi.mocked(Discovery.describeDevice).mockReturnValue(null);
             vi.advanceTimersByTime(1500);
 
             expect(serial.disconnect).toHaveBeenCalledTimes(1);
@@ -1817,19 +1817,19 @@ describe("connection_session reinitializeConnection — serial/USB reboot path",
         // The bridge's USB side does not restart with the FC (e.g. ESP32 behind a CP2102), so
         // the port stays open and no disconnect event ever arrives.
         const describeAs = (vendorId: number, productId: number) =>
-            vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
+            vi.mocked(Discovery.describeDevice).mockImplementation((address) => ({
                 path: (address as { id: string }).id,
                 vendorId,
                 productId,
             }));
 
         afterEach(() => {
-            vi.mocked(DeviceHandler.describeDevice).mockImplementation((address) => ({
+            vi.mocked(Discovery.describeDevice).mockImplementation((address) => ({
                 path: (address as { id: string }).id,
                 vendorId: 1155,
                 productId: 22336,
             }));
-            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined);
+            vi.mocked(Discovery.findDescribedDevice).mockReturnValue(undefined);
         });
 
         it("drops the surviving link at the flush delay and reopens it from the cycle", () => {
@@ -1904,7 +1904,7 @@ describe("connection_session reinitializeConnection — serial/USB reboot path",
             vi.useFakeTimers();
             try {
                 describeAs(0x0403, 0x6001); // FT232R
-                vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
+                vi.mocked(Discovery.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
                 useDevicesStore().autoConnect = false;
                 connectionStore.connectionValid = true;
                 establishConnection();
@@ -1982,8 +1982,8 @@ describe("connection_session reinitializeConnection — serial/USB reboot path",
             useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
             useDevicesStore().autoConnect = false;
             useDevicesStore().setDevices("serial", [{ path: "/dev/ttyUSB1", displayName: "other" }]); // other serial ports are present throughout
-            vi.mocked(DeviceHandler.isListedDevice).mockReturnValue(true); // and one shares our path shape
-            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined); // but ours is away
+            vi.mocked(Discovery.isListedDevice).mockReturnValue(true); // and one shares our path shape
+            vi.mocked(Discovery.findDescribedDevice).mockReturnValue(undefined); // but ours is away
             connectionStore.connectionValid = true;
             establishConnection();
 
@@ -1994,13 +1994,13 @@ describe("connection_session reinitializeConnection — serial/USB reboot path",
             vi.advanceTimersByTime(1500 + 3000); // flush plus several ticks
             expect(getConnectionState().isRebootWindowOpen).toBe(true); // ours is gone: keep waiting
 
-            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue({ type: "serial", id: "serial_9" }); // back, new id
+            vi.mocked(Discovery.findDescribedDevice).mockReturnValue({ type: "serial", id: "serial_9" }); // back, new id
             vi.advanceTimersByTime(1000);
             expect(getConnectionState().isRebootWindowOpen).toBe(false);
             expect(serial.connect).not.toHaveBeenCalled(); // nothing auto-reconnects
         } finally {
-            vi.mocked(DeviceHandler.isListedDevice).mockReturnValue(false);
-            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined);
+            vi.mocked(Discovery.isListedDevice).mockReturnValue(false);
+            vi.mocked(Discovery.findDescribedDevice).mockReturnValue(undefined);
             vi.useRealTimers();
         }
     });
@@ -2208,8 +2208,8 @@ describe("connection_session link ownership", () => {
 
             // Nothing else will reconnect, and the device is back: the window can end.
             useDevicesStore().autoConnect = false;
-            vi.mocked(DeviceHandler.isListedDevice).mockReturnValue(true);
-            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
+            vi.mocked(Discovery.isListedDevice).mockReturnValue(true);
+            vi.mocked(Discovery.findDescribedDevice).mockReturnValue({ type: "serial", id: "/dev/ttyACM0" });
             vi.advanceTimersByTime(3000);
             expect(getConnectionState().isRebootWindowOpen).toBe(true); // the retry still opens
 
@@ -2221,8 +2221,8 @@ describe("connection_session link ownership", () => {
             expect(getConnectionManager().held.value).toBe(false);
             expect(serial.connect).not.toHaveBeenCalled();
         } finally {
-            vi.mocked(DeviceHandler.isListedDevice).mockReturnValue(false);
-            vi.mocked(DeviceHandler.findDescribedDevice).mockReturnValue(undefined);
+            vi.mocked(Discovery.isListedDevice).mockReturnValue(false);
+            vi.mocked(Discovery.findDescribedDevice).mockReturnValue(undefined);
             vi.useRealTimers();
         }
     });

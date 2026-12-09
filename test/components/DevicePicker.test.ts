@@ -28,16 +28,16 @@ import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, h, nextTick } from "vue";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { connectDisconnect, expertMode, DeviceHandler } = vi.hoisted(() => ({
+const { connectDisconnect, expertMode, Discovery } = vi.hoisted(() => ({
     connectDisconnect: vi.fn(),
     expertMode: { enabled: true },
-    DeviceHandler: {
+    Discovery: {
         selectActivePort: vi.fn(),
         requestDevicePermission: vi.fn(),
     },
 }));
 
-vi.mock("../../src/js/device_handler", () => ({ default: DeviceHandler }));
+vi.mock("../../src/js/discovery", () => ({ default: Discovery }));
 vi.mock("../../src/js/platform", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/platform")>()),
     getPlatformOptions: () => ({ serial: true, bluetooth: true, usb: true, tcp: false }),

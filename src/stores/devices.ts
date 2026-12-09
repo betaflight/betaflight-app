@@ -63,7 +63,7 @@ function toEntry(device: DeviceEntry): DeviceEntry {
 }
 
 /**
- * The device lists and the device picker's state. DeviceHandler fills the lists from the device
+ * The device lists and the device picker's state. Discovery fills the lists from the device
  * sources and owns the selection policy; components and modules read from here.
  */
 export const useDevicesStore = defineStore("devices", () => {

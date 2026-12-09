@@ -29,7 +29,7 @@ const { getDfuProtocol } = await import("../../src/js/platform");
 
 // ---------------------------------------------------------------------------
 // The serial facade multiplexes several transports. Device-enumeration events
-// (addedDevice/removedDevice) are forwarded from EVERY transport so device_handler
+// (addedDevice/removedDevice) are forwarded from EVERY transport so discovery
 // can build the combined device list. Connection-lifecycle events
 // (connect/disconnect/receive) are forwarded ONLY from the active transport —
 // otherwise a late event from a transport we've switched away from (e.g. a BLE

@@ -42,7 +42,7 @@ const { dfuConnect, dfuRequestPermission, stm32Connect, handler } = vi.hoisted((
 vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({}) }));
 vi.mock("../../src/js/Analytics", () => ({ getTracking: () => null }));
 vi.mock("../../src/js/protocols/webstm32", () => ({ default: { connect: stm32Connect } }));
-vi.mock("../../src/js/device_handler", () => ({ default: handler }));
+vi.mock("../../src/js/discovery", () => ({ default: handler }));
 vi.mock("../../src/js/platform", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/platform")>()),
     // addEventListener: the serial facade subscribes to the device events of the DFU protocol.

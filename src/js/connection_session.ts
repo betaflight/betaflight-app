@@ -32,7 +32,7 @@ import { i18n } from "./localization";
 import MSP from "./msp";
 import MSPCodes from "./msp/MSPCodes";
 import PortUsage from "./port_usage";
-import DeviceHandler from "./device_handler";
+import Discovery from "./discovery";
 import { isPersistentUsbBridge } from "./protocols/devices";
 import { API_VERSION_1_46 } from "./data_storage";
 import { gui_log } from "./gui_log";
@@ -185,7 +185,7 @@ function snapshotRebootTarget(): RebootTarget {
     const connectedTo = useConnectionStore().connectedTo;
     return {
         address: connectedTo ?? devicesStore.resolvedSelection(),
-        device: DeviceHandler.describeDevice(connectedTo ?? devicesStore.selected),
+        device: Discovery.describeDevice(connectedTo ?? devicesStore.selected),
     };
 }
 
@@ -326,7 +326,7 @@ export function initializeConnectionSession() {
         }
     });
 
-    DeviceHandler.initialize();
+    Discovery.initialize();
     PortUsage.initialize();
 
     // On page unload (refresh / tab close) close the serial port so the FC
@@ -1127,8 +1127,8 @@ function rebootReconnect() {
             // the rebooting one is still away.
             const target = state.rebootTarget;
             const ourDeviceBack = target?.device
-                ? Boolean(DeviceHandler.findDescribedDevice(target.device))
-                : DeviceHandler.isListedDevice(useDevicesStore().selected);
+                ? Boolean(Discovery.findDescribedDevice(target.device))
+                : Discovery.isListedDevice(useDevicesStore().selected);
             // A tab that owns the port ends the window without waiting for the device (after a
             // retry that is opening settles, below): holding it open keeps selectActivePort
             // pinned to the serial selection, which is exactly what stops the flasher from
