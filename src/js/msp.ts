@@ -723,7 +723,7 @@ const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) =>
                 break;
             default:
                 this.cli_buffer.push(String.fromCodePoint(chunk));
-                // A reboot (save, exit, bl, msc) ends the reply with this line and no ETX.
+                // A reboot ends the reply with this line and no ETX.
                 // The link can stay open (BLE), so end the reply here.
                 if (this.cli_buffer.length === CLI_REBOOT_LINE.length && this.cli_buffer.join("") === CLI_REBOOT_LINE) {
                     endCliReply(this);
