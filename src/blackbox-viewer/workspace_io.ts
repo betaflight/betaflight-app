@@ -23,7 +23,7 @@ import FileSystem from "../js/FileSystem";
 import { loadHeaderLayout, saveHeaderLayout, type HeaderLayout } from "./header_layout";
 import type { GraphPanelConfig } from "./stores/graph";
 import type { WorkspaceList } from "./stores/workspace";
-import { LEGACY_CHART_UNITS, parseChartUnits, rescaleGraphBounds, PITOT_ONLY, type ChartUnits } from "./display_units";
+import { LEGACY_CHART_UNITS, migrateLegacyPitotBounds, parseChartUnits, rescaleGraphBounds, type ChartUnits } from "./display_units";
 
 // Files with `pitotInChartUnits: true` keep pitot[0] bounds in chartUnits, as all other unit fields do.
 // Files without the marker keep pitot[0] bounds in m/s, for all values of speedUnits.
