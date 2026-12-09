@@ -311,7 +311,12 @@ export function initializeConnectionSession() {
     // same disconnect / removedDevice events, so save-and-reboot and removal need nothing BLE-specific.
 
     serial.addEventListener("removedDevice", (event: Event) => {
-        const { detail } = event as CustomEvent<{ path?: string } | undefined>;
+        const { detail } = event as CustomEvent<{ path?: string; protocolType?: string } | undefined>;
+        // A DFU device is never the session's device. The path match has no type, and a manual
+        // target is free text, so check the tag.
+        if (detail?.protocolType === "usb") {
+            return;
+        }
         // event.detail.path is now a stable per-device id (WebSerial: "serial_N"),
         // so this match is device-specific: removing device A no longer triggers a
         // disconnect when device B is the connected one. A manual target that is a serial

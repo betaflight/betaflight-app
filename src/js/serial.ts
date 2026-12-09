@@ -27,7 +27,7 @@ import {
     type SerialTransport,
     type TransportCapabilities,
 } from "./protocols/SerialTransport";
-import { createSerialTransports, type TransportSlot } from "./platform";
+import { createSerialTransports, getDfuProtocol, type TransportSlot } from "./platform";
 import { registerLeaseLink } from "./connection_manager";
 import {
     connectionPath,
@@ -52,6 +52,9 @@ const MANUAL_SLOTS: Record<ManualTransport, SerialProtocolName[]> = {
 
 /** The slot names a platform registers its transports under. */
 export type SerialProtocolName = "serial" | "bluetooth" | "tcp" | "websocket" | "virtual";
+
+/** The source a forwarded event is tagged with: a transport slot, or "usb" for the DFU protocol. */
+export type EventSourceName = SerialProtocolName | "usb";
 
 /**
  * The kind of link a connection uses, whatever transport implements it on this platform.
@@ -147,8 +150,8 @@ class Serial extends EventTarget {
      * Set up event forwarding from all protocols to the Serial class
      */
     _setupEventForwarding(): void {
-        // Device-enumeration events come from EVERY transport — device_handler builds
-        // the combined device list from all of them.
+        // Device-enumeration events come from EVERY transport and from the DFU protocol, so
+        // Discovery has one stream to build the device lists from.
         const deviceEvents = ["addedDevice", "removedDevice"];
         // Connection-lifecycle events must come ONLY from the active transport. A
         // transport we are no longer connected through can still emit a late event
@@ -178,16 +181,28 @@ class Serial extends EventTarget {
                         return;
                     }
 
-                    this.dispatchEvent(
-                        new CustomEvent(event.type, {
-                            detail: this._tagDetail(event, name),
-                            bubbles: event.bubbles,
-                            cancelable: event.cancelable,
-                        }),
-                    );
+                    this._forward(event, name);
                 });
             }
         }
+
+        // The DFU protocol is not a slot: it is never a connect target, and only its device
+        // events come here, tagged "usb".
+        const dfu = getDfuProtocol();
+        for (const eventType of deviceEvents) {
+            dfu.addEventListener(eventType, (event: Event) => this._forward(event, "usb"));
+        }
+    }
+
+    /** Sends an event again from the facade, with its detail tagged with its source. */
+    _forward(event: Event, source: EventSourceName): void {
+        this.dispatchEvent(
+            new CustomEvent(event.type, {
+                detail: this._tagDetail(event, source),
+                bubbles: event.bubbles,
+                cancelable: event.cancelable,
+            }),
+        );
     }
 
     /**
@@ -277,7 +292,7 @@ class Serial extends EventTarget {
      * @param protocolType - the originating protocol name
      * @returns `receive` re-wrapped, an object detail tagged with its slot, a primitive as-is.
      */
-    _tagDetail(event: Event, protocolType: SerialProtocolName): unknown {
+    _tagDetail(event: Event, protocolType: EventSourceName): unknown {
         const { detail } = event as CustomEvent<unknown>;
         // 'receive' carries a raw data chunk; re-wrap as { data, protocolType }.
         if (event.type === "receive") {

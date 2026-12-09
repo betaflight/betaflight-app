@@ -21,7 +21,7 @@
 
 import { watch } from "vue";
 import { EventBus } from "../components/eventBus";
-import { serial, type SerialProtocolName } from "./serial";
+import { serial, type EventSourceName } from "./serial";
 import { getDfuProtocol, getPlatformOptions } from "./platform";
 import { isFlightControllerUsbDevice } from "./protocols/devices";
 import { isExpertModeEnabled } from "./utils/isExpertModeEnabled";
@@ -29,7 +29,7 @@ import { checkCompatibility, isAndroid } from "./utils/checkCompatibility";
 import { DEVICE_TYPES, useDevicesStore, type DeviceEntry, type DeviceType } from "../stores/devices";
 import { useConnectionStore } from "../stores/connection";
 import { isListedAddress, listedAddress, sameAddress, type DeviceAddress, type ListedAddress } from "./device_address";
-import { getConnectionState } from "../stores/connectionInstances";
+import { getConnectionManager, getConnectionState } from "../stores/connectionInstances";
 
 const dfuProtocol = getDfuProtocol();
 
@@ -42,21 +42,22 @@ export interface DeviceDescriptor {
 
 /**
  * The device list an event from the serial facade belongs in. The facade tags every forwarded
- * device with the slot it came from; Tauri registers WebSocket in a slot of its own, which is
- * still a network link.
+ * device with its source: a transport slot, or "usb" for the DFU protocol. Tauri registers
+ * WebSocket in a slot of its own, which is still a network link.
  */
-function deviceTypeForSlot(slot: SerialProtocolName | undefined): DeviceType | undefined {
+function deviceTypeForSlot(slot: EventSourceName | undefined): DeviceType | undefined {
     return slot ? SLOT_TYPES[slot] : undefined;
 }
 
-const SLOT_TYPES: Partial<Record<SerialProtocolName, DeviceType>> = {
+const SLOT_TYPES: Partial<Record<EventSourceName, DeviceType>> = {
     serial: "serial",
     bluetooth: "bluetooth",
     tcp: "tcp",
     websocket: "tcp",
+    usb: "usb",
 };
 
-// The lists the serial facade fills; DFU devices come from the DFU protocol.
+// The lists of the serial transports; a removal with no tag is looked up in these.
 const SERIAL_FACADE_TYPES: readonly DeviceType[] = ["serial", "bluetooth", "tcp"];
 
 // Names a flight controller shows up under where the port carries no USB ids to check, such as
@@ -87,7 +88,7 @@ function selectionIs(selection: DeviceAddress | null, path: string): boolean {
     return isListedAddress(selection) && selection.id === path;
 }
 
-// The serial facade and the DFU protocol announce devices as CustomEvents carrying the device.
+// The serial facade announces devices as CustomEvents carrying the device.
 function eventDetail<T>(event: Event): T {
     return (event as CustomEvent<T>).detail;
 }
@@ -95,8 +96,8 @@ function eventDetail<T>(event: Event): T {
 // How the log names each list.
 const LIST_LABELS: Record<DeviceType, string> = { serial: "serial", usb: "DFU", bluetooth: "bluetooth", tcp: "bridge" };
 
-/** A device removal event: it carries a path string or a device. */
-type RemovedDevice = { path?: string } | string | null | undefined;
+/** A device removal event: it carries a path string, or a device tagged with its source. */
+type RemovedDevice = { path?: string; protocolType?: EventSourceName } | string | null | undefined;
 
 /** The path in a device removal event. */
 function removedPath(device: RemovedDevice): string | null {
@@ -142,19 +143,15 @@ class DeviceHandler {
             () => this.selectActivePort(),
         );
 
-        // Use serial for all protocol events
+        // The serial facade forwards the device events of every transport and of the DFU protocol.
         serial.addEventListener("addedDevice", (event) => {
-            const detail = eventDetail<(DeviceEntry & { protocolType?: SerialProtocolName }) | undefined>(event);
+            const detail = eventDetail<(DeviceEntry & { protocolType?: EventSourceName }) | undefined>(event);
             this.handleDeviceAdded(detail, deviceTypeForSlot(detail?.protocolType) ?? "serial");
         });
 
         serial.addEventListener("removedDevice", (event) => {
-            this.removedSerialDevice(eventDetail(event));
+            this.removedDevice(eventDetail(event));
         });
-
-        // Keep USB listener separate as it's not part of the serial protocols
-        dfuProtocol.addEventListener("addedDevice", (event) => this.addedUsbDevice(eventDetail(event)));
-        dfuProtocol.addEventListener("removedDevice", (event) => this.removedUsbDevice(eventDetail(event)));
 
         // Initial device discovery using the serial facade
         void this.refreshAllDeviceLists();
@@ -166,69 +163,37 @@ class DeviceHandler {
         });
     }
 
-    removedSerialDevice(device: RemovedDevice) {
+    removedDevice(device: RemovedDevice) {
         console.log(`${this.logHead} Device removal event received:`, device);
 
+        const taggedType = typeof device === "object" ? deviceTypeForSlot(device?.protocolType) : undefined;
         const devicePath = removedPath(device);
 
         if (!devicePath) {
             console.warn(`${this.logHead} Device removal event missing path information`, device);
             // Still update ports, but don't try to use the undefined path
-            void this.updateDeviceList("serial").then(() => {
+            void this.updateDeviceList(taggedType ?? "serial").then(() => {
                 this.selectActivePort();
             });
             return;
         }
 
-        // A removal carries only the path, so look it up in the list that holds it.
+        // A removal with no tag carries only the path, so look it up in the list that holds it.
         const store = useDevicesStore();
-        const type = SERIAL_FACADE_TYPES.find((candidate) => store.isListed(candidate, devicePath));
-        const updatePromise = type
-            ? this.updateDeviceList(type)
+        const protocol = taggedType ?? SERIAL_FACADE_TYPES.find((candidate) => store.isListed(candidate, devicePath));
+        const updatePromise = protocol
+            ? this.updateDeviceList(protocol)
             : Promise.all(SERIAL_FACADE_TYPES.map((candidate) => this.updateDeviceList(candidate)));
 
         const wasSelectedPort = selectionIs(store.selected, devicePath);
 
         void updatePromise.then(() => {
-            if (wasSelectedPort) {
+            // A DFU removal always selects again; another removal only when it took the selection.
+            if (wasSelectedPort || protocol === "usb") {
                 this.selectActivePort();
-
+            }
+            if (wasSelectedPort) {
                 // Send event for UI components that might need to update
-                EventBus.$emit("device-handler:device-removed", devicePath);
-            }
-        });
-    }
-
-    addedUsbDevice(device: DeviceEntry | null | undefined) {
-        const suggested = device?.path ? listedAddress("usb", device.path) : false;
-        void this.updateDeviceList("usb").then(() => {
-            const selected = this.selectActivePort(suggested);
-            if (suggested && sameAddress(selected, suggested)) {
-                // Send event when the port handler auto selects a new USB device
-                EventBus.$emit("device-handler:auto-select-usb-device", suggested.id);
-            }
-        });
-    }
-
-    removedUsbDevice(device: RemovedDevice) {
-        console.log(`${this.logHead} USB device removal event received:`, device);
-
-        const devicePath = removedPath(device);
-
-        if (!devicePath) {
-            console.warn(`${this.logHead} USB device removal event missing path information`, device);
-            void this.updateDeviceList("usb").then(() => {
-                this.selectActivePort();
-            });
-            return;
-        }
-
-        const wasSelectedPort = selectionIs(useDevicesStore().selected, devicePath);
-
-        void this.updateDeviceList("usb").then(() => {
-            this.selectActivePort();
-
-            if (wasSelectedPort) {
                 EventBus.$emit("device-handler:device-removed", devicePath);
             }
         });
@@ -325,29 +290,13 @@ class DeviceHandler {
     }
 
     /**
-     * The device a live connection is on, as the transport reports it. A DFU connection overrides
-     * the serial match, even when its device is not listed.
+     * The listed device a link is open on: the address of the session, else the address of the
+     * link that the operation lease opened (a flash, a backup, a probe). An operation lease with
+     * a link cannot be held with a session, so the two do not compete.
      */
     private connectedDevice(): ListedAddress | undefined {
-        let device: ListedAddress | undefined;
-        const store = useDevicesStore();
-
-        // Match on the connectionId, which every transport sets to the device path on connect.
-        // The connection type says which list the device is in.
-        const protocol = serial.protocol;
-        const connectionId = serial.connectionId;
-        if (serial.connected && connectionId && protocol && protocol !== "virtual") {
-            const transportAddress = listedAddress(protocol, connectionId);
-            device = store.findDevice(transportAddress) ? transportAddress : undefined;
-        }
-
-        const dfuConnectionId = dfuProtocol.connectionId;
-        if (dfuConnectionId) {
-            const dfuAddress = listedAddress(dfuProtocol.connectionType, dfuConnectionId);
-            device = store.findDevice(dfuAddress) ? dfuAddress : undefined;
-        }
-
-        return device;
+        const candidates = [useConnectionStore().connectedTo, getConnectionManager().operation?.linkAddress];
+        return candidates.find((address): address is ListedAddress => this.isListedDevice(address));
     }
 
     /**
@@ -424,7 +373,7 @@ class DeviceHandler {
         // device event moves the selection to another device, and the reboot record or the
         // reconnect then goes to that device. The window has a deadline, so this ends.
         if (
-            (serial.connected && useConnectionStore().connectedTo?.type === "manual") ||
+            useConnectionStore().connectedTo?.type === "manual" ||
             getConnectionState().rebootTarget?.address?.type === "manual"
         ) {
             return useDevicesStore().selected;
@@ -462,7 +411,9 @@ class DeviceHandler {
             const selected = this.selectActivePort(suggested);
 
             if (sameAddress(selected, suggested)) {
-                EventBus.$emit(`device-handler:auto-select-serial-device`, suggested.id);
+                // A DFU device continues a flash; another device may start the auto-connect.
+                const kind = suggested.type === "usb" ? "usb" : "serial";
+                EventBus.$emit(`device-handler:auto-select-${kind}-device`, suggested.id);
             }
         });
     }

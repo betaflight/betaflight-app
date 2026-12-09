@@ -33,7 +33,8 @@ vi.mock("../../src/js/device_handler", () => ({
 }));
 vi.mock("../../src/js/platform", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/platform")>()),
-    getDfuProtocol: () => ({ connect: dfuConnect }),
+    // addEventListener: the serial facade subscribes to the device events of the DFU protocol.
+    getDfuProtocol: () => ({ connect: dfuConnect, addEventListener: vi.fn() }),
 }));
 
 import { useFirmwareFlashing } from "../../src/composables/useFirmwareFlashing";

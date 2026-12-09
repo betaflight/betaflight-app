@@ -444,6 +444,11 @@ export class UsbDfuProtocol extends EventTarget {
         this.transport
             .open(this.connectedDevice!)
             .then(() => {
+                // Discovery keeps the selection on the open device through the lease. The lease
+                // ends before the device closes (cleanup()), so nothing clears this.
+                if (this.options?.lease) {
+                    this.options.lease.linkAddress = { type: "usb", id: this.connectedDevice!.path };
+                }
                 void this.claimInterface(0);
             })
             .catch((error: unknown) => {

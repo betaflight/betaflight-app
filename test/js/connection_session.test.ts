@@ -1127,6 +1127,21 @@ describe("connection_session removedDevice matching is device-specific", () => {
         mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.();
     });
 
+    // The facade also forwards the DFU device events. A DFU device is never the session's
+    // device, also when a free-text manual target equals its path.
+    it("removing a DFU device does NOT disconnect, even when its path equals the manual target", () => {
+        useDevicesStore().selected = { type: "manual" };
+        useDevicesStore().portOverride = "usb_1";
+        establishConnection();
+        expect(connectionStore.connectedTo).toEqual({ type: "manual", target: "usb_1" });
+        mspHelperInstance.enableArming.mockClear();
+
+        serialHandlers.removedDevice({ detail: { path: "usb_1", protocolType: "usb" } });
+
+        expect(mspHelperInstance.enableArming).not.toHaveBeenCalled();
+        serialHandlers.disconnect({ detail: true }); // teardown
+    });
+
     it("a null/empty removal detail never triggers a disconnect", () => {
         establishConnection();
         connectionStore.connectedTo = { type: "serial", id: "serial_1" };

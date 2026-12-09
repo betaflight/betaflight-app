@@ -25,6 +25,7 @@ import { stubWebDeviceApis } from "./webDeviceApis";
 // The browser registry makes the Bluetooth slot only where Web Bluetooth exists.
 stubWebDeviceApis("bluetooth");
 const { serial } = await import("../../src/js/serial");
+const { getDfuProtocol } = await import("../../src/js/platform");
 
 // ---------------------------------------------------------------------------
 // The serial facade multiplexes several transports. Device-enumeration events
@@ -105,5 +106,24 @@ describe("serial facade event routing", () => {
         protocol("bluetooth").dispatchEvent(new CustomEvent("addedDevice", { detail: { path: "bluetooth_x" } }));
         serial.removeEventListener("addedDevice", handler);
         expect(seen).toMatchObject({ path: "bluetooth_x", protocolType: "bluetooth" });
+    });
+
+    // Discovery listens to the facade only, so the DFU device events come through it too.
+    it.each(["addedDevice", "removedDevice"])("forwards a DFU %s once, tagged usb", (type) => {
+        const seen: unknown[] = [];
+        const handler = (e: Event) => seen.push(detail(e));
+        serial.addEventListener(type, handler);
+        getDfuProtocol().dispatchEvent(new CustomEvent(type, { detail: { path: "usb_1", displayName: "DFU" } }));
+        serial.removeEventListener(type, handler);
+        expect(seen).toEqual([{ path: "usb_1", displayName: "DFU", protocolType: "usb" }]);
+    });
+
+    it("does not forward a lifecycle event of the DFU protocol", () => {
+        const seen: string[] = [];
+        const handler = (e: Event) => seen.push(e.type);
+        serial.addEventListener("connect", handler);
+        getDfuProtocol().dispatchEvent(new CustomEvent("connect", { detail: true }));
+        serial.removeEventListener("connect", handler);
+        expect(seen).toEqual([]);
     });
 });

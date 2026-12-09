@@ -173,6 +173,20 @@ describe("DFU open failure diagnostics", () => {
         expect(loggedMessages()).not.toContain("usbDeviceUdevNotice");
     });
 
+    // Discovery keeps the selection on the DFU device through the flash lease. A device that
+    // did not open is not recorded.
+    it.each([
+        [true, { type: "usb", id: "usb_test" }],
+        [false, null],
+    ])("records the DFU device on the flash lease when it opens (opened=%s)", async (opened, expected) => {
+        mockedGetOS.mockReturnValue("Linux");
+        const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true })!;
+
+        await runOpen(new FailingOpenTransport(accessDenied(), opened), { lease });
+
+        expect(lease.linkAddress).toEqual(expected);
+    });
+
     it("closes the device during cleanup after a failed open", async () => {
         mockedGetOS.mockReturnValue("Linux");
         const transport = new FailingOpenTransport(accessDenied());

@@ -191,6 +191,29 @@ describe("the link calls of a lease", () => {
         registerLeaseLink(null);
     });
 
+    // Discovery keeps the selection on the device of the link that the lease opened.
+    it("records the address of the link that it opened, until it closes it", async () => {
+        const lease = manager.acquireOperation("auto_backup")!;
+        expect(lease.linkAddress).toBeNull();
+
+        await lease.connect(address);
+        expect(lease.linkAddress).toEqual(address);
+
+        await lease.disconnect();
+        expect(lease.linkAddress).toBeNull();
+    });
+
+    it("records no address when the open fails or is refused", async () => {
+        const lease = manager.acquireOperation("auto_backup")!;
+        link.connect.mockResolvedValueOnce(false);
+        await lease.connect(address);
+        expect(lease.linkAddress).toBeNull();
+
+        lease.release();
+        await lease.connect(address);
+        expect(lease.linkAddress).toBeNull();
+    });
+
     it("opens and closes the link while the lease is held", async () => {
         const lease = manager.acquireOperation("flash")!;
         const callback = vi.fn();

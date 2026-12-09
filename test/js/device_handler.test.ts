@@ -95,6 +95,7 @@ vi.mock("../../src/js/utils/checkCompatibility", () => ({
 }));
 
 import DeviceHandler from "../../src/js/device_handler";
+import { EventBus } from "../../src/components/eventBus";
 import { useConnectionStore } from "../../src/stores/connection";
 import { useDevicesStore } from "../../src/stores/devices";
 import type { DeviceAddress, ListedAddress, ListedType } from "../../src/js/device_address";
@@ -104,7 +105,8 @@ const devices = () => useDevicesStore();
 const at = (type: ListedType, id: string): ListedAddress => ({ type, id }) as ListedAddress;
 /** The address of a device entry in a list. */
 const listed = (type: ListedType, device: { path: string }): ListedAddress => at(type, device.path);
-import { getConnectionState } from "../../src/stores/connectionInstances";
+import { getConnectionManager, getConnectionState } from "../../src/stores/connectionInstances";
+import { registerLeaseLink, type LeaseLink } from "../../src/js/connection_manager";
 
 // "Reconnect in progress" is now the connection state being in REBOOTING/RECONNECTING
 // while the previously-selected port stays put (was a frozen reconnect token, and
@@ -221,74 +223,183 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
 
         expect(DeviceHandler.selectActivePort()).toEqual(at("serial", "capacitor-1155:22336:2002"));
     });
+});
 
-    // Regression for the connected-device highlight: the device is found by the stable
-    // connectionId (== device path), not by a device object.
-    it("selects the connected serial device by connectionId, not object identity", () => {
-        const connected = { path: "/dev/ttyACM0", displayName: "Betaflight STM32" };
-        devices().lists.serial = [{ path: "/dev/ttyUSB9", displayName: "other" }, connected];
-        serial.connected = true;
-        serial.connectionId = "/dev/ttyACM0";
-        serial.protocol = "serial";
+// The connected device is a lookup: the session address, else the address of the link that the
+// operation lease opened. No transport state is read. The port names here are not recognised by
+// the device filter, so only the lookup can return them.
+describe("DeviceHandler.selectActivePort — connected device", () => {
+    const OTHER = { path: "/dev/ttyACM0", displayName: "other" };
+    const DFU = { path: "usb_316B387E3331", displayName: "other" };
 
-        const selected = DeviceHandler.selectActivePort();
-
-        expect(selected).toEqual(at("serial", "/dev/ttyACM0"));
+    beforeEach(() => {
+        resetPortHandler();
+        devices().lists.serial = [OTHER];
     });
 
-    // BLE-connected devices live in currentBluetoothPorts, not currentSerialPorts, but
-    // still carry connectionId == path. The connection type picks the list.
-    it("selects the connected Bluetooth device by connectionId", () => {
-        const connected = { path: "bluetooth_ab12", displayName: "Betaflight BLE" };
-        devices().lists.bluetooth = [connected];
-        serial.connected = true;
-        serial.connectionId = "bluetooth_ab12";
-        serial.protocol = "bluetooth";
+    it.each([
+        ["serial", "/dev/ttyACM0"],
+        ["bluetooth", "bluetooth_ab12"],
+        ["tcp", "tcp://10.1.1.208:5761"],
+    ] as const)("returns the %s device of the session", (type, path) => {
+        devices().lists[type] = [{ path, displayName: "other" }];
+        useConnectionStore().connectedTo = at(type, path);
 
-        const selected = DeviceHandler.selectActivePort();
-
-        expect(selected).toEqual(at("bluetooth", "bluetooth_ab12"));
+        expect(DeviceHandler.selectActivePort()).toEqual(at(type, path));
     });
 
-    // Bridges found over mDNS live in currentTcpPorts under a tcp:// path.
-    it("selects the connected bridge by connectionId", () => {
-        const connected = { path: "tcp://10.1.1.208:5761", displayName: "betaflight-bridge-f8a260" };
-        devices().lists.tcp = [connected];
-        serial.connected = true;
-        serial.connectionId = "tcp://10.1.1.208:5761";
-        serial.protocol = "tcp";
+    it("returns the device of the link that an operation lease opened, with no session", () => {
+        const lease = getConnectionManager().acquireOperation("auto_backup")!;
+        lease.linkAddress = at("serial", OTHER.path);
 
-        const selected = DeviceHandler.selectActivePort();
-
-        expect(selected).toEqual(at("tcp", "tcp://10.1.1.208:5761"));
+        expect(DeviceHandler.selectActivePort()).toEqual(at("serial", OTHER.path));
+        lease.release();
     });
 
-    it("selects the open DFU device by its connectionId, before a serial match", () => {
-        devices().lists.serial = [{ path: "/dev/ttyACM0", displayName: "Betaflight STM32" }];
-        devices().lists.usb = [{ path: "usb_316B387E3331", displayName: "Betaflight DFU" }];
-        serial.connected = true;
-        serial.connectionId = "/dev/ttyACM0";
-        serial.protocol = "serial";
-        dfuProtocol.connectionId = "usb_316B387E3331";
+    it("returns the DFU device that the flash lease opened", () => {
+        devices().lists.usb = [DFU];
+        const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true })!;
+        lease.linkAddress = at("usb", DFU.path);
 
-        expect(DeviceHandler.selectActivePort()).toEqual(at("usb", "usb_316B387E3331"));
+        expect(DeviceHandler.selectActivePort()).toEqual(at("usb", DFU.path));
+        lease.release();
     });
 
-    // The port name is not one that the device filter recognises, so only the serial match can
-    // select it. With the DFU device open, the selection is the one for no connection.
-    it("does not select the serial match while an unlisted DFU device is open", () => {
-        devices().lists.serial = [{ path: "/dev/ttyACM0", displayName: "other" }];
-        serial.connected = true;
-        serial.connectionId = "/dev/ttyACM0";
-        serial.protocol = "serial";
-        expect(DeviceHandler.selectActivePort()).toEqual(at("serial", "/dev/ttyACM0"));
-
-        serial.connected = false;
+    // Regression guard.
+    it("returns no device for an open DFU device that is not listed", () => {
         const fallback = DeviceHandler.selectActivePort();
-        serial.connected = true;
-        dfuProtocol.connectionId = "usb_316B387E3331";
+        const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true })!;
+        lease.linkAddress = at("usb", DFU.path);
 
         expect(DeviceHandler.selectActivePort()).toEqual(fallback);
+        lease.release();
+    });
+
+    // Regression guard: the lease is no longer the operation lease after the release.
+    it("does not keep the device after the lease is released", () => {
+        const fallback = DeviceHandler.selectActivePort();
+        const lease = getConnectionManager().acquireOperation("auto_backup")!;
+        lease.linkAddress = at("serial", OTHER.path);
+        lease.release();
+
+        expect(DeviceHandler.selectActivePort()).toEqual(fallback);
+    });
+
+    // A DFU device appears after a reboot to DFU: it is the suggestion of the add, and the flash
+    // continues only when the selection follows it. Regression guard: the serial link of the
+    // flash lease was disconnected before the DFU device appears (webstm32.reboot()).
+    it("follows a new DFU device under the flash lease once its serial link is closed", async () => {
+        devices().lists.usb = [DFU];
+        const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true })!;
+        lease.linkAddress = at("serial", OTHER.path);
+        registerLeaseLink({ disconnect: vi.fn(async () => true) } as unknown as LeaseLink);
+        await lease.disconnect();
+        registerLeaseLink(null);
+
+        expect(DeviceHandler.selectActivePort(at("usb", DFU.path))).toEqual(at("usb", DFU.path));
+        lease.release();
+    });
+});
+
+// The serial facade forwards the device events of every transport and of the DFU protocol, tagged
+// with their source. Discovery listens to it only.
+describe("DeviceHandler device events", () => {
+    const FC = { path: "serial_1", displayName: "Betaflight STM Electronics" };
+    const DFU = { path: "usb_316B387E3331", displayName: "STM32 BOOTLOADER" };
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    /** The listener that initialize() added to the serial facade for an event. */
+    function facadeListener(type: string): (event: Event) => void {
+        const call = serial.addEventListener.mock.calls.find(([name]) => name === type);
+        return call![1] as (event: Event) => void;
+    }
+    const send = (type: string, detail: unknown) => facadeListener(type)(new CustomEvent(type, { detail }));
+    const emits = (name: string) => vi.mocked(EventBus.$emit).mock.calls.filter(([event]) => event === name);
+
+    beforeEach(async () => {
+        resetPortHandler();
+        DeviceHandler.initialize();
+        // initialize() refreshes every list; the tests count only the work of their own event.
+        await flush();
+        vi.mocked(EventBus.$emit).mockClear();
+        serial.getDevices.mockClear();
+        dfuProtocol.getDevices.mockClear();
+    });
+
+    // A spy on selectActivePort must not outlive a failed test.
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("listens to the serial facade only, not to the DFU protocol", () => {
+        expect(dfuProtocol.addEventListener).not.toHaveBeenCalled();
+    });
+
+    it("sends one auto-select-usb-device for a DFU device, and no serial auto-select", async () => {
+        dfuProtocol.getDevices.mockResolvedValueOnce([DFU] as never);
+        send("addedDevice", { ...DFU, protocolType: "usb" });
+        await flush();
+
+        expect(emits("device-handler:auto-select-usb-device")).toEqual([
+            ["device-handler:auto-select-usb-device", DFU.path],
+        ]);
+        expect(emits("device-handler:auto-select-serial-device")).toEqual([]);
+    });
+
+    // Regression guard: the rules below are kept from the two handlers that this one replaced.
+    it("sends one auto-select-serial-device for a serial device", async () => {
+        serial.getDevices.mockResolvedValueOnce([FC]);
+        send("addedDevice", { ...FC, protocolType: "serial" });
+        await flush();
+
+        expect(emits("device-handler:auto-select-serial-device")).toEqual([
+            ["device-handler:auto-select-serial-device", FC.path],
+        ]);
+        expect(emits("device-handler:auto-select-usb-device")).toEqual([]);
+    });
+
+    it.each([
+        ["usb", DFU],
+        ["serial", FC],
+    ] as const)("sends device-removed for a removed %s device that was selected", async (type, device) => {
+        devices().lists[type] = [device];
+        devices().selected = at(type, device.path);
+        send("removedDevice", { ...device, protocolType: type });
+        await flush();
+
+        expect(emits("device-handler:device-removed")).toEqual([["device-handler:device-removed", device.path]]);
+    });
+
+    it("selects again after a DFU removal, also when another device was selected", async () => {
+        devices().lists.serial = [FC];
+        devices().lists.usb = [DFU];
+        devices().selected = at("serial", FC.path);
+        const select = vi.spyOn(DeviceHandler, "selectActivePort");
+        send("removedDevice", { ...DFU, protocolType: "usb" });
+        await flush();
+
+        expect(select).toHaveBeenCalled();
+        expect(emits("device-handler:device-removed")).toEqual([]);
+    });
+
+    it("does not select again after a serial removal when another device was selected", async () => {
+        const OTHER = { path: "serial_2", displayName: "other" };
+        devices().lists.serial = [FC, OTHER];
+        devices().selected = at("serial", FC.path);
+        const select = vi.spyOn(DeviceHandler, "selectActivePort");
+        send("removedDevice", { ...OTHER, protocolType: "serial" });
+        await flush();
+
+        expect(select).not.toHaveBeenCalled();
+        expect(emits("device-handler:device-removed")).toEqual([]);
+    });
+
+    it("refreshes the serial list for a removal with no path and no tag", async () => {
+        send("removedDevice", undefined);
+        await flush();
+
+        expect(serial.getDevices).toHaveBeenCalledWith("serial");
+        expect(dfuProtocol.getDevices).not.toHaveBeenCalled();
     });
 });
 
