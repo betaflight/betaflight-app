@@ -119,6 +119,7 @@ describe("Blackbox workspace export", () => {
                 hiddenFields: ["debug_mode"],
                 paneOrder: ["Rates", "PID Settings"],
             },
+            pitotInChartUnits: true,
         });
     });
 
@@ -408,6 +409,7 @@ describe("Blackbox workspace import of a file claiming both formats", () => {
 describe("Blackbox workspace units", () => {
     const MPH_FT = { speedUnits: 3, altitudeUnits: 2, distanceUnits: 2 } as const;
     const KMH_M = { speedUnits: 2, altitudeUnits: 1, distanceUnits: 1 } as const;
+    const MPS_M = { speedUnits: 1, altitudeUnits: 1, distanceUnits: 1 } as const;
     const speedWorkspaces = (max: number) => [
         null,
         {
@@ -432,7 +434,11 @@ describe("Blackbox workspace units", () => {
         await saveWorkspaces(speedWorkspaces(36), undefined, KMH_M);
 
         const [, serialized] = fileSystem.writeFile.mock.calls[0];
-        expect(JSON.parse(serialized as string)).toMatchObject({ version: 2, chartUnits: KMH_M });
+        expect(JSON.parse(serialized as string)).toMatchObject({
+            version: 2,
+            chartUnits: KMH_M,
+            pitotInChartUnits: true,
+        });
     });
 
     it("writes the bounds and units as they were when export was asked for, whatever changes in the dialog", async () => {
@@ -529,5 +535,91 @@ describe("Blackbox workspace units", () => {
 
             expect(speedMax(workspaceStore.workspaceGraphConfigs)).toBeCloseTo(36, 9);
         }
+    });
+
+    it("imports v2 pitot bounds from m/s without shrinking the range", async () => {
+        const workspaceStore = emptyStore();
+        const workspaces = [
+            null,
+            {
+                title: "Pitot",
+                graphConfig: [
+                    { label: "Pitot", fields: [{ name: "pitot[0]", curve: { MinMax: { min: 0, max: 100 } } }] },
+                ],
+            },
+        ];
+        const file = textFile(JSON.stringify({ version: 2, workspaces, chartUnits: KMH_M }));
+
+        await loadWorkspaces(file, workspaceStore, vi.fn(), () => MPS_M);
+
+        const max =
+            workspaceStore.workspaceGraphConfigs[1]?.graphConfig?.[0]?.fields?.[0]?.curve?.MinMax?.max ?? Number.NaN;
+        expect(max).toBeCloseTo(100, 9);
+    });
+
+    it("imports pitot bounds already in chart units without migrating them", async () => {
+        const workspaceStore = emptyStore();
+        const workspaces = [
+            null,
+            {
+                title: "Pitot",
+                graphConfig: [
+                    { label: "Pitot", fields: [{ name: "pitot[0]", curve: { MinMax: { min: 0, max: 360 } } }] },
+                ],
+            },
+        ];
+        const file = textFile(JSON.stringify({ version: 2, workspaces, chartUnits: KMH_M, pitotInChartUnits: true }));
+
+        await loadWorkspaces(file, workspaceStore, vi.fn(), () => MPS_M);
+
+        const max =
+            workspaceStore.workspaceGraphConfigs[1]?.graphConfig?.[0]?.fields?.[0]?.curve?.MinMax?.max ?? Number.NaN;
+        expect(max).toBeCloseTo(100, 9);
+    });
+
+    it("leaves v2 pitot bounds alone when the file recorded m/s", async () => {
+        const workspaceStore = emptyStore();
+        const workspaces = [
+            null,
+            {
+                title: "Pitot",
+                graphConfig: [
+                    { label: "Pitot", fields: [{ name: "pitot[0]", curve: { MinMax: { min: 0, max: 10 } } }] },
+                ],
+            },
+        ];
+        const file = textFile(JSON.stringify({ version: 2, workspaces, chartUnits: MPS_M }));
+
+        await loadWorkspaces(file, workspaceStore, vi.fn(), () => KMH_M);
+
+        const max =
+            workspaceStore.workspaceGraphConfigs[1]?.graphConfig?.[0]?.fields?.[0]?.curve?.MinMax?.max ?? Number.NaN;
+        expect(max).toBeCloseTo(36, 9);
+    });
+
+    it("migrates v2 pitot without double-scaling GPS_speed", async () => {
+        const workspaceStore = emptyStore();
+        const workspaces = [
+            null,
+            {
+                title: "Both",
+                graphConfig: [
+                    {
+                        label: "Speed",
+                        fields: [
+                            { name: "GPS_speed", curve: { MinMax: { min: 0, max: 100 } } },
+                            { name: "pitot[0]", curve: { MinMax: { min: 0, max: 100 } } },
+                        ],
+                    },
+                ],
+            },
+        ];
+        const file = textFile(JSON.stringify({ version: 2, workspaces, chartUnits: KMH_M }));
+
+        await loadWorkspaces(file, workspaceStore, vi.fn(), () => MPS_M);
+
+        const fields = workspaceStore.workspaceGraphConfigs[1]?.graphConfig?.[0]?.fields;
+        expect(fields?.[0]?.curve?.MinMax?.max ?? Number.NaN).toBeCloseTo(100 / 3.6, 9);
+        expect(fields?.[1]?.curve?.MinMax?.max ?? Number.NaN).toBeCloseTo(100, 9);
     });
 });
