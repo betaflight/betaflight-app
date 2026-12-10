@@ -170,7 +170,7 @@ describe("useFlightPlan", () => {
         expect(inserts).toEqual(fcLines);
     });
 
-    it("reports clearOnFC success and failure for error, timeout, and empty responses", async () => {
+    it("reports clearOnFC success and failure for error, timeout, reboot, and empty responses", async () => {
         const { useFlightPlan, MSP } = await loadFlightPlan();
         const plan = useFlightPlan();
         vi.spyOn(console, "error").mockImplementation(() => {});
@@ -179,6 +179,26 @@ describe("useFlightPlan", () => {
             callback?.(["Waypoints cleared"], null);
         });
         expect(await plan.clearOnFC()).toBe(true);
+        expect(MSP.send_cli_command).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
+        expect(MSP.send_cli_command).toHaveBeenCalledWith("save", expect.any(Function), { timeoutMs: 5000 });
+
+        // `save` reboots the FC so a connection-closed error on `save` counts as success
+        MSP.send_cli_command.mockImplementation((command, callback) => {
+            if (command === "save") {
+                const err = Object.assign(new Error("Connection closed"), { connectionClosed: true });
+                callback?.([], err);
+                return;
+            }
+            callback?.(["Waypoints cleared"], null);
+        });
+        expect(await plan.clearOnFC()).toBe(true);
+
+        // Connection loss during `waypoint clear` itself must still fail
+        MSP.send_cli_command.mockImplementation((_command, callback) => {
+            const err = Object.assign(new Error("Connection closed"), { connectionClosed: true });
+            callback?.([], err);
+        });
+        expect(await plan.clearOnFC()).toBe(false);
 
         MSP.send_cli_command.mockImplementation((_command, callback) => {
             callback?.(["###ERROR IN waypoint: INVALID OPERATION"], null);

@@ -108,7 +108,7 @@ describe("FlightPlanTab clear flow", () => {
 
         await triggerClearConfirm(wrapper);
 
-        expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function));
+        expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
         expect(plan.waypoints.value).toHaveLength(1);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
@@ -125,11 +125,50 @@ describe("FlightPlanTab clear flow", () => {
 
         await triggerClearConfirm(wrapper);
 
-        expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function));
-        expect(sendCliCommandMock).toHaveBeenCalledWith("save", expect.any(Function));
+        expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
+        expect(sendCliCommandMock).toHaveBeenCalledWith("save", expect.any(Function), { timeoutMs: 5000 });
         expect(plan.waypoints.value).toHaveLength(0);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(0);
+        wrapper.unmount();
+    });
+
+    it("preserves waypoints added while FC clear is pending", async () => {
+        let resolveClear: (() => void) | undefined;
+        sendCliCommandMock.mockImplementation((cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            if (cmd === "waypoint clear") {
+                resolveClear = () => cb?.(["ok"], null);
+                return;
+            }
+            const err = Object.assign(new Error("Connection closed"), { connectionClosed: true });
+            cb?.([], err);
+        });
+
+        const { wrapper, plan } = await mountTab();
+        expect(plan.waypoints.value).toHaveLength(1);
+
+        const clearButton = wrapper
+            .findAll(".content_toolbar button")
+            .find((b) => b.text().trim() === "flightPlanClear");
+        await clearButton!.trigger("click");
+        const confirmButton = wrapper
+            .findAll('.dialog[data-title="flightPlanClearTitle"] button')
+            .find((b) => b.text().trim() === "flightPlanClear");
+        await confirmButton!.trigger("click");
+
+        // User adds a new waypoint while the FC clear command is still in flight
+        plan.addWaypoint({ latitude: 52.5, longitude: 5.5, altitude: 150, speed: 12, type: "flyover" });
+        expect(plan.waypoints.value).toHaveLength(2);
+
+        resolveClear?.();
+        await flushPromises();
+
+        expect(plan.waypoints.value).toHaveLength(1);
+        expect(plan.waypoints.value[0].latitude).toBe(52.5);
+        expect(plan.waypoints.value[0].order).toBe(0);
+        const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
+        expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
+        expect(stored.flightPlans?.currentPlan?.waypoints[0].latitude).toBe(52.5);
         wrapper.unmount();
     });
 

@@ -24,11 +24,14 @@ import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
 import MSP from "../js/msp";
+import { isConnectionClosedError } from "./useMspCliSession";
 
 const STORAGE_KEY = "flightPlans";
 const DEFAULT_ALTITUDE = 400;
 const DEFAULT_TYPE = "flyover";
 const DEFAULT_SPEED = 10; // knots
+const CLI_COMMAND_TIMEOUT_MS = 2000;
+const CLI_SAVE_TIMEOUT_MS = 5000;
 
 // Unit conversion constants (configurator ↔ firmware)
 const FEET_TO_CM = 30.48;
@@ -356,11 +359,24 @@ export function useFlightPlan() {
         return true;
     };
 
-    // Clear all waypoints
-    const clearPlan = () => {
-        state.waypoints = [];
-        state.selectedWaypointUid = null;
-        state.editingWaypointUid = null;
+    // Clear all waypoints, or only the confirmed subset when provided
+    const clearPlan = (uidsToClear?: ReadonlySet<string>) => {
+        if (uidsToClear) {
+            state.waypoints = state.waypoints.filter((wp) => !uidsToClear.has(wp.uid));
+            state.waypoints.forEach((wp, idx) => {
+                wp.order = idx;
+            });
+            if (state.selectedWaypointUid && uidsToClear.has(state.selectedWaypointUid)) {
+                state.selectedWaypointUid = null;
+            }
+            if (state.editingWaypointUid && uidsToClear.has(state.editingWaypointUid)) {
+                state.editingWaypointUid = null;
+            }
+        } else {
+            state.waypoints = [];
+            state.selectedWaypointUid = null;
+            state.editingWaypointUid = null;
+        }
         savePlan();
         gui_log(i18n.getMessage("flightPlanCleared"));
         console.log("Cleared all waypoints");
@@ -393,24 +409,28 @@ export function useFlightPlan() {
     };
 
     // Send a CLI command and return the response lines as a Promise
-    const sendCliCommand = (cmd: string) => {
+    const sendCliCommand = (cmd: string, timeoutMs = CLI_COMMAND_TIMEOUT_MS) => {
         return new Promise<string[]>((resolve, reject) => {
-            MSP.send_cli_command(cmd, (data, error) => {
-                if (error) {
-                    reject(error);
-                    return;
-                }
-                if (!Array.isArray(data) || data.length === 0) {
-                    reject(new Error(`Empty response for: ${cmd}`));
-                    return;
-                }
-                const errorLine = data.find((line) => line.trimStart().startsWith("###ERROR"));
-                if (errorLine) {
-                    reject(new Error(`CLI error for "${cmd}": ${errorLine.trim()}`));
-                    return;
-                }
-                resolve([...data]);
-            });
+            MSP.send_cli_command(
+                cmd,
+                (data, error) => {
+                    if (error) {
+                        reject(error);
+                        return;
+                    }
+                    if (!Array.isArray(data) || data.length === 0) {
+                        reject(new Error(`Empty response for: ${cmd}`));
+                        return;
+                    }
+                    const errorLine = data.find((line) => line.trimStart().startsWith("###ERROR"));
+                    if (errorLine) {
+                        reject(new Error(`CLI error for "${cmd}": ${errorLine.trim()}`));
+                        return;
+                    }
+                    resolve([...data]);
+                },
+                { timeoutMs },
+            );
         });
     };
 
@@ -553,7 +573,14 @@ export function useFlightPlan() {
     const clearOnFC = async (): Promise<boolean> => {
         try {
             await sendCliCommand("waypoint clear");
-            await sendCliCommand("save");
+            try {
+                await sendCliCommand("save", CLI_SAVE_TIMEOUT_MS);
+            } catch (error) {
+                // `save` reboots the FC, so the port can close before the reply arrives.
+                if (!isConnectionClosedError(error)) {
+                    throw error;
+                }
+            }
             gui_log(i18n.getMessage("flightPlanClearedFC"));
             return true;
         } catch (error) {
