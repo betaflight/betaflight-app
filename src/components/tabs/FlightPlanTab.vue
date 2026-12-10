@@ -138,11 +138,17 @@ const handleClear = () => {
 };
 
 const confirmClear = async () => {
-    clearPlan();
-    if (canUseFC.value) {
-        await clearOnFC();
-    }
     showClearDialog.value = false;
+    if (canUseFC.value) {
+        let clearedOnFC = false;
+        await runSave(async () => {
+            clearedOnFC = await clearOnFC();
+        });
+        if (!clearedOnFC) {
+            return;
+        }
+    }
+    clearPlan();
 };
 
 const confirmLoadFromFC = async () => {

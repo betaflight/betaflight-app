@@ -91,7 +91,7 @@ describe("useFlightPlan", () => {
         const inserts = sent.filter((command) => command.startsWith("waypoint insert "));
         expect(inserts).toEqual([
             "waypoint insert 0 47.1234567 8.7654321 3048 1029 HOLD 0 ORBIT",
-            "waypoint insert 1 0.0000000 0.0000000 12192 30 YAW_RATE 0 ORBIT",
+            "waypoint insert 1 0.0000000 0.0000000 12192 30 YAW_RATE 0 NONE",
         ]);
 
         replayed = inserts;
@@ -115,9 +115,84 @@ describe("useFlightPlan", () => {
                 speed: 30,
                 type: "yaw_rate",
                 duration: 0,
-                pattern: "orbit",
+                pattern: "none",
                 order: 1,
             },
         ]);
+    });
+
+    it("preserves NONE pattern and optional vrate and yaw fields across load and save", async () => {
+        const { useFlightPlan, MSP } = await loadFlightPlan();
+        const fcLines = [
+            "waypoint insert 0 52.1000000 5.1000000 3048 0 FLYOVER 0 NONE 0 DEFAULT",
+            "waypoint insert 1 52.1000000 5.2000000 6096 1029 FLYBY 0 NONE 250 FACE_NEXT",
+        ];
+        const sent: string[] = [];
+        MSP.send_cli_command.mockImplementation((command, callback) => {
+            sent.push(command);
+            callback?.(command === "waypoint list" ? fcLines : ["ok"], null);
+        });
+
+        const plan = useFlightPlan();
+        await plan.loadFromFC();
+
+        expect(plan.waypoints.value.map(({ uid: _uid, ...wp }) => wp)).toEqual([
+            {
+                latitude: 52.1,
+                longitude: 5.1,
+                altitude: 100,
+                speed: 0,
+                type: "flyover",
+                duration: 0,
+                pattern: "none",
+                vertRate: 0,
+                yawBehaviour: "DEFAULT",
+                order: 0,
+            },
+            {
+                latitude: 52.1,
+                longitude: 5.2,
+                altitude: 200,
+                speed: 20,
+                type: "flyby",
+                duration: 0,
+                pattern: "none",
+                vertRate: 250,
+                yawBehaviour: "FACE_NEXT",
+                order: 1,
+            },
+        ]);
+
+        sent.length = 0;
+        await plan.saveToFC();
+
+        const inserts = sent.filter((command) => command.startsWith("waypoint insert "));
+        expect(inserts).toEqual(fcLines);
+    });
+
+    it("reports clearOnFC success and failure for error, timeout, and empty responses", async () => {
+        const { useFlightPlan, MSP } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        MSP.send_cli_command.mockImplementation((_command, callback) => {
+            callback?.(["Waypoints cleared"], null);
+        });
+        expect(await plan.clearOnFC()).toBe(true);
+
+        MSP.send_cli_command.mockImplementation((_command, callback) => {
+            callback?.(["###ERROR IN waypoint: INVALID OPERATION"], null);
+        });
+        expect(await plan.clearOnFC()).toBe(false);
+
+        MSP.send_cli_command.mockImplementation((_command, callback) => {
+            callback?.([], new Error("Timed out"));
+        });
+        expect(await plan.clearOnFC()).toBe(false);
+
+        MSP.send_cli_command.mockImplementation((_command, callback) => {
+            callback?.([], null);
+        });
+        expect(await plan.clearOnFC()).toBe(false);
     });
 });

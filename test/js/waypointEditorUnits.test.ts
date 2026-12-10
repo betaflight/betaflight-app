@@ -116,4 +116,26 @@ describe("waypoint editing when display units change", () => {
         expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ altitude: 400.3, speed: 10.26 }));
         wrapper.unmount();
     });
+
+    it("keeps pattern as none when editing a non-hold waypoint loaded from FC", async () => {
+        const wrapper = editor();
+        editingWaypointUid.value = "wp-none";
+        editingWaypoint.value = {
+            latitude: 52.1,
+            longitude: 5.1,
+            altitude: 100,
+            speed: 0,
+            type: "flyover",
+            duration: 0,
+            pattern: "none",
+        };
+        showEditorDialog.value = true;
+        await nextTick();
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith(
+            "wp-none",
+            expect.objectContaining({ type: "flyover", pattern: "none" }),
+        );
+        wrapper.unmount();
+    });
 });

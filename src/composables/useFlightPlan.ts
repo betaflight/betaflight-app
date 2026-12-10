@@ -67,6 +67,7 @@ export const isModifierWaypointType = (type: string | undefined) => type !== und
 
 // Pattern mapping (configurator → firmware)
 const PATTERN_TO_CLI: Record<string, string | undefined> = {
+    none: "NONE",
     circle: "ORBIT",
     orbit: "ORBIT",
     figure8: "FIGURE8",
@@ -74,9 +75,12 @@ const PATTERN_TO_CLI: Record<string, string | undefined> = {
 
 // Pattern mapping (firmware → configurator)
 const CLI_TO_PATTERN: Record<string, string | undefined> = {
+    NONE: "none",
     ORBIT: "orbit",
     FIGURE8: "figure8",
 };
+
+const VALID_YAW_BEHAVIOURS = new Set(["DEFAULT", "FACE_TARGET", "FACE_NEXT", "HOLD"]);
 
 export interface Waypoint {
     uid: string;
@@ -90,6 +94,10 @@ export interface Waypoint {
     /** minutes */
     duration: number;
     pattern: string;
+    /** firmware vertical rate in cm/s (0-65535), preserved across FC round-trips */
+    vertRate?: number;
+    /** firmware yaw behaviour, preserved across FC round-trips */
+    yawBehaviour?: string;
     order: number;
 }
 
@@ -238,15 +246,18 @@ export function useFlightPlan() {
             return false;
         }
 
+        const type = waypointData.type ?? DEFAULT_TYPE;
         const waypoint: Waypoint = {
             uid: crypto.randomUUID(),
             latitude: waypointData.latitude ?? 0,
             longitude: waypointData.longitude ?? 0,
             altitude: waypointData.altitude ?? DEFAULT_ALTITUDE,
             speed: waypointData.speed ?? DEFAULT_SPEED,
-            type: waypointData.type ?? DEFAULT_TYPE,
+            type,
             duration: waypointData.duration ?? 0,
-            pattern: waypointData.pattern ?? "circle",
+            pattern: waypointData.pattern ?? (type === "hold" ? "circle" : "none"),
+            ...(waypointData.vertRate !== undefined ? { vertRate: waypointData.vertRate } : {}),
+            ...(waypointData.yawBehaviour !== undefined ? { yawBehaviour: waypointData.yawBehaviour } : {}),
             order: state.waypoints.length,
         };
 
@@ -384,12 +395,21 @@ export function useFlightPlan() {
     // Send a CLI command and return the response lines as a Promise
     const sendCliCommand = (cmd: string) => {
         return new Promise<string[]>((resolve, reject) => {
-            MSP.send_cli_command(cmd, (data) => {
-                if (data && Array.isArray(data) && data.length > 0) {
-                    resolve([...data]);
-                } else {
-                    reject(new Error(`Empty response for: ${cmd}`));
+            MSP.send_cli_command(cmd, (data, error) => {
+                if (error) {
+                    reject(error);
+                    return;
                 }
+                if (!Array.isArray(data) || data.length === 0) {
+                    reject(new Error(`Empty response for: ${cmd}`));
+                    return;
+                }
+                const errorLine = data.find((line) => line.trimStart().startsWith("###ERROR"));
+                if (errorLine) {
+                    reject(new Error(`CLI error for "${cmd}": ${errorLine.trim()}`));
+                    return;
+                }
+                resolve([...data]);
             });
         });
     };
@@ -402,7 +422,7 @@ export function useFlightPlan() {
         }
 
         const parts = trimmed.split(/\s+/);
-        // Expected: waypoint insert <idx> <lat> <lon> <alt> <spd> <type> <dur> <pat>
+        // Expected: waypoint insert <idx> <lat> <lon> <alt> <spd> <type> <dur> <pat> [<vrate> <yaw>]
         if (parts.length < 10) {
             return null;
         }
@@ -414,7 +434,7 @@ export function useFlightPlan() {
         const patternName = parts[9].toUpperCase();
         const type = CLI_TO_TYPE[typeName] ?? DEFAULT_TYPE;
 
-        return {
+        const waypoint: Waypoint = {
             uid: crypto.randomUUID(),
             latitude: Number.parseFloat(parts[3]),
             longitude: Number.parseFloat(parts[4]),
@@ -423,9 +443,25 @@ export function useFlightPlan() {
             speed: type === "yaw_rate" ? speedRaw : Math.round((speedRaw / KNOTS_TO_CMS) * 10) / 10,
             type,
             duration: Math.round((durationDs / MINUTES_TO_DECISECONDS) * 10) / 10,
-            pattern: CLI_TO_PATTERN[patternName] ?? "orbit",
+            pattern: CLI_TO_PATTERN[patternName] ?? "none",
             order: Number.parseInt(parts[2], 10),
         };
+
+        if (parts.length >= 12) {
+            const vertRate = Number.parseInt(parts[10], 10);
+            const yawBehaviour = parts[11].toUpperCase();
+            if (
+                Number.isInteger(vertRate) &&
+                vertRate >= 0 &&
+                vertRate <= 65535 &&
+                VALID_YAW_BEHAVIOURS.has(yawBehaviour)
+            ) {
+                waypoint.vertRate = vertRate;
+                waypoint.yawBehaviour = yawBehaviour;
+            }
+        }
+
+        return waypoint;
     };
 
     // Convert a waypoint to a CLI insert command string
@@ -436,9 +472,19 @@ export function useFlightPlan() {
         const speedRaw = wp.type === "yaw_rate" ? Math.round(wp.speed) : Math.round(wp.speed * KNOTS_TO_CMS);
         const typeCli = TYPE_TO_CLI[wp.type] ?? "FLYOVER";
         const durationDs = Math.round(wp.duration * MINUTES_TO_DECISECONDS);
-        const patternCli = PATTERN_TO_CLI[wp.pattern] ?? "ORBIT";
+        const patternCli = PATTERN_TO_CLI[wp.pattern] ?? "NONE";
 
-        return `waypoint insert ${index} ${lat} ${lon} ${altCm} ${speedRaw} ${typeCli} ${durationDs} ${patternCli}`;
+        const base = `waypoint insert ${index} ${lat} ${lon} ${altCm} ${speedRaw} ${typeCli} ${durationDs} ${patternCli}`;
+        if (wp.vertRate !== undefined || wp.yawBehaviour !== undefined) {
+            const vertRate =
+                wp.vertRate !== undefined && Number.isFinite(wp.vertRate)
+                    ? Math.min(65535, Math.max(0, Math.round(wp.vertRate)))
+                    : 0;
+            const yawUpper = wp.yawBehaviour?.toUpperCase();
+            const yawCli = yawUpper && VALID_YAW_BEHAVIOURS.has(yawUpper) ? yawUpper : "DEFAULT";
+            return `${base} ${vertRate} ${yawCli}`;
+        }
+        return base;
     };
 
     // Load waypoints from flight controller via CLI
@@ -504,14 +550,16 @@ export function useFlightPlan() {
     };
 
     // Clear waypoints on the flight controller
-    const clearOnFC = async () => {
+    const clearOnFC = async (): Promise<boolean> => {
         try {
             await sendCliCommand("waypoint clear");
             await sendCliCommand("save");
             gui_log(i18n.getMessage("flightPlanClearedFC"));
+            return true;
         } catch (error) {
             console.error("Failed to clear flight plan on FC:", error);
             gui_log(i18n.getMessage("flightPlanFCSaveError"));
+            return false;
         }
     };
 

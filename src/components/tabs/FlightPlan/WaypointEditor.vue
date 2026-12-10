@@ -251,7 +251,7 @@ watch(editingWaypoint, (waypoint) => {
         form.speed = waypoint.type === "yaw_rate" ? waypoint.speed : roundSpeed(waypoint.speed);
         form.type = waypoint.type;
         form.duration = waypoint.duration;
-        form.pattern = waypoint.pattern;
+        form.pattern = waypoint.pattern === "none" ? "circle" : waypoint.pattern;
     }
 });
 
@@ -339,7 +339,7 @@ const speedForSave = () => {
 // Build a save payload, zeroing slots that aren't meaningful for the type so
 // modifier waypoints don't leak stale form values into CLI/FC round-trips.
 const buildPayload = () => {
-    const base = { type: form.type, latitude: 0, longitude: 0, altitude: 0, speed: 0, duration: 0, pattern: "circle" };
+    const base = { type: form.type, latitude: 0, longitude: 0, altitude: 0, speed: 0, duration: 0, pattern: "none" };
     switch (form.type) {
         case "alt_change":
             return { ...base, altitude: altitudeForSave() };
@@ -355,7 +355,7 @@ const buildPayload = () => {
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
                 duration: form.duration,
-                pattern: form.pattern,
+                pattern: form.pattern === "none" ? "circle" : form.pattern,
             };
         default:
             return {
