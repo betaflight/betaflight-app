@@ -102,28 +102,25 @@
         </div>
 
         <div class="content_toolbar toolbar_fixed_bottom">
-            <div class="flex gap-2">
-                <UButton
-                    :label="$t('presetsButtonCancel')"
-                    :disabled="!store.canApply"
-                    size="xs"
-                    @click="store.clearPickedPresets()"
-                    color="error"
-                    variant="soft"
-                />
-                <UButton
-                    :label="$t('presetsButtonSave')"
-                    :disabled="!store.canApply"
-                    size="xs"
-                    @click="applyPickedPresets()"
-                />
-            </div>
+            <UButton
+                :label="$t('presetsButtonClearSelection')"
+                :disabled="!store.canApply || isSaving"
+                @click="store.clearPickedPresets()"
+                color="error"
+                variant="soft"
+            />
+            <UButton
+                :label="$t('saveAndReboot')"
+                :loading="isSaving"
+                :disabled="!store.canApply"
+                @click="applyPickedPresets()"
+            />
         </div>
 
         <PresetDetailsDialog
             :open="store.detailsState.open"
-            :preset="store.selectedPreset"
-            :repository="store.selectedPresetRepository"
+            :preset="store.selectedPreset ?? undefined"
+            :repository="store.selectedPresetRepository ?? undefined"
             :loading="store.detailsState.loading"
             :error="store.detailsState.error"
             :show-cli="store.detailsState.showCli"
@@ -137,9 +134,11 @@
             @apply="applyPresetSelection"
             @close="store.closePresetDetails()"
             @toggle-cli-visible="store.setDetailsCliVisible($event)"
-            @toggle-option="store.setOptionChecked($event.optionId, $event.checked)"
+            @toggle-option="
+                $event.checked ? store.selectOption($event.optionId) : store.deselectOption($event.optionId)
+            "
             @select-exclusive-option="store.setExclusiveOption($event.groupOptionIds, $event.selectedOptionId)"
-            @toggle-favorite="store.toggleFavorite(store.selectedPreset, store.selectedPresetRepository)"
+            @toggle-favorite="toggleSelectedPresetFavorite"
             @options-expanded-change="store.setOptionsExpanded($event)"
         />
 
@@ -197,12 +196,7 @@
             </template>
             <template #footer>
                 <div class="flex justify-end gap-2 w-full">
-                    <UButton
-                        :label="$t('presetsButtonCancel')"
-                        variant="outline"
-                        size="xs"
-                        @click="closeCliErrorsWithoutSaving"
-                    />
+                    <UButton :label="$t('cancel')" variant="outline" size="xs" @click="closeCliErrorsWithoutSaving" />
                     <UButton :label="$t('presetsSaveAnyway')" size="xs" @click="saveAnywayAfterCliErrors" />
                 </div>
             </template>
@@ -210,7 +204,8 @@
     </BaseTab>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import { useSaving } from "@/composables/useSaving";
 import BaseTab from "./BaseTab.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
@@ -229,8 +224,7 @@ import {
     useMspCliSession,
 } from "@/composables/useMspCliSession";
 import { useDialog } from "@/composables/useDialog";
-import GUI from "@/js/gui";
-import FC from "@/js/fc";
+import { useFlightControllerStore } from "@/stores/fc";
 import { escapeHtml } from "@/js/utils/common";
 import { useConnectionStore } from "@/stores/connection";
 import FileSystem from "@/js/FileSystem";
@@ -238,13 +232,16 @@ import { generateFilename } from "@/js/utils/generate_filename";
 import { i18n } from "@/js/localization";
 import { update_sensor_status } from "@/js/serial_backend";
 
+const { isSaving, runSave } = useSaving();
+
 const store = usePresetsStore();
 const connectionStore = useConnectionStore();
+const fcStore = useFlightControllerStore();
 const dialog = useDialog();
 const cliSession = useMspCliSession();
 const searchPlaceholder = 'example: "karate race", or "5\'\' freestyle"';
 
-function reportProgress({ index, total }) {
+function reportProgress({ index, total }: { index: number; total: number }) {
     if (total <= 0) {
         store.updateApplyProgress(100);
         return;
@@ -254,7 +251,6 @@ function reportProgress({ index, total }) {
 
 async function onTabMounted() {
     store.initialize();
-    GUI.content_ready();
     void update_sensor_status();
     await store.reloadRepositories();
 }
@@ -286,16 +282,25 @@ async function closeSourcesDialog() {
     await store.reloadRepositories();
 }
 
-function handleSaveSource(index, source) {
-    store.updateSource(index, source);
+// The name is the fix as much as the type: PresetSourcesDialog emits source.id and
+// store.updateSource() resolves it with getSourceIndexById(), so this was never an index.
+function handleSaveSource(sourceId: string, source: Record<string, unknown>) {
+    store.updateSource(sourceId, source);
 }
 
-function handleActivateSource(sourceId) {
+function handleActivateSource(sourceId: string) {
     store.setSourceActive(sourceId, true);
 }
 
-function handleDeactivateSource(sourceId) {
+function handleDeactivateSource(sourceId: string) {
     store.setSourceActive(sourceId, false);
+}
+
+// The details dialog only emits while it shows a preset, so both are set whenever this runs.
+function toggleSelectedPresetFavorite() {
+    if (store.selectedPreset && store.selectedPresetRepository) {
+        store.toggleFavorite(store.selectedPreset, store.selectedPresetRepository);
+    }
 }
 
 async function ensureCliPresetActionSupported() {
@@ -311,7 +316,7 @@ async function ensureCliPresetActionSupported() {
             i18n.getMessage("warningTitle"),
             i18n.getMessage("mspCliFirmwareTooOld", {
                 required: MIN_FC_VERSION_FOR_MSP_CLI,
-                current: FC.CONFIG?.flightControllerVersion || "?",
+                current: fcStore.config?.flightControllerVersion || "?",
             }),
             { confirmText: i18n.getMessage("close") },
         );
@@ -321,8 +326,8 @@ async function ensureCliPresetActionSupported() {
     return true;
 }
 
-function isPickerAbortError(error) {
-    return error?.name === "AbortError";
+function isPickerAbortError(error: unknown) {
+    return error instanceof Error && error.name === "AbortError";
 }
 
 async function saveConfigBackup() {
@@ -335,7 +340,7 @@ async function saveConfigBackup() {
     try {
         const cliStrings = await cliSession.readDumpAll();
         const filename = generateFilename("cli_backup", "txt");
-        const hasDefaultsPrefix = cliStrings.some((line) => line.trim().toLowerCase() === "defaults nosave");
+        const hasDefaultsPrefix = cliStrings.some((line: string) => line.trim().toLowerCase() === "defaults nosave");
         const lines = hasDefaultsPrefix ? cliStrings : ["defaults nosave", "", ...cliStrings];
         const text = lines.join("\n");
         const file = await FileSystem.pickSaveFile(
@@ -365,7 +370,9 @@ async function saveConfigBackup() {
     }
 }
 
-async function loadConfigBackup() {
+const loadConfigBackup = () => runSave(performLoadConfigBackup);
+
+async function performLoadConfigBackup() {
     if (!(await ensureCliPresetActionSupported())) {
         return;
     }
@@ -388,7 +395,7 @@ async function loadConfigBackup() {
         }
 
         store.appendPickedPreset({ title: i18n.getMessage("presetsBackupLoad") }, text.split(/\r?\n/), undefined);
-        await applyPickedPresets();
+        await performApplyPickedPresets();
     } catch (error) {
         if (isPickerAbortError(error)) {
             return;
@@ -397,15 +404,15 @@ async function loadConfigBackup() {
         console.error("Failed loading presets config:", error);
         await dialog.showInfo(
             i18n.getMessage("warningTitle"),
-            `${i18n.getMessage("userBackupsLoadFailed")}<br>${escapeHtml(String(error.message ?? ""))}`,
+            `${i18n.getMessage("userBackupsLoadFailed")}<br>${escapeHtml(error instanceof Error ? error.message : "")}`,
             { confirmText: i18n.getMessage("close") },
         );
     }
 }
 
-function isPresetCompatible(preset) {
-    return preset.firmware_version?.some((firmwareVersion) =>
-        FC.CONFIG.flightControllerVersion.startsWith(firmwareVersion),
+function isPresetCompatible(preset: { firmware_version?: string[] }) {
+    return preset.firmware_version?.some((firmwareVersion: string) =>
+        fcStore.config.flightControllerVersion.startsWith(firmwareVersion),
     );
 }
 
@@ -423,13 +430,13 @@ function pickPresetAfterVersionCheck() {
         i18n.getMessage("presetsWarningDialogTitle"),
         i18n.getMessage("presetsWarningWrongVersionConfirmation", [
             store.selectedPreset.firmware_version,
-            FC.CONFIG.flightControllerVersion,
+            fcStore.config.flightControllerVersion,
         ]),
         () => store.pickSelectedPreset(),
         null,
         {
             yesText: i18n.getMessage("presetsWarningDialogYesButton"),
-            noText: i18n.getMessage("presetsWarningDialogNoButton"),
+            noText: i18n.getMessage("cancel"),
         },
     );
 }
@@ -458,12 +465,14 @@ async function applyPresetSelection() {
         null,
         {
             yesText: i18n.getMessage("presetsWarningDialogYesButton"),
-            noText: i18n.getMessage("presetsWarningDialogNoButton"),
+            noText: i18n.getMessage("cancel"),
         },
     );
 }
 
-async function applyPickedPresets() {
+const applyPickedPresets = () => runSave(performApplyPickedPresets);
+
+async function performApplyPickedPresets() {
     if (!(await ensureCliPresetActionSupported())) {
         return;
     }
@@ -491,8 +500,10 @@ async function applyPickedPresets() {
 }
 
 async function saveAnywayAfterCliErrors() {
-    store.closeCliErrorsDialog(true);
-    await saveAndReconnect();
+    await runSave(async () => {
+        store.closeCliErrorsDialog(true);
+        await saveAndReconnect();
+    });
 }
 
 function closeCliErrorsWithoutSaving() {
@@ -566,10 +577,6 @@ async function handleCliErrorsDialogClose() {
 @media only screen and (max-width: 1055px) {
     .tab-presets .content_wrapper {
         height: calc(100% - 87px);
-    }
-
-    .tab-presets .content_toolbar {
-        margin-top: 5px;
     }
 }
 

@@ -2,7 +2,7 @@
     <BaseTab tab-name="pid_tuning">
         <div class="content_wrapper">
             <div class="tab_title">{{ $t("tabPidTuning") }}</div>
-            <WikiButton docUrl="PID-Tuning" />
+            <WikiButton docUrl="pid_tuning" />
 
             <div class="flex items-start gap-3 flex-wrap mb-2">
                 <!-- Profile Selector -->
@@ -83,7 +83,10 @@
 
             <!-- Tab Content -->
             <div class="tabarea">
-                <form name="pid-tuning" id="pid-tuning">
+                <!-- Each save write encodes the live store when it is sent, so an edit made while
+                     the writes are in flight (e.g. a filter slider switched ON) would partly reach
+                     the FC. Lock the sub-tabs until the save is done. -->
+                <form name="pid-tuning" id="pid-tuning" :inert="isSaving">
                     <PidSubTab
                         ref="pidSubTab"
                         v-if="activeSubtab === 'pid'"
@@ -100,27 +103,15 @@
             </div>
 
             <!-- Save/Revert Buttons -->
-            <div class="content_toolbar toolbar_fixed_bottom flex items-center gap-2">
-                <UButton
-                    :label="$t('pidTuningButtonRefresh')"
-                    :disabled="!hasChanges"
-                    @click="refresh"
-                    variant="soft"
-                    size="xs"
-                />
-                <UButton
-                    :label="$t('pidTuningButtonSave')"
-                    :disabled="!hasChanges"
-                    :loading="isSaving"
-                    @click="save"
-                    size="xs"
-                />
+            <div class="content_toolbar toolbar_fixed_bottom">
+                <UButton :label="$t('refresh')" :disabled="!hasChanges || isSaving" @click="refresh" variant="soft" />
+                <UButton :label="$t('save')" :disabled="!hasChanges" :loading="isSaving" @click="save" />
             </div>
         </div>
     </BaseTab>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, computed, onMounted, watch } from "vue";
 import { useIsMounted } from "@/composables/useIsMounted";
 import { usePidTuningStore } from "@/stores/pidTuning";
@@ -131,15 +122,11 @@ import RatesSubTab from "./pid-tuning/RatesSubTab.vue";
 import FilterSubTab from "./pid-tuning/FilterSubTab.vue";
 import SettingRow from "../elements/SettingRow.vue";
 import SubtabNav from "@/components/elements/SubtabNav.vue";
-import GUI from "@/js/gui";
-import MSP from "@/js/msp";
-import MSPCodes from "@/js/msp/MSPCodes";
-import FC from "@/js/fc";
+import { useFlightControllerStore } from "@/stores/fc";
 import { i18n } from "@/js/localization";
 import { validateTuningSliders } from "@/composables/useTuningSliders";
-import { mspHelper } from "@/js/msp/MSPHelper";
 import semver from "semver";
-import { API_VERSION_1_45, API_VERSION_1_47, API_VERSION_1_49 } from "@/js/data_storage";
+import { API_VERSION_1_45, API_VERSION_1_47 } from "@/js/data_storage";
 import { isExpertModeEnabled } from "@/js/utils/isExpertModeEnabled";
 import { useNavigationStore } from "@/stores/navigation";
 import { useDialog } from "@/composables/useDialog";
@@ -148,33 +135,50 @@ import { gui_log } from "@/js/gui_log";
 import { useSaving } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { runTabLoad } from "@/composables/useTabLoad";
+import { registerTabSave, registerUnsavedChangesForComponent } from "@/js/unsaved_changes";
+import { CopyProfileType, usePidTuningMsp } from "@/composables/pidTuning/usePidTuningMsp";
+
+/** What CopyProfileDialog confirms with: the selected target profile and/or rate profile. */
+interface CopyProfileSelection {
+    profile: number | null;
+    rateProfile: number | null;
+}
 
 const { t } = useTranslation();
 const pidTuningStore = usePidTuningStore();
 const navigationStore = useNavigationStore();
+const fcStore = useFlightControllerStore();
 const dialog = useDialog();
+const {
+    loadPidTuningData,
+    writePidTuningConfig,
+    selectPidProfile,
+    selectRateProfile,
+    copyProfile: sendCopyProfile,
+    resetPidProfile,
+} = usePidTuningMsp();
 
 // State - use navigation store for expert mode
 const expertModeEnabled = computed(() => navigationStore.expertMode);
 const activeSubtab = ref("pid");
 const showAllPids = ref(false);
-const currentProfile = ref(FC.CONFIG.profile);
+const currentProfile = ref(fcStore.config.profile);
 const currentRateProfile = ref(0);
 const isMounted = useIsMounted();
 // Guards for the TX-driven profile sync (see watchers below).
 const isLoading = ref(false);
 let syncingFromFc = false;
-const pidSubTab = ref(null);
-const filterSubTab = ref(null);
+const pidSubTab = ref<InstanceType<typeof PidSubTab> | null>(null);
+const filterSubTab = ref<InstanceType<typeof FilterSubTab> | null>(null);
 const ratesSubTab = ref(null);
 
 // Profile count — matches original loadProfilesList() logic
-const numberOfProfiles = computed(() => FC.CONFIG.numProfiles ?? 3);
+const numberOfProfiles = computed(() => fcStore.config.numProfiles ?? 3);
 
 // Rate profile count — matches original loadRateProfilesList() logic
 const numberOfRateProfiles = computed(() => {
-    if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_47)) {
-        return FC.CONFIG.numberOfRateProfiles ?? 4;
+    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_47)) {
+        return fcStore.config.numberOfRateProfiles ?? 4;
     }
     return 4;
 });
@@ -207,10 +211,10 @@ const pidProfileName = ref("");
 const rateProfileName = ref("");
 
 const showProfileName = computed(
-    () => semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_45) && ["pid", "filter"].includes(activeSubtab.value),
+    () => semver.gte(fcStore.config.apiVersion, API_VERSION_1_45) && ["pid", "filter"].includes(activeSubtab.value),
 );
 const showRateProfileName = computed(
-    () => semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_45) && activeSubtab.value === "rates",
+    () => semver.gte(fcStore.config.apiVersion, API_VERSION_1_45) && activeSubtab.value === "rates",
 );
 
 const localProfileName = computed({
@@ -229,6 +233,7 @@ const localRateProfileName = computed({
 
 // hasChanges is owned by the Pinia store
 const hasChanges = computed(() => pidTuningStore.hasChanges);
+registerUnsavedChangesForComponent(() => hasChanges.value);
 // Value edits only: a pending profile switch is unsaved work, but it must not lock the profile
 // selectors — otherwise a switch could only be undone by saving it first.
 const hasEdits = computed(() => pidTuningStore.hasEdits);
@@ -244,44 +249,12 @@ async function loadData() {
                 }
 
                 // Load all PID tuning related MSP data
-                await MSP.promise(MSPCodes.MSP_PIDNAMES);
-                await MSP.promise(MSPCodes.MSP_PID);
-                await MSP.promise(MSPCodes.MSP_PID_ADVANCED);
-                await MSP.promise(MSPCodes.MSP_RC_TUNING);
-                await MSP.promise(MSPCodes.MSP_FILTER_CONFIG);
-                await MSP.promise(MSPCodes.MSP_RC_DEADBAND);
-                await MSP.promise(MSPCodes.MSP_MOTOR_CONFIG);
+                await loadPidTuningData();
 
-                // Profile names (API 1.45+)
-                if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_45)) {
-                    await MSP.promise(
-                        MSPCodes.MSP2_GET_TEXT,
-                        mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSPCodes.PID_PROFILE_NAME),
-                    );
-                    await MSP.promise(
-                        MSPCodes.MSP2_GET_TEXT,
-                        mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSPCodes.RATE_PROFILE_NAME),
-                    );
-                }
-
-                // Status EX (API 1.47+)
-                if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_47)) {
-                    await MSP.promise(MSPCodes.MSP_STATUS_EX);
-                }
-
-                await MSP.promise(MSPCodes.MSP_SIMPLIFIED_TUNING);
-                await MSP.promise(MSPCodes.MSP_ADVANCED_CONFIG);
-                await MSP.promise(MSPCodes.MSP_MIXER_CONFIG);
-
-                // Wing config (API 1.49+, WING build)
-                if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_49) && FC.CONFIG.buildOptions.includes("USE_WING")) {
-                    await MSP.promise(MSPCodes.MSP_WING);
-                }
-
-                // Initialize profile names from FC.CONFIG
-                if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_45)) {
-                    pidProfileName.value = FC.CONFIG.pidProfileNames?.[FC.CONFIG.profile] || "";
-                    rateProfileName.value = FC.CONFIG.rateProfileNames?.[FC.CONFIG.rateProfile] || "";
+                // Initialize profile names from fcStore.config
+                if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
+                    pidProfileName.value = fcStore.config.pidProfileNames?.[fcStore.config.profile] || "";
+                    rateProfileName.value = fcStore.config.rateProfileNames?.[fcStore.config.rateProfile] || "";
                 }
 
                 if (!isMounted.value) {
@@ -308,12 +281,10 @@ async function loadData() {
                 // left alone: a switch made here is unsaved until it reaches EEPROM.
                 pidTuningStore.markEditsClean();
 
-                GUI.content_ready();
                 return true;
             },
             (e) => {
                 console.error("[PidTuning] Failed to load data:", e);
-                GUI.content_ready();
             },
         );
     } finally {
@@ -323,28 +294,28 @@ async function loadData() {
 
 function initializeUI() {
     // Set current profiles
-    currentProfile.value = FC.CONFIG.profile;
-    currentRateProfile.value = FC.CONFIG.rateProfile;
+    currentProfile.value = fcStore.config.profile;
+    currentRateProfile.value = fcStore.config.rateProfile;
     // Get expert mode from global checkbox (in header) and sync to global state
     navigationStore.expertMode = isExpertModeEnabled();
 }
 
 // Profile Management
 async function onProfileChange() {
-    FC.CONFIG.profile = currentProfile.value;
+    fcStore.config.profile = currentProfile.value;
 
     // Select profile via MSP
-    await MSP.promise(MSPCodes.MSP_SELECT_SETTING, [currentProfile.value]);
+    await selectPidProfile(currentProfile.value);
 
     // Reload data
     await loadData();
 }
 
 async function onRateProfileChange() {
-    FC.CONFIG.rateProfile = currentRateProfile.value;
+    fcStore.config.rateProfile = currentRateProfile.value;
 
-    // Select rate profile via MSP (use high bit to indicate rate profile)
-    await MSP.promise(MSPCodes.MSP_SELECT_SETTING, [currentRateProfile.value | 128]);
+    // Select rate profile via MSP
+    await selectRateProfile(currentRateProfile.value);
 
     // Reload data
     await loadData();
@@ -371,18 +342,13 @@ async function copyProfile() {
         t("dialogCopyProfileNote"),
         options,
         [],
-        async (selected) => {
+        async (selected: CopyProfileSelection | null) => {
             // selected: { profile, rateProfile }
             if (selected && typeof selected.profile === "number") {
                 const targetProfile = selected.profile;
 
-                FC.COPY_PROFILE = FC.COPY_PROFILE || {};
-                FC.COPY_PROFILE.type = 0; // 0 = PID profile
-                FC.COPY_PROFILE.srcProfile = currentProfile.value;
-                FC.COPY_PROFILE.dstProfile = targetProfile;
-
                 try {
-                    await MSP.promise(MSPCodes.MSP_COPY_PROFILE, mspHelper.crunch(MSPCodes.MSP_COPY_PROFILE));
+                    await sendCopyProfile(CopyProfileType.PID, currentProfile.value, targetProfile);
                     // The copy landed in the destination profile in RAM only, and nothing on screen
                     // reflects it — flag it so Save is the way out.
                     pidTuningStore.markProfileUnsaved();
@@ -419,17 +385,12 @@ async function copyRateProfile() {
         t("dialogCopyProfileNote"),
         [],
         options,
-        async (selected) => {
+        async (selected: CopyProfileSelection | null) => {
             if (selected && typeof selected.rateProfile === "number") {
                 const targetProfile = selected.rateProfile;
 
-                FC.COPY_PROFILE = FC.COPY_PROFILE || {};
-                FC.COPY_PROFILE.type = 1; // 1 = Rate profile
-                FC.COPY_PROFILE.srcProfile = currentRateProfile.value;
-                FC.COPY_PROFILE.dstProfile = targetProfile;
-
                 try {
-                    await MSP.promise(MSPCodes.MSP_COPY_PROFILE, mspHelper.crunch(MSPCodes.MSP_COPY_PROFILE));
+                    await sendCopyProfile(CopyProfileType.RATE, currentRateProfile.value, targetProfile);
                     pidTuningStore.markProfileUnsaved();
                     console.log(`[PidTuningTab] Copied rate profile ${currentRateProfile.value} to ${targetProfile}`);
                 } catch (error) {
@@ -445,7 +406,7 @@ async function copyRateProfile() {
 
 async function resetProfile() {
     try {
-        await MSP.promise(MSPCodes.MSP_SET_RESET_CURR_PID);
+        await resetPidProfile();
         // The reset rewrote the profile in RAM only, and the reload below adopts those defaults as
         // the clean value baseline — so flag the reset itself as work that still needs an EEPROM
         // write, or it would read as saved the moment the reload lands.
@@ -475,54 +436,21 @@ function save() {
         pidProfileName.value = pidProfileName.value.trim();
         rateProfileName.value = rateProfileName.value.trim();
 
-        // Save profile names to FC.CONFIG (API 1.45+)
-        if (FC.CONFIG.pidProfileNames) {
-            FC.CONFIG.pidProfileNames[FC.CONFIG.profile] = pidProfileName.value;
+        // Save profile names to fcStore.config (API 1.45+)
+        if (fcStore.config.pidProfileNames) {
+            fcStore.config.pidProfileNames[fcStore.config.profile] = pidProfileName.value;
         }
-        if (FC.CONFIG.rateProfileNames) {
-            FC.CONFIG.rateProfileNames[FC.CONFIG.rateProfile] = rateProfileName.value;
+        if (fcStore.config.rateProfileNames) {
+            fcStore.config.rateProfileNames[fcStore.config.rateProfile] = rateProfileName.value;
         }
 
-        // Pin what this save is about to write. The form stays live while the MSP writes are
-        // in flight, and an edit made in that window is not covered by them — baselining on
-        // the post-save state would silently swallow it.
+        // Pin what this save is about to write. The sub-tabs are inert while it runs, but the
+        // profile name inputs in the header stay live and were copied above, so an edit made to
+        // them in that window is not covered — baselining on the post-save state would swallow it.
         const pending = pidTuningStore.takeEditsSnapshot();
 
-        // Save PIDs
-        await MSP.promise(MSPCodes.MSP_SET_PID, mspHelper.crunch(MSPCodes.MSP_SET_PID));
-
-        // Save advanced tuning
-        await MSP.promise(MSPCodes.MSP_SET_PID_ADVANCED, mspHelper.crunch(MSPCodes.MSP_SET_PID_ADVANCED));
-
-        // Save RC tuning
-        await MSP.promise(MSPCodes.MSP_SET_RC_TUNING, mspHelper.crunch(MSPCodes.MSP_SET_RC_TUNING));
-
-        // Save filter config
-        await MSP.promise(MSPCodes.MSP_SET_FILTER_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_FILTER_CONFIG));
-
-        // Save simplified tuning (sliders)
-        await MSP.promise(MSPCodes.MSP_SET_SIMPLIFIED_TUNING, mspHelper.crunch(MSPCodes.MSP_SET_SIMPLIFIED_TUNING));
-
-        // Save profile names to firmware (API 1.45+)
-        if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_45)) {
-            if (FC.CONFIG.pidProfileNames) {
-                await MSP.promise(
-                    MSPCodes.MSP2_SET_TEXT,
-                    mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSPCodes.PID_PROFILE_NAME),
-                );
-            }
-            if (FC.CONFIG.rateProfileNames) {
-                await MSP.promise(
-                    MSPCodes.MSP2_SET_TEXT,
-                    mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSPCodes.RATE_PROFILE_NAME),
-                );
-            }
-        }
-
-        // Save Wing config (API 1.49+, WING build)
-        if (semver.gte(FC.CONFIG.apiVersion, API_VERSION_1_49) && FC.CONFIG.buildOptions.includes("USE_WING")) {
-            await MSP.promise(MSPCodes.MSP_SET_WING, mspHelper.crunch(MSPCodes.MSP_SET_WING));
-        }
+        // Save PIDs, advanced tuning, rates, filters, sliders, profile names and wing config
+        await writePidTuningConfig();
 
         // Persist to EEPROM (no reboot)
         await saveToEeprom();
@@ -545,6 +473,7 @@ function save() {
         pidTuningStore.markProfileClean();
     });
 }
+registerTabSave(() => save());
 
 async function refresh() {
     try {
@@ -556,13 +485,13 @@ async function refresh() {
     }
 }
 
-// Mirror the lifted profile-name inputs into FC.CONFIG — that is what the save crunches, and
+// Mirror the lifted profile-name inputs into fcStore.config — that is what the save crunches, and
 // what the store compares against its baseline.
 watch(
     () => pidProfileName.value,
     (newValue) => {
-        if (FC.CONFIG.pidProfileNames) {
-            FC.CONFIG.pidProfileNames[FC.CONFIG.profile] = newValue;
+        if (fcStore.config.pidProfileNames) {
+            fcStore.config.pidProfileNames[fcStore.config.profile] = newValue;
         }
     },
 );
@@ -570,19 +499,19 @@ watch(
 watch(
     () => rateProfileName.value,
     (newValue) => {
-        if (FC.CONFIG.rateProfileNames) {
-            FC.CONFIG.rateProfileNames[FC.CONFIG.rateProfile] = newValue;
+        if (fcStore.config.rateProfileNames) {
+            fcStore.config.rateProfileNames[fcStore.config.rateProfile] = newValue;
         }
     },
 );
 
 // Keep the profile / rate-profile selectors in sync with TX-driven changes.
-// The global live-status poller (serial_backend.js) refreshes FC.CONFIG.profile and
-// FC.CONFIG.rateProfile via MSP_STATUS_EX every 250ms; an adjustment switch on the TX
+// The global live-status poller (serial_backend.js) refreshes fcStore.config.profile and
+// fcStore.config.rateProfile via MSP_STATUS_EX every 250ms; an adjustment switch on the TX
 // can therefore change the active profile out from under the UI. Reflect that here and
 // reload — but never clobber unsaved edits or interrupt an in-flight load. Restores the
 // checkUpdateProfile() behaviour lost in the Vue migration (issue #5230).
-async function syncProfileFromFc(kind) {
+async function syncProfileFromFc(kind: "profile" | "rate") {
     // Skip while loading, while our own change is applying, or when values have been edited
     // (an in-progress edit takes precedence over a switch flip, matching legacy behaviour).
     // A pending profile switch must not block this, or the selector would stay stuck on the
@@ -593,8 +522,8 @@ async function syncProfileFromFc(kind) {
 
     syncingFromFc = true;
     try {
-        currentProfile.value = FC.CONFIG.profile;
-        currentRateProfile.value = FC.CONFIG.rateProfile;
+        currentProfile.value = fcStore.config.profile;
+        currentRateProfile.value = fcStore.config.rateProfile;
         // Only announce (and adopt) the profile once the reload actually succeeded. The FC picked
         // this profile itself, so the tab is mirroring it rather than holding a pending switch —
         // but a pending reset or copy is untouched by that, and stays unsaved.
@@ -602,7 +531,7 @@ async function syncProfileFromFc(kind) {
             pidTuningStore.markProfileSelectionClean();
             gui_log(
                 i18n.getMessage(kind === "rate" ? "pidTuningReceivedRateProfile" : "pidTuningReceivedProfile", [
-                    (kind === "rate" ? FC.CONFIG.rateProfile : FC.CONFIG.profile) + 1,
+                    (kind === "rate" ? fcStore.config.rateProfile : fcStore.config.profile) + 1,
                 ]),
             );
         }
@@ -612,7 +541,7 @@ async function syncProfileFromFc(kind) {
 }
 
 watch(
-    () => FC.CONFIG.profile,
+    () => fcStore.config.profile,
     (newValue) => {
         if (newValue !== currentProfile.value) {
             syncProfileFromFc("profile");
@@ -621,7 +550,7 @@ watch(
 );
 
 watch(
-    () => FC.CONFIG.rateProfile,
+    () => fcStore.config.rateProfile,
     (newValue) => {
         if (newValue !== currentRateProfile.value) {
             syncProfileFromFc("rate");
@@ -630,7 +559,7 @@ watch(
 );
 
 // Cleanup callback - called from gui.js tab_switch_cleanup when switching away from this tab
-function cleanup(callback) {
+function cleanup(callback?: () => void) {
     // Any cleanup needed before unmounting
     // Call the callback to signal cleanup is complete
     if (callback) {
@@ -638,7 +567,13 @@ function cleanup(callback) {
     }
 }
 
-defineExpose({ cleanup });
+function selectSubtab(subtab: string) {
+    if (subtabItems.value.some((item) => item.value === subtab)) {
+        activeSubtab.value = subtab;
+    }
+}
+
+defineExpose({ cleanup, selectSubtab });
 
 // Lifecycle
 onMounted(async () => {
@@ -787,7 +722,7 @@ onMounted(async () => {
 
 /* ── PID titlebar ─────────────────────────────────────────────────── */
 .tab-pid_tuning .pid_titlebar {
-    color: #fff;
+    color: white;
     background-color: var(--surface-300);
     border-start-start-radius: 3px;
     border-start-end-radius: 3px;
@@ -1094,7 +1029,7 @@ onMounted(async () => {
     width: 23px;
     height: 23px;
     border-radius: 50%;
-    background: #ffbb2a;
+    background: var(--primary-500);
     border: solid 1px var(--surface-300);
     cursor: pointer;
     position: relative;
@@ -1244,7 +1179,7 @@ onMounted(async () => {
 
 /* ── Rates logo ───────────────────────────────────────────────────── */
 .tab-pid_tuning .cf .rates_logo_bg {
-    background-color: #ebeced;
+    background-color: var(--surface-300);
 }
 .tab-pid_tuning .rates_logo_div {
     margin-top: -10%;
@@ -1260,11 +1195,11 @@ onMounted(async () => {
 
 /* ── Fancy header (not under .tab-pid_tuning) ─────────────────────── */
 .fancy.header {
-    background-color: #d6d6d6;
+    background-color: var(--surface-400);
     padding-top: 8px;
     font-size: 12px;
     border-bottom: 1px solid var(--surface-500);
-    color: #595959;
+    color: var(--surface-900);
     background-image: linear-gradient(
         315deg,
         rgba(255, 255, 255, 0.2) 10%,
@@ -1336,13 +1271,13 @@ onMounted(async () => {
 
 /* ── PID row colors (not under .tab-pid_tuning) ──────────────────── */
 .pid_roll {
-    background-color: #e24761;
+    background-color: var(--color-axis-roll);
 }
 .pid_pitch {
-    background-color: #49c747;
+    background-color: var(--color-axis-pitch);
 }
 .pid_yaw {
-    background-color: #477ac7;
+    background-color: var(--color-axis-yaw);
 }
 .pid_roll,
 .pid_pitch,
@@ -1406,11 +1341,11 @@ onMounted(async () => {
     }
     .tab-pid_tuning .sliderHeaders {
         height: 18px;
-        background-color: #d6d6d6;
+        background-color: var(--surface-400);
         line-height: 13px;
         font-size: 12px;
         border-bottom: 1px solid var(--surface-500);
-        color: #595959;
+        color: var(--surface-900);
         font-weight: normal;
         background-image: linear-gradient(
             315deg,
@@ -1438,7 +1373,7 @@ onMounted(async () => {
         );
     }
     .tab-pid_tuning .sliderHeaders span {
-        color: #595959;
+        color: var(--surface-900);
     }
     .tab-pid_tuning .sliderLabels tr.sliderHeaders td:first-child {
         text-align: start;

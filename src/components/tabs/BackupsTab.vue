@@ -215,11 +215,7 @@
                 </template>
                 <template #footer>
                     <div class="flex justify-end gap-2 w-full">
-                        <UButton
-                            :label="$t('presetsButtonCancel')"
-                            variant="outline"
-                            @click="closeRestoreErrors(false)"
-                        />
+                        <UButton :label="$t('cancel')" variant="outline" @click="closeRestoreErrors(false)" />
                         <UButton :label="$t('presetsSaveAnyway')" @click="closeRestoreErrors(true)" />
                     </div>
                 </template>
@@ -227,15 +223,14 @@
         </div>
 
         <!-- Bottom toolbar -->
-        <div class="content_toolbar toolbar_fixed_bottom flex items-center gap-2">
-            <div class="flex-1"></div>
+        <div class="content_toolbar toolbar_fixed_bottom">
             <UTooltip :text="$t('backupRequiresConnection')" :disabled="isConnected">
                 <span>
                     <UButton
-                        size="xs"
                         icon="i-lucide-save"
                         :disabled="!isConnected"
                         :class="{ 'pointer-events-none': !isConnected }"
+                        :loading="isSaving"
                         @click="createBackup"
                     >
                         {{ $t("actionBackup") }}
@@ -246,7 +241,8 @@
     </BaseTab>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import { useSaving } from "@/composables/useSaving";
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
@@ -266,26 +262,56 @@ import {
     useMspCliSession,
 } from "@/composables/useMspCliSession";
 import { useDialog } from "@/composables/useDialog";
-import FC from "@/js/fc";
+import { useFlightControllerStore } from "@/stores/fc";
+import type { default as UserApi, Backup } from "@/js/UserApi";
+
+/** One failed command of a restore batch, as useMspCliSession's runBatch reports it. */
+interface RestoreFailure {
+    command: string;
+    response: string[];
+    errors: string[];
+}
+
+/** `error.message || error`, for an error of unknown shape. */
+function describeError(error: unknown) {
+    if (typeof error === "object" && error !== null && "message" in error) {
+        return error.message || error;
+    }
+    return error;
+}
+
+const { isSaving, runSave } = useSaving();
 
 const { t } = useTranslation();
 const connectionStore = useConnectionStore();
+const fcStore = useFlightControllerStore();
 const cliSession = useMspCliSession();
 const dialog = useDialog();
 
 const isLoading = ref(true);
-const backups = ref([]);
-const backupMessage = ref(null);
+const backups = ref<Backup[]>([]);
+const backupMessage = ref<string | null>(null);
 const isEditing = ref(false);
-const editForm = ref({ id: null, name: "", description: "", created: null });
+const editForm = ref<{
+    id: Backup["id"] | null;
+    name: string | undefined;
+    description: string;
+    created: string | null | undefined;
+}>({
+    id: null,
+    name: "",
+    description: "",
+    created: null,
+});
 const restoreProgress = ref(0);
 const restoreProgressOpen = ref(false);
-const restoreErrors = ref([]);
+const restoreErrors = ref<RestoreFailure[]>([]);
 const restoreErrorsOpen = ref(false);
 const restoreSavePressed = ref(false);
-let userApi = null;
-let unsubscribeLogin = null;
-let unsubscribeLogout = null;
+let userApi: UserApi | null = null;
+// The unsubscribe functions LoginManager returns; take their type from there.
+let unsubscribeLogin: ReturnType<typeof loginManager.onLogin> | null = null;
+let unsubscribeLogout: ReturnType<typeof loginManager.onLogout> | null = null;
 
 const columns = computed(() => [
     { accessorKey: "created", header: t("labelDate") },
@@ -295,7 +321,7 @@ const columns = computed(() => [
 ]);
 
 const groupedBackups = computed(() => {
-    const grouped = {};
+    const grouped: Record<string, Backup[]> = {};
     for (const backup of backups.value) {
         const key = backup.key || "Unknown";
         if (!grouped[key]) {
@@ -320,7 +346,7 @@ async function ensureMspCliSupported() {
         t("warningTitle"),
         t("mspCliFirmwareTooOld", {
             required: MIN_FC_VERSION_FOR_MSP_CLI,
-            current: FC.CONFIG?.flightControllerVersion || "?",
+            current: fcStore.config?.flightControllerVersion || "?",
         }),
         { confirmText: t("close") },
     );
@@ -351,7 +377,9 @@ async function loadBackups() {
     isLoading.value = false;
 }
 
-async function createBackup() {
+const createBackup = () => runSave(performCreateBackup);
+
+async function performCreateBackup() {
     if (!(await ensureMspCliSupported())) {
         return;
     }
@@ -371,11 +399,11 @@ async function createBackup() {
         gui_log(t("profileBackupApiSuccess"));
         await loadBackups();
     } catch (error) {
-        gui_log(`${t("profileBackupApiFail")}: ${error.message || error}`);
+        gui_log(`${t("profileBackupApiFail")}: ${describeError(error)}`);
     }
 }
 
-async function downloadBackup(backup) {
+async function downloadBackup(backup: Backup) {
     try {
         if (!userApi) {
             throw new Error(t("notLoggedIn"));
@@ -402,7 +430,7 @@ async function downloadBackup(backup) {
     }
 }
 
-function startEdit(backup) {
+function startEdit(backup: Backup) {
     editForm.value = {
         id: backup.id,
         name: backup.name,
@@ -431,7 +459,7 @@ async function saveBackupChanges() {
     }
 }
 
-async function restoreBackup(backup) {
+async function restoreBackup(backup: Backup) {
     if (!userApi) {
         gui_log(t("notLoggedIn"));
         return;
@@ -450,7 +478,7 @@ async function restoreBackup(backup) {
         t("userBackupRestoreConfirm", { name: backup.name || t("itemBackup") }),
         {
             yesText: t("actionRestore"),
-            noText: t("presetsButtonCancel"),
+            noText: t("cancel"),
         },
     );
 
@@ -458,7 +486,7 @@ async function restoreBackup(backup) {
         return;
     }
 
-    let text;
+    let text: string;
     try {
         const response = await userApi.downloadBackupFile(backup.id);
         text = response.file;
@@ -466,7 +494,7 @@ async function restoreBackup(backup) {
             throw new Error(t("userBackupFileEmpty"));
         }
     } catch (error) {
-        gui_log(`${t("userBackupRestoreFailed")}: ${error.message || error}`);
+        gui_log(`${t("userBackupRestoreFailed")}: ${describeError(error)}`);
         return;
     }
 
@@ -505,7 +533,7 @@ async function restoreBackup(backup) {
     await saveAndReconnect();
 }
 
-function closeRestoreErrors(saveAnyway) {
+function closeRestoreErrors(saveAnyway: boolean) {
     restoreSavePressed.value = saveAnyway;
     restoreErrorsOpen.value = false;
     handleRestoreErrorsClose();
@@ -532,7 +560,7 @@ async function handleRestoreErrorsClose() {
     }
 }
 
-async function deleteBackup(backupId) {
+async function deleteBackup(backupId: Backup["id"]) {
     const confirmed = globalThis.confirm(t("confirmDelete", { item: t("itemBackup") }));
     if (!confirmed) {
         return;
@@ -552,7 +580,7 @@ async function deleteBackup(backupId) {
     }
 }
 
-function formatDate(dateString) {
+function formatDate(dateString: string | null | undefined) {
     if (!dateString) {
         return "";
     }
@@ -573,7 +601,7 @@ onUnmounted(() => {
 });
 </script>
 
-<style scoped>
+<style lang="less">
 .backups_cli_background {
     border: 1px solid var(--ui-border);
     background-color: rgba(64, 64, 64, 1);
@@ -581,18 +609,18 @@ onUnmounted(() => {
     border-radius: 5px;
     box-shadow: inset 0 0 20px rgba(0, 0, 0, 0.8);
     overflow-y: auto;
-}
 
-.backups_cli_window {
-    padding: 5px;
-    font-family: monospace;
-    color: white;
-    white-space: pre-wrap;
-    user-select: text;
-}
+    .backups_cli_window {
+        padding: 5px;
+        font-family: monospace;
+        color: white;
+        white-space: pre-wrap;
+        user-select: text;
+    }
 
-.backups_cli_window .error_message {
-    color: red;
-    font-weight: bold;
+    .backups_cli_window .error_message {
+        color: red;
+        font-weight: bold;
+    }
 }
 </style>

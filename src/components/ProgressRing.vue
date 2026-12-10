@@ -49,7 +49,7 @@
     </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed } from "vue";
 import { clamp } from "@/js/utils/common";
 
@@ -69,7 +69,7 @@ const props = defineProps({
     color: {
         type: String,
         default: "primary",
-        validator: (v) => ["primary", "success", "warning", "error"].includes(v),
+        validator: (v: unknown) => typeof v === "string" && ["primary", "success", "warning", "error"].includes(v),
     },
     size: {
         type: Number,
@@ -112,50 +112,53 @@ const colorMap = {
     error: "var(--error-500)",
 };
 
-const strokeColor = computed(() => colorMap[props.color] ?? colorMap.primary);
+const strokeColor = computed<string>(() => {
+    const colors: Record<string, string | undefined> = colorMap;
+    return colors[props.color] ?? colorMap.primary;
+});
 </script>
 
-<style scoped>
+<style lang="less">
 .progress-ring {
     position: relative;
     display: inline-flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
-}
 
-.progress-ring__svg {
-    transform: rotate(-90deg);
-}
+    .progress-ring__svg {
+        transform: rotate(-90deg);
+    }
 
-.progress-ring__svg--spin {
-    animation: ring-spin 0.8s linear infinite;
-}
+    .progress-ring__svg--spin {
+        animation: ring-spin 0.8s linear infinite;
+    }
 
-.progress-ring__track {
-    stroke: var(--surface-400);
-}
+    .progress-ring__track {
+        stroke: var(--surface-400);
+    }
 
-.progress-ring__fill {
-    transition:
-        stroke-dashoffset 0.35s ease,
-        stroke 0.35s ease;
-}
+    .progress-ring__fill {
+        transition:
+            stroke-dashoffset 0.35s ease,
+            stroke 0.35s ease;
+    }
 
-.progress-ring__content {
-    position: absolute;
-    inset: 0;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    pointer-events: none;
-}
+    .progress-ring__content {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        pointer-events: none;
+    }
 
-.progress-ring__pct {
-    font-size: 1.1em;
-    font-weight: 600;
-    color: var(--text);
-    line-height: 1;
+    .progress-ring__pct {
+        font-size: 1.1em;
+        font-weight: 600;
+        color: var(--text);
+        line-height: 1;
+    }
 }
 
 @keyframes ring-spin {

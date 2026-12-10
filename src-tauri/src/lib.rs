@@ -1,67 +1,87 @@
+mod dfu;
 mod mdns;
 mod tcp;
 
-// Native BLE covers the platforms whose webview has no Web Bluetooth: Apple (WKWebView) and
-// Android (System WebView). Linux and Windows keep the webview's own Web Bluetooth, which also
-// keeps btleplug's libdbus/WinRT paths out of desktop builds and CI.
-#[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+// Native BLE covers macOS, whose webview (WKWebView) has no Web Bluetooth. Linux and Windows
+// keep the webview's own Web Bluetooth, which also keeps btleplug's libdbus/WinRT paths out of
+// their builds and CI.
+#[cfg(target_os = "macos")]
 mod ble;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
+use std::sync::atomic::{AtomicU32, Ordering};
+use tauri::webview::NewWindowResponse;
+use tauri::{App, WebviewUrl, WebviewWindowBuilder};
+
+const POPUP_LABEL_PREFIX: &str = "popup-";
+
+// Without an on_new_window handler wry rejects every window.open, so popups (log, radio emulator)
+// would silently never open. The main window is therefore built here rather than from config.
+fn build_main_window(app: &App) -> tauri::Result<()> {
+    let handle = app.handle().clone();
+    let popup_count = AtomicU32::new(0);
+    let config = &app.config().app.windows[0];
+    WebviewWindowBuilder::from_config(app, config)?
+        .on_new_window(move |_url, features| {
+            let label = format!(
+                "{POPUP_LABEL_PREFIX}{}",
+                popup_count.fetch_add(1, Ordering::Relaxed)
+            );
+            // The opener's webview loads the URL into the window returned here, which is what keeps
+            // window.opener and the same origin intact.
+            let popup = WebviewWindowBuilder::new(
+                &handle,
+                label,
+                WebviewUrl::External("about:blank".parse().unwrap()),
+            )
+            .window_features(features)
+            .on_document_title_changed(|window, title| {
+                let _ = window.set_title(&title);
+            })
+            .build();
+            match popup {
+                Ok(window) => NewWindowResponse::Create { window },
+                Err(error) => {
+                    eprintln!("failed to open popup window: {error}");
+                    NewWindowResponse::Deny
+                }
+            }
+        })
+        .build()?;
+    Ok(())
+}
+
 pub fn run() {
-    let builder = tauri::Builder::default().plugin(tauri_plugin_shell::init());
-
-    // USB serial (serialplugin) is unavailable on iOS — TCP is the only transport there.
-    #[cfg(not(target_os = "ios"))]
-    let builder = builder.plugin(tauri_plugin_serialplugin::init());
-
-    // USB DFU flashing: desktop keeps WebUSB in the webview, so the native
-    // plugin is Android-only.
-    #[cfg(target_os = "android")]
-    let builder = builder.plugin(tauri_plugin_dfu::init());
-
-    // Restore the last window size, position and maximized/fullscreen state on launch.
-    #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_window_state::Builder::default().build());
-
-    // Native file open/save dialogs plus the file IO the frontend performs on the path
-    // they return. Desktop only: the mobile webviews keep the browser flow. `dialog` must
-    // be registered alongside `fs` — picking a file is what grants `fs` its scope entry.
-    #[cfg(desktop)]
-    let builder = builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init());
-
-    // iOS: network (TCP/WebSocket) is the only transport, and a raw socket never raises the
-    // Local Network permission prompt on its own. Request it at startup — before any connect —
-    // so the user grants it up front instead of the first connect failing while it's pending.
-    // WebKit keeps the layout viewport inside the safe area despite `viewport-fit=cover`, so on
-    // a notched screen the page is laid out short and the strips above and below it are webview
-    // background no CSS can reach. The Swift side frees the layout and feeds the real insets back
-    // to the page.
-    #[cfg(target_os = "ios")]
-    unsafe extern "C" {
-        fn bf_use_full_screen_webview();
-    }
-
-    #[cfg(target_os = "ios")]
-    let builder = builder.setup(|_app| {
-        tcp::trigger_local_network_permission();
-        // Safety: provided by the app's Swift side, linked into the same binary; it only
-        // schedules work on the main queue and returns.
-        unsafe {
-            bf_use_full_screen_webview();
+    // WebKitGTK's DMA-BUF renderer leaves some composited layers unpainted on several Linux
+    // GPU/driver setups: the fixed bottom toolbar stays clickable but is never drawn (#5655).
+    // Disable it unless the user already chose a value, before the webview is created.
+    #[cfg(target_os = "linux")]
+    {
+        if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+            // SAFETY: called at the very start of run(), before Tauri or WebKitGTK spawn any
+            // threads, so no other thread can be reading the environment concurrently.
+            unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
         }
-        Ok(())
-    });
-
-    let builder = builder
+    }
+    // Window state restores the last size, position and maximized/fullscreen state on launch.
+    // `dialog` must be registered alongside `fs`: picking a file is what grants `fs` its scope
+    // entry for the path the frontend then reads or writes.
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_serialplugin::init())
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_filter(|label| !label.starts_with(POPUP_LABEL_PREFIX))
+                .build(),
+        )
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_fs::init())
         .manage(tcp::TcpState::default())
-        .manage(mdns::MdnsState::default());
+        .manage(mdns::MdnsState::default())
+        .setup(|app| Ok(build_main_window(app)?));
 
-    // Registering blec is what populates the handler its Rust API resolves, and what registers
-    // the Android native plugin — the ble_* commands are dead without it.
-    #[cfg(any(target_os = "ios", target_os = "macos", target_os = "android"))]
+    // Registering blec is what populates the handler its Rust API resolves; the ble_* commands
+    // are dead without it.
+    #[cfg(target_os = "macos")]
     let builder = builder
         .plugin(tauri_plugin_blec::init())
         .manage(ble::BleState::default())
@@ -70,17 +90,35 @@ pub fn run() {
             tcp::tcp_send,
             tcp::tcp_disconnect,
             mdns::mdns_browse,
+            dfu::dfu_list_devices,
+            dfu::dfu_open,
+            dfu::dfu_claim_interface,
+            dfu::dfu_select_alternate_interface,
+            dfu::dfu_release_interface,
+            dfu::dfu_close,
+            dfu::dfu_reset,
+            dfu::dfu_control_transfer_in,
+            dfu::dfu_control_transfer_out,
             ble::ble_scan,
             ble::ble_connect,
             ble::ble_send,
             ble::ble_disconnect
         ]);
-    #[cfg(not(any(target_os = "ios", target_os = "macos", target_os = "android")))]
+    #[cfg(not(target_os = "macos"))]
     let builder = builder.invoke_handler(tauri::generate_handler![
         tcp::tcp_connect,
         tcp::tcp_send,
         tcp::tcp_disconnect,
-        mdns::mdns_browse
+        mdns::mdns_browse,
+        dfu::dfu_list_devices,
+        dfu::dfu_open,
+        dfu::dfu_claim_interface,
+        dfu::dfu_select_alternate_interface,
+        dfu::dfu_release_interface,
+        dfu::dfu_close,
+        dfu::dfu_reset,
+        dfu::dfu_control_transfer_in,
+        dfu::dfu_control_transfer_out
     ]);
 
     builder

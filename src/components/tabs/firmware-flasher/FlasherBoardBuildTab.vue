@@ -11,13 +11,18 @@
             <USwitch v-model="state.expertMode" @change="onExpertModeChange" />
         </SettingRow>
         <SettingRow
-            :label="$t('firmwareFlasherShowDevelopmentReleases')"
-            :help="$t('firmwareFlasherShowDevelopmentReleasesDescription')"
+            :label="$t('firmwareFlasherShowReleaseOptions')"
+            :help="$t('firmwareFlasherShowReleaseOptionsDescription')"
             fullWidth
         >
             <USwitch v-model="state.showDevelopmentReleases" @change="onShowDevelopmentReleasesChange" />
         </SettingRow>
-        <SettingRow :help="$t('firmwareFlasherOnlineSelectBuildType')" fullWidth v-if="state.buildTypeRowVisible">
+        <SettingRow
+            data-setting-search-key="firmwareFlasherBuildTypeLabel"
+            :help="$t('firmwareFlasherOnlineSelectBuildType')"
+            fullWidth
+            v-if="state.buildTypeRowVisible"
+        >
             <USelect
                 v-model="state.selectedBuildType"
                 :items="state.buildTypeOptions"
@@ -25,7 +30,11 @@
                 @update:model-value="onBuildTypeChange"
             />
         </SettingRow>
-        <SettingRow :help="$t('firmwareFlasherOnlineSelectBoardHint')" fullWidth>
+        <SettingRow
+            data-setting-search-key="firmwareFlasherBoardLabel"
+            :help="$t('firmwareFlasherOnlineSelectBoardHint')"
+            fullWidth
+        >
             <div class="flex items-center gap-2">
                 <UFieldGroup class="min-w-80">
                     <USelectMenu
@@ -54,7 +63,11 @@
                 </UFieldGroup>
             </div>
         </SettingRow>
-        <SettingRow :help="$t('firmwareFlasherOnlineSelectFirmwareVersionDescription')" fullWidth>
+        <SettingRow
+            data-setting-search-key="versionLabelFirmware"
+            :help="$t('firmwareFlasherOnlineSelectFirmwareVersionDescription')"
+            fullWidth
+        >
             <USelect
                 v-model="boardSelection.state.selectedFirmwareVersion"
                 value-key="release"
@@ -245,27 +258,30 @@
     </UiBox>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import SettingColumn from "@/components/elements/SettingColumn.vue";
+import type { PropType } from "vue";
+import { injectBoardSelection, injectFlasherState, type BuildOption, type CommitOption } from "./flasherState";
+
+const state = injectFlasherState();
+const boardSelection = injectBoardSelection();
 
 defineProps({
-    state: { type: Object, required: true },
-    boardSelection: { type: Object, required: true },
-    onBuildTypeChange: { type: Function, required: true },
-    onBoardChange: { type: Function, required: true },
-    onDetectBoard: { type: Function, required: true },
-    onFirmwareVersionChange: { type: Function, required: true },
-    onExpertModeChange: { type: Function, required: true },
-    onShowDevelopmentReleasesChange: { type: Function, required: true },
-    onRadioProtocolChange: { type: Function, required: true },
-    onTelemetryProtocolChange: { type: Function, required: true },
-    onOsdProtocolChange: { type: Function, required: true },
-    onMotorProtocolChange: { type: Function, required: true },
-    onOptionsChange: { type: Function, required: true },
-    removeSelectedBuildOption: { type: Function, required: true },
-    onCommitChange: { type: Function, required: true },
-    onCommitCreate: { type: Function, required: true },
+    onBuildTypeChange: { type: Function as PropType<() => void>, required: true },
+    onBoardChange: { type: Function as PropType<() => void>, required: true },
+    onDetectBoard: { type: Function as PropType<() => void>, required: true },
+    onFirmwareVersionChange: { type: Function as PropType<() => void>, required: true },
+    onExpertModeChange: { type: Function as PropType<() => void>, required: true },
+    onShowDevelopmentReleasesChange: { type: Function as PropType<() => void>, required: true },
+    onRadioProtocolChange: { type: Function as PropType<(value: string) => void>, required: true },
+    onTelemetryProtocolChange: { type: Function as PropType<(value: string | null) => void>, required: true },
+    onOsdProtocolChange: { type: Function as PropType<(value: string | null) => void>, required: true },
+    onMotorProtocolChange: { type: Function as PropType<(value: string | null) => void>, required: true },
+    onOptionsChange: { type: Function as PropType<(value: BuildOption[]) => void>, required: true },
+    removeSelectedBuildOption: { type: Function as PropType<(option: BuildOption) => void>, required: true },
+    onCommitChange: { type: Function as PropType<(value: CommitOption) => void>, required: true },
+    onCommitCreate: { type: Function as PropType<(item: string) => void>, required: true },
 });
 </script>

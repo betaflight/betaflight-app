@@ -1,5 +1,6 @@
 <template>
-    <div id="status-bar" :class="{ 'status-bar--expanded': expanded }">
+    <div id="status-bar" class="app-status-bar" :class="{ 'status-bar--expanded': expanded }">
+        <div id="mobile_menu_target"></div>
         <nav class="status-bar__tabs" :aria-label="$t('openSidebarMenu')">
             <UButton
                 v-for="tab in visibleTabs"
@@ -56,6 +57,12 @@
                             <span class="cpu-bar__fill" :style="{ width: `${clampedCpuLoad}%` }"></span>
                         </span>
                     </span>
+                </UTooltip>
+                <UTooltip
+                    v-if="cpuTemperatureSupported"
+                    :text="`${$t('initialSetupCpuTemp')} ${formatTemperature(cpuTemperature)}`"
+                >
+                    <span class="value">{{ formatTemperature(cpuTemperature) }}</span>
                 </UTooltip>
 
                 <USeparator orientation="vertical" :ui="{ root: 'py-1', border: 'border-accented' }" />
@@ -130,10 +137,12 @@
     </div>
 </template>
 
-<script>
-import { defineComponent, ref, computed, onMounted, onUnmounted } from "vue";
+<script lang="ts">
+import { defineComponent, ref, computed, onMounted, onUnmounted, type PropType } from "vue";
 import PortUtilization from "./PortUtilization.vue";
+import { useDisplayUnits } from "@/composables/useDisplayUnits";
 import { useConnectionStore } from "../../stores/connection";
+import { useFlightControllerStore } from "../../stores/fc";
 import BatteryIcon from "../quad-status/BatteryIcon.vue";
 import BatteryLegend from "../quad-status/BatteryLegend.vue";
 import BottomStatusIcons from "../quad-status/BottomStatusIcons.vue";
@@ -142,44 +151,12 @@ import SensorStatus from "../sensor-status/SensorStatus.vue";
 import { EventBus } from "../eventBus";
 import { useVisibleTabs } from "../sidebar/useVisibleTabs.js";
 import { useTranslation } from "i18next-vue";
+import semver from "semver";
 import { vueTabState } from "../../js/vue_tab_mounter.js";
-import { switchTab } from "../../js/tab_switch.js";
-import FC from "../../js/fc";
+import { navigateToTab } from "../../js/tab_switch.js";
 import { isExpertModeEnabled } from "../../js/utils/isExpertModeEnabled";
-
-/**
- * Shorter target for the status bar when not in expert mode, e.g.
- * "MFGID/TARGETNAME(MCUNAME)" -> "TARGETNAME"
- */
-function shortenTargetDisplay(name) {
-    if (!name || typeof name !== "string") {
-        return "";
-    }
-    let s = name.trim();
-    const i = s.indexOf("/");
-    if (i >= 0) {
-        s = s.slice(i + 1);
-    }
-    s = s.replace(/\([^)]*\)\s*$/, "").trim();
-    return s;
-}
-
-/**
- * Drop trailing (git/revision) segments from a display version string, e.g.
- * "25.1.0 (a1b2c3d)" or "4.5.0 (a1b2c3d)" for non–expert status text.
- */
-function stripVersionDisplay(version) {
-    if (!version || typeof version !== "string") {
-        return "";
-    }
-    let s = version.trim();
-    let prev;
-    do {
-        prev = s;
-        s = s.replace(/\s+\([^)]*\)\s*$/, "").trim();
-    } while (s !== prev);
-    return s;
-}
+import { shortenTargetDisplay, stripVersionDisplay } from "./statusBarText";
+import { API_VERSION_1_46 } from "../../js/data_storage";
 
 export default defineComponent({
     components: {
@@ -200,7 +177,7 @@ export default defineComponent({
             default: 0,
         },
         connectionTimestamp: {
-            type: Number,
+            type: Number as PropType<number | null>,
             default: null,
         },
         packetError: {
@@ -212,6 +189,10 @@ export default defineComponent({
             default: 0,
         },
         cpuLoad: {
+            type: Number,
+            default: 0,
+        },
+        cpuTemperature: {
             type: Number,
             default: 0,
         },
@@ -234,6 +215,7 @@ export default defineComponent({
         const expanded = ref(false);
 
         const { t } = useTranslation();
+        const { formatTemperature } = useDisplayUnits();
 
         // The compact bar is the navigation: the same tabs the sidebar shows, scrolled sideways.
         const activeTabs = useVisibleTabs();
@@ -245,19 +227,20 @@ export default defineComponent({
                     icon: item.icon,
                     label: t(item.i18n),
                     active: vueTabState.activeTabName === key,
-                    select: () => switchTab(key, { mode: item.mode, label: t(item.i18n) }),
+                    select: () => void navigateToTab(key, { mode: item.mode, label: t(item.i18n) }),
                 };
             }),
         );
 
         const currentTime = ref(Date.now());
         const expertMode = ref(isExpertModeEnabled());
-        let interval = null;
+        let interval: ReturnType<typeof setInterval> | null = null;
         const connectionStore = useConnectionStore();
+        const fcStore = useFlightControllerStore();
         const isVirtualMode = computed(() => connectionStore.virtualMode);
         const isConnectedToVirtual = computed(() => connectionStore.connectedTo === "virtual");
 
-        const onExpertModeChange = (enabled) => {
+        const onExpertModeChange = (enabled: boolean) => {
             expertMode.value = enabled;
         };
 
@@ -294,14 +277,15 @@ export default defineComponent({
             return `${minutes.toString().padStart(2, "0")}:${seconds.toString().padStart(2, "0")}`;
         });
 
-        const analog = computed(() => FC.ANALOG ?? {});
-        const batteryConfig = computed(() => FC.BATTERY_CONFIG ?? {});
-        const batteryState = computed(() => FC.BATTERY_STATE ?? {});
-        const auxConfig = computed(() => FC.AUX_CONFIG ?? []);
-        const fcConfig = computed(() => FC.CONFIG ?? {});
-        const gps = computed(() => FC.GPS_DATA ?? {});
-        const dataflash = computed(() => FC.DATAFLASH ?? { totalSize: 0, usedSize: 0 });
+        const analog = computed(() => fcStore.analogData ?? {});
+        const batteryConfig = computed(() => fcStore.batteryConfig ?? {});
+        const batteryState = computed(() => fcStore.batteryState ?? {});
+        const auxConfig = computed(() => fcStore.auxConfig ?? []);
+        const fcConfig = computed(() => fcStore.config ?? {});
+        const gps = computed(() => fcStore.gpsData ?? {});
+        const dataflash = computed(() => fcStore.dataflash ?? { totalSize: 0, usedSize: 0 });
         const dataflashSupported = computed(() => (dataflash.value.totalSize ?? 0) > 0);
+        const cpuTemperatureSupported = computed(() => semver.gte(fcConfig.value.apiVersion, API_VERSION_1_46));
 
         const clampedCpuLoad = computed(() => Math.max(0, Math.min(100, Number(props.cpuLoad) || 0)));
         const cpuLoadClass = computed(() => {
@@ -354,6 +338,8 @@ export default defineComponent({
             gps,
             dataflash,
             dataflashSupported,
+            cpuTemperatureSupported,
+            formatTemperature,
             clampedCpuLoad,
             cpuLoadClass,
         };
@@ -361,79 +347,83 @@ export default defineComponent({
 });
 </script>
 
-<style lang="less" scoped>
+<style lang="less">
 /** Status bar **/
-#status-bar {
-    display: flex;
-    align-items: center;
-    white-space: nowrap;
-    gap: 0.6rem;
-    bottom: 0;
-    box-sizing: border-box;
-    width: 100%;
-    /* Grow by the bottom safe-area inset (Android navigation bar / iOS home indicator) and pad the
-       contents up by the same amount, so the row keeps a constant 2rem content box. */
-    height: calc(2.5rem + var(--bf-inset-bottom));
-    padding: 0.25rem 1rem calc(0.25rem + var(--bf-inset-bottom));
-    background-color: var(--surface-100);
-    line-height: 1.2;
-    overflow-x: auto;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    &::-webkit-scrollbar {
-        display: none;
+/* Every rule sits under .app-status-bar so it stays inside this component. Rules on the root
+   itself are `&#status-bar`, which keeps the specificity the scoped form had over main.less. */
+.app-status-bar {
+    &#status-bar {
+        display: flex;
+        align-items: center;
+        white-space: nowrap;
+        gap: 0.6rem;
+        bottom: 0;
+        box-sizing: border-box;
+        width: 100%;
+        /* Grow by the bottom safe-area inset (Android navigation bar / iOS home indicator) and pad the
+           contents up by the same amount, so the row keeps a constant 2rem content box. */
+        height: calc(2.5rem + var(--bf-inset-bottom));
+        padding: 0.25rem 1rem calc(0.25rem + var(--bf-inset-bottom));
+        background-color: var(--surface-300);
+        line-height: 1.2;
+        overflow-x: auto;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        &::-webkit-scrollbar {
+            display: none;
+        }
     }
-}
 
-.status-bar__items {
-    display: flex;
-    align-items: center;
-    gap: 0.6rem;
-    min-width: 0;
-    flex: 1;
-    overflow-x: auto;
-    scrollbar-width: none;
-    &::-webkit-scrollbar {
-        display: none;
+    .status-bar__items {
+        display: flex;
+        align-items: center;
+        gap: 0.6rem;
+        min-width: 0;
+        flex: 1;
+        overflow-x: auto;
+        scrollbar-width: none;
+        &::-webkit-scrollbar {
+            display: none;
+        }
     }
-}
 
-.status-bar__tabs {
-    display: none;
-    align-items: center;
-    gap: 0.125rem;
-    flex: 1;
-    min-width: 0;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    -ms-overflow-style: none;
-    &::-webkit-scrollbar {
+    .status-bar__tabs {
         display: none;
+        align-items: center;
+        gap: 0.125rem;
+        flex: 1;
+        min-width: 0;
+        overflow-x: auto;
+        overscroll-behavior-x: contain;
+        scrollbar-width: none;
+        -ms-overflow-style: none;
+        &::-webkit-scrollbar {
+            display: none;
+        }
+        > * {
+            flex-shrink: 0;
+        }
     }
-    > * {
+
+    #mobile_menu_target,
+    #status_expand_btn {
+        display: none;
         flex-shrink: 0;
     }
-}
 
-#status_expand_btn {
-    display: none;
-    flex-shrink: 0;
-}
-
-/* Compact: the bar floats clear of the content and above the home indicator, and carries only
-   its two controls. The readouts do not fit on one phone-width line, so they move behind the
-   expand control, which grows the same element into a panel rather than duplicating them. */
-body.mobile-app-shell {
+    /* Compact: the bar floats clear of the content and above the home indicator, and carries only
+       its two controls. The readouts do not fit on one phone-width line, so they move behind the
+       expand control, which grows the same element into a panel rather than duplicating them. */
     @media all and (max-width: 575px), all and (max-width: 950px) and (max-height: 500px) and (orientation: landscape) {
         .status-bar__tabs {
             display: flex;
         }
+        #mobile_menu_target,
         #status_expand_btn {
             display: inline-flex;
         }
 
-        #status-bar {
+        &#status-bar {
             position: fixed;
             left: 0.75rem;
             right: 0.75rem;
@@ -452,8 +442,9 @@ body.mobile-app-shell {
         }
 
         /* Thumb-sized targets on a bar this prominent; UButton's own sizes do not go big enough.
-       UButton pads its content, which pushes the glyph off-centre once the box is this large. */
+           UButton pads its content, which pushes the glyph off-centre once the box is this large. */
         .status-bar__tabs > button,
+        #mobile_menu_target,
         #status_expand_btn {
             display: inline-flex;
             align-items: center;
@@ -463,19 +454,20 @@ body.mobile-app-shell {
             padding: 0;
         }
 
-        .status-bar__tabs > button :deep(svg),
-        #status_expand_btn :deep(svg) {
+        .status-bar__tabs > button svg,
+        #mobile_menu_target svg,
+        #status_expand_btn svg {
             width: 1.5rem;
             height: 1.5rem;
             flex: none;
         }
 
         /* Collapsed, the readouts would be a squeezed unreadable strip, so hide them outright. */
-        #status-bar:not(.status-bar--expanded) .status-bar__items {
+        &#status-bar:not(.status-bar--expanded) .status-bar__items {
             display: none;
         }
 
-        #status-bar.status-bar--expanded {
+        &#status-bar.status-bar--expanded {
             height: auto;
             max-height: 70vh;
             border-radius: 2.25rem;
@@ -485,8 +477,12 @@ body.mobile-app-shell {
             overflow-y: auto;
 
             /* The tab strip and the expand control keep their own row, in the same place and at
-           the same size as when collapsed. The bar grows upwards instead, so nothing the
-           user was just aiming at moves out from under them. */
+               the same size as when collapsed. The bar grows upwards instead, so nothing the
+               user was just aiming at moves out from under them. */
+            #mobile_menu_target {
+                order: 2;
+            }
+
             .status-bar__tabs {
                 order: 2;
             }
@@ -500,7 +496,7 @@ body.mobile-app-shell {
                 align-items: stretch;
                 gap: 0.75rem;
                 /* flex-basis, not width: the base rule's `flex: 1` sets basis 0, which would size
-               this to a share of the row rather than a full row of its own. */
+                   this to a share of the row rather than a full row of its own. */
                 flex: 0 0 100%;
                 /* Above the tab row, so the readouts appear and the controls stay put. */
                 order: 1;
@@ -509,7 +505,7 @@ body.mobile-app-shell {
             }
 
             /* The row markup is built for a right-aligned strip (ml-auto and friends); stacked,
-           each readout needs to start at the left edge instead. */
+               each readout needs to start at the left edge instead. */
             .status-bar__items > *,
             .status-bar__items .ml-auto {
                 width: 100%;
@@ -524,69 +520,70 @@ body.mobile-app-shell {
             }
         }
     }
+
+    /* Only the readout row: an `#status-bar > *` here would outrank the `display: none` on the tab
+       strip and the expand control by specificity, showing both outside the compact layout. */
+    &#status-bar > .status-bar__items {
+        display: flex;
+        align-items: center;
+    }
+
+    .stat-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 0.35rem;
+    }
+
+    .stat-icon {
+        width: 14px;
+        height: 14px;
+        color: var(--text);
+        opacity: 0.75;
+    }
+
+    /* PortUtilization's readouts match this too; it gives them the same rule. */
+    .value {
+        font-variant-numeric: tabular-nums;
+    }
+
+    .cpu-load {
+        gap: 0.4rem;
+    }
+
+    .cpu-bar {
+        position: relative;
+        display: inline-block;
+        width: 60px;
+        height: 8px;
+        border-radius: 3px;
+        background-color: var(--surface-500);
+        overflow: hidden;
+    }
+
+    .cpu-bar__fill {
+        display: block;
+        height: 100%;
+        border-radius: 3px 0 0 3px;
+        transition: width 0.2s ease;
+    }
+
+    .cpu-bar--ok .cpu-bar__fill {
+        background-color: var(--success-500);
+    }
+
+    .cpu-bar--warning .cpu-bar__fill {
+        background-color: var(--warning-500);
+    }
+
+    .cpu-bar--critical .cpu-bar__fill {
+        background-color: var(--error-500);
+    }
 }
 
-/* Only the readout row: an `#status-bar > *` here would outrank the `display: none` on the tab
-   strip and the expand control by specificity, showing both outside the phone shell (desktop,
-   browser and installed PWA). */
-#status-bar > .status-bar__items {
-    display: flex;
-    align-items: center;
-}
-
-.stat-group {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-}
-
-.stat-icon {
-    width: 14px;
-    height: 14px;
-    color: var(--text);
-    opacity: 0.75;
-}
-
-.value {
-    font-variant-numeric: tabular-nums;
-}
-
-.cpu-load {
-    gap: 0.4rem;
-}
-
-.cpu-bar {
-    position: relative;
-    display: inline-block;
-    width: 60px;
-    height: 8px;
-    border-radius: 3px;
-    background-color: var(--surface-500);
-    overflow: hidden;
-}
-
-.cpu-bar__fill {
-    display: block;
-    height: 100%;
-    border-radius: 3px 0 0 3px;
-    transition: width 0.2s ease;
-}
-
-.cpu-bar--ok .cpu-bar__fill {
-    background-color: #59aa29;
-}
-
-.cpu-bar--warning .cpu-bar__fill {
-    background-color: var(--warning-500);
-}
-
-.cpu-bar--critical .cpu-bar__fill {
-    background-color: var(--error-500);
-}
 /* The keyboard takes the space the tab strip would occupy. Stated at the top level because the
    nested form flattens to a descendant selector, which cannot ask for both classes on body. */
 @media all and (max-width: 575px), all and (max-width: 950px) and (max-height: 500px) and (orientation: landscape) {
-    body.mobile-app-shell.keyboard-visible #status-bar .status-bar__tabs {
+    body.mobile-app-shell.keyboard-visible .app-status-bar#status-bar .status-bar__tabs {
         display: none;
     }
 }

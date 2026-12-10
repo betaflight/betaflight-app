@@ -1,16 +1,20 @@
 <template>
     <div
+        data-ui-box
         class="relative rounded-lg border-2"
         :class="[
             !collapsible || isOpen ? (highlight ? typeClass.box : 'border-neutral-500/30') : 'border-transparent',
             title ? 'mt-3' : '',
-            collapsible && !isOpen ? 'min-h-6' : '',
         ]"
     >
         <div
             v-if="title"
+            data-ui-box-toggle
             :class="[
-                'flex gap-2 items-center w-fit p-1 px-3 rounded-full text-[13px] font-semibold absolute top-0 left-4 translate-y-[-50%]',
+                'flex gap-2 items-center w-fit p-1 px-3 rounded-full text-[13px] font-semibold translate-y-[-50%]',
+                // Collapsed, the pill is all the box holds, so it sits in flow to give the box its
+                // size; ml-4 and the translate keep it where the absolute legend sits when open.
+                collapsed ? 'ml-4' : 'absolute top-0 left-4',
                 typeClass.pill,
                 collapsible ? 'cursor-pointer select-none' : '',
             ]"
@@ -25,6 +29,7 @@
                 :name="isOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
                 class="size-4"
             />
+            <UIcon v-if="icon" :name="icon" class="size-4" aria-hidden="true" />
             <span>{{ title }}</span>
             <slot name="title"></slot>
             <HelpIcon v-if="help" :text="help" />
@@ -38,13 +43,18 @@
     </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, computed } from "vue";
 import HelpIcon from "./HelpIcon.vue";
 
 const props = defineProps({
     title: {
         type: String,
+        required: false,
+    },
+    icon: {
+        type: String,
+        default: null,
         required: false,
     },
     help: {
@@ -56,8 +66,8 @@ const props = defineProps({
         type: String,
         default: "default",
         required: false,
-        validator: (value) => {
-            return ["default", "success", "warning", "error", "neutral"].includes(value);
+        validator: (value: unknown) => {
+            return typeof value === "string" && ["default", "success", "warning", "error", "neutral"].includes(value);
         },
     },
     highlight: {
@@ -84,6 +94,8 @@ const isOpen = ref(props.defaultOpen);
 function toggle() {
     isOpen.value = !isOpen.value;
 }
+
+const collapsed = computed(() => props.collapsible && !isOpen.value);
 
 const typeClass = computed(() => {
     return (

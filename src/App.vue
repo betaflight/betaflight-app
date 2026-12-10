@@ -10,12 +10,12 @@
             <div id="tab-content-container" :class="{ 'has-mobile-topbar': isLandingTab }">
                 <div class="tab_container" :class="{ reveal: isMobileSidebarOpen }">
                     <betaflight-logo
-                        :configurator-version="CONFIGURATOR.getDisplayVersion()"
-                        :firmware-version="FC.CONFIG.flightControllerVersion"
-                        :firmware-id="FC.CONFIG.flightControllerIdentifier"
-                        :hardware-id="FC.CONFIG.hardwareName"
+                        :configurator-version="appInfo.displayVersion"
+                        :firmware-version="fcStore.config.flightControllerVersion"
+                        :firmware-id="fcStore.config.flightControllerIdentifier"
+                        :hardware-id="fcStore.config.hardwareName"
                     ></betaflight-logo>
-                    <Teleport to=".floating-connect" :disabled="!useFloatingChrome">
+                    <Teleport to=".floating-connect" :disabled="!isCompactBreakpoint">
                         <ConnectButton />
                     </Teleport>
                     <Sidebar />
@@ -36,12 +36,13 @@
                 :port-usage-down="PortUsage.port_usage_down"
                 :port-usage-up="PortUsage.port_usage_up"
                 :connection-timestamp="CONNECTION.timestamp"
-                :packet-error="MSP.packet_error"
-                :cycle-time="FC.CONFIG.cycleTime"
-                :cpu-load="FC.CONFIG.cpuload"
-                :configurator-version="CONFIGURATOR.getDisplayVersion()"
-                :firmware-version="FC.CONFIG.flightControllerVersion"
-                :firmware-target="FC.CONFIG.hardwareName"
+                :packet-error="connectionStore.packetErrors"
+                :cycle-time="fcStore.config.cycleTime"
+                :cpu-load="fcStore.config.cpuload"
+                :cpu-temperature="fcStore.config.cpuTemp"
+                :configurator-version="appInfo.displayVersion"
+                :firmware-version="fcStore.config.flightControllerVersion"
+                :firmware-target="fcStore.config.hardwareName"
             ></status-bar>
             <div id="cache">
                 <div class="data-loading">
@@ -50,30 +51,30 @@
             </div>
         </div>
         <GlobalDialogs />
+        <LogPanel />
     </UApp>
 </template>
 
-<script setup>
-import { isAndroid, isTauriAndroid, isTauriIOS } from "@/js/utils/checkCompatibility.js";
+<script setup lang="ts">
 import { computed, nextTick, provide, reactive, ref, shallowRef, watch } from "vue";
-import { useMediaQuery } from "@vueuse/core";
+import { onKeyStroke, useMediaQuery } from "@vueuse/core";
 import ConnectButton from "./components/device-picker/ConnectButton.vue";
 import GlobalDialogs from "./components/dialogs/GlobalDialogs.vue";
+import LogPanel from "./components/log/LogPanel.vue";
 import Sidebar from "./components/sidebar/Sidebar.vue";
-import FCModule from "./js/fc.js";
-import MSPModule from "./js/msp.js";
-import PortUsageModule from "./js/port_usage.js";
-import CONFIGURATORModule from "./js/data_storage";
-import GUI from "./js/gui.js";
+import PortUsageModule from "./js/port_usage";
 import { i18n } from "./js/localization";
 import { useUiLocale } from "./composables/useUiLocale";
+import { useFlightControllerStore } from "./stores/fc";
+import { useConnectionStore } from "./stores/connection";
+import { useAppInfoStore } from "./stores/appInfo";
 import {
     completeVueTabMount,
     tabAdapterRegistration,
     TAB_ADAPTER_REGISTRATION_KEY,
     vueTabState,
 } from "./js/vue_tab_mounter.js";
-import { VueTabComponents } from "./js/vue_tab_registry.js";
+import { VueTabComponents } from "./js/vue_tab_registry";
 
 // Tests or unusual entry points may run without init.js; init.js overwrites this synchronously after its model exists.
 if (!window.vm) {
@@ -103,9 +104,9 @@ function currentVm() {
     return syncedVm.value;
 }
 
-const CONFIGURATOR = computed(() => currentVm()?.CONFIGURATOR ?? CONFIGURATORModule);
-const FC = computed(() => currentVm()?.FC ?? FCModule);
-const MSP = computed(() => currentVm()?.MSP ?? MSPModule);
+const fcStore = useFlightControllerStore();
+const connectionStore = useConnectionStore();
+const appInfo = useAppInfoStore();
 const PortUsage = computed(() => currentVm()?.PortUsage ?? PortUsageModule);
 const CONNECTION = computed(() => currentVm()?.CONNECTION ?? connectionFallback);
 
@@ -123,6 +124,14 @@ const isCompactBreakpoint = useMediaQuery(
 const isMobileSidebarOpen = computed(() => isCompactBreakpoint.value && isRevealed.value);
 const isSidebarExpanded = computed(() => !sidebarNarrow.value || isRevealed.value);
 
+// Escape closes the open drawer, the keyboard equivalent of a click on the backdrop. The backdrop
+// itself cannot take focus, so the listener is on the window; onKeyStroke removes it on unmount.
+onKeyStroke("Escape", () => {
+    if (isMobileSidebarOpen.value) {
+        isRevealed.value = false;
+    }
+});
+
 // Auto-close the drawer when leaving the mobile drawer breakpoint.
 watch(isCompactBreakpoint, (compact) => {
     if (!compact) {
@@ -130,21 +139,15 @@ watch(isCompactBreakpoint, (compact) => {
     }
 });
 
-// The branded top bar is a landing-page affordance. Every other tab reaches the drawer from the
-// hamburger in the status bar instead, so the bar only costs vertical space there.
+// The branded top bar is a landing-page affordance; navigation is in the compact status bar.
 const isLandingTab = computed(() => vueTabState.activeTabName === "landing");
-
-// Connecting is the app's primary action and it lives in the drawer, which the phone shell no
-// longer opens. Teleport it into the floating chrome there, and leave it in place everywhere else.
-const isAppShell = isTauriIOS() || isTauriAndroid() || isAndroid();
-const useFloatingChrome = computed(() => isAppShell && isCompactBreakpoint.value);
 
 const topbarHidden = ref(false);
 let lastScrollTop = 0;
 const scrollThreshold = 6;
 
-function onContentScroll(event) {
-    const current = event.target.scrollTop;
+function onContentScroll(event: Event) {
+    const current = (event.target as HTMLElement).scrollTop;
     if (current <= 0) {
         topbarHidden.value = false;
         lastScrollTop = 0;
@@ -160,7 +163,7 @@ function onContentScroll(event) {
     }
 }
 
-// Ensure the topbar is visible when the drawer opens so the hamburger stays reachable.
+// Ensure the topbar is visible when the drawer opens.
 watch(isRevealed, (revealed) => {
     if (revealed) {
         topbarHidden.value = false;
@@ -177,8 +180,8 @@ watch(isLandingTab, (isLanding) => {
 });
 
 const logoTooltip = computed(() => {
-    const lines = [`${i18n.getMessage("versionLabelConfigurator")}: ${CONFIGURATOR.value.getDisplayVersion()}`];
-    const cfg = FC.value.CONFIG ?? {};
+    const lines = [`${i18n.getMessage("versionLabelConfigurator")}: ${appInfo.displayVersion}`];
+    const cfg = fcStore.config ?? {};
     if (cfg.flightControllerVersion && cfg.flightControllerIdentifier) {
         lines.push(
             `${i18n.getMessage("versionLabelFirmware")}: ${cfg.flightControllerVersion} ${cfg.flightControllerIdentifier}`,
@@ -202,7 +205,7 @@ provide("closeMobileSidebar", () => {
 
 const activeTabComponent = computed(() => {
     const tabName = vueTabState.activeTabName;
-    return tabName ? (VueTabComponents[tabName] ?? null) : null;
+    return tabName ? (VueTabComponents[tabName as keyof typeof VueTabComponents] ?? null) : null;
 });
 
 // Tabs that keep their state (and heavy resources) alive across switches rather than being torn
@@ -216,7 +219,6 @@ const activeTabKey = computed(() =>
 );
 
 provide("betaflightModel", currentVm());
-provide("gui", GUI);
 provide(TAB_ADAPTER_REGISTRATION_KEY, tabAdapterRegistration);
 
 watch(
@@ -233,8 +235,8 @@ watch(
 );
 </script>
 
-<style scoped>
-@keyframes spin {
+<style lang="less">
+@keyframes app-spin {
     0% {
         transform: rotate(0deg);
     }
@@ -258,8 +260,7 @@ watch(
     display: none;
 }
 
-/* Mobile top bar — the landing page's branding, auto-hides on scroll down. The drawer is
-   reached from the status bar, which is present on every tab.
+/* Mobile top bar — the landing page's branding, auto-hides on scroll down.
    The bar grows by the safe-area inset and pads its contents down by the same amount, so the
    controls sit below the Android/iOS status bar with the content box unchanged. */
 .mobile-topbar {
@@ -328,22 +329,18 @@ watch(
 .dark .mobile-topbar__logo {
     background-image: url(./images/bf_logo_black.svg);
 }
-body.mobile-app-shell {
-    @media all and (max-width: 575px), all and (max-width: 950px) and (max-height: 500px) and (orientation: landscape) {
-        .mobile-topbar {
-            display: flex;
-        }
-        .floating-account,
-        .floating-connect {
-            display: block;
-        }
-        /* One reserved strip at the top, whether it holds the landing page's bar or just the
-       floating account button. Without it a tab's title renders underneath that button. */
-        #content {
-            padding-top: calc(3rem + var(--bf-inset-top));
-            /* The status bar floats over the content, so the last row needs somewhere to scroll to. */
-            padding-bottom: calc(5.75rem + var(--bf-inset-bottom));
-        }
+@media all and (max-width: 575px), all and (max-width: 950px) and (max-height: 500px) and (orientation: landscape) {
+    .mobile-topbar {
+        display: flex;
+    }
+    .floating-account,
+    .floating-connect {
+        display: block;
+    }
+    /* Reserve space for the floating controls at both ends of the content. */
+    #content {
+        padding-top: calc(3rem + var(--bf-inset-top));
+        padding-bottom: calc(5.75rem + var(--bf-inset-bottom));
     }
 }
 </style>

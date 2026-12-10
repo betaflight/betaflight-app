@@ -1,12 +1,12 @@
-<script setup>
+<script setup lang="ts">
 import { computed, onUnmounted, ref, toRaw, watch } from "vue";
 import FileSystem from "@/js/FileSystem.js";
-import { useLogStore } from "../stores/log.js";
-import { usePlaybackStore } from "../stores/playback.js";
-import { useAppStore } from "../stores/app.js";
-import { useGraphStore } from "../stores/graph.js";
-import { useSettingsStore } from "../stores/settings.js";
-import { PrefStorage } from "../pref_storage.js";
+import { useLogStore } from "../stores/log";
+import { usePlaybackStore } from "../stores/playback";
+import { useAppStore } from "../stores/app";
+import { useGraphStore } from "../stores/graph";
+import { useSettingsStore } from "../stores/settings";
+import { PrefStorage } from "../pref_storage";
 import {
     cancelActiveVideoExport,
     estimateFrameCount,
@@ -14,7 +14,21 @@ import {
     probeVideoExport,
     runVideoExport,
     suggestedName,
-} from "../video_export.js";
+    type VideoExportProbe,
+} from "../video_export";
+
+type VideoExportOutcome = Awaited<ReturnType<typeof runVideoExport>> & { name: string };
+
+function describeError(error: unknown): string {
+    if (typeof error === "object" && error !== null && "message" in error && error.message != null) {
+        return String(error.message);
+    }
+    return String(error);
+}
+
+function isAbortError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+}
 
 const FRAMERATE_OPTIONS = [30, 50, 60];
 const ALLOWED_FRAMERATES = new Set(FRAMERATE_OPTIONS);
@@ -35,15 +49,17 @@ const mode = ref("settings");
 const phase = ref("rendering");
 const frameRate = ref(30);
 const resolutionValue = ref(RESOLUTIONS[0].value);
-const probes = ref({});
+const probes = ref<Record<string, VideoExportProbe | undefined>>({});
 const probesLoading = ref(false);
 const progress = ref({ frame: 0, totalFrames: 0, bytesWritten: 0, etaSecs: 0 });
-const resultInfo = ref(null);
+const resultInfo = ref<VideoExportOutcome | null>(null);
 const errorMessage = ref("");
 let cancelRequested = false;
 
 const resolution = computed(() => RESOLUTIONS.find((item) => item.value === resolutionValue.value) ?? RESOLUTIONS[0]);
 const probeResult = computed(() => probes.value[resolution.value.value] ?? null);
+/** The probe for the selected resolution when it can encode, which is when it has a codec and a container. */
+const encodableProbe = computed(() => (probeResult.value?.canEncode ? probeResult.value : null));
 const estimatedFrames = computed(() =>
     estimateFrameCount({
         inTime: playbackStore.videoExportInTime,
@@ -58,7 +74,7 @@ const estimatedBytes = computed(() =>
         frameCount: estimatedFrames.value,
         width: resolution.value.width,
         height: resolution.value.height,
-        codec: probeResult.value?.codec,
+        codec: encodableProbe.value?.codec,
     }),
 );
 const progressPercent = computed(() =>
@@ -80,9 +96,9 @@ async function warmAllProbes() {
         );
         probes.value = Object.fromEntries(results);
     } catch (error) {
-        const failure = {
+        const failure: VideoExportProbe = {
             canEncode: false,
-            reason: `Video capability detection failed: ${error?.message ?? String(error)}`,
+            reason: `Video capability detection failed: ${describeError(error)}`,
         };
         probes.value = Object.fromEntries(RESOLUTIONS.map((item) => [item.value, failure]));
     } finally {
@@ -123,7 +139,7 @@ watch(
     },
 );
 
-function humanSize(bytes) {
+function humanSize(bytes: number | undefined) {
     if (!bytes) {
         return "0 MB";
     }
@@ -131,7 +147,7 @@ function humanSize(bytes) {
     return mb >= 1 ? `${mb.toFixed(1)} MB` : `${(bytes / 1024).toFixed(0)} KB`;
 }
 
-function humanTime(seconds) {
+function humanTime(seconds: number) {
     const total = Math.max(0, Math.ceil(seconds || 0));
     const minutes = Math.floor(total / 60);
     return `${minutes}:${String(total % 60).padStart(2, "0")}`;
@@ -142,7 +158,11 @@ async function startExport() {
         return;
     }
 
-    const selectedProbe = probeResult.value;
+    // canStart only allows a probe that can encode.
+    const selectedProbe = encodableProbe.value;
+    if (!selectedProbe) {
+        return;
+    }
     const fileName = suggestedName(appStore.logFilename || "blackbox", selectedProbe.extension);
     let file;
     try {
@@ -156,10 +176,10 @@ async function startExport() {
             return;
         }
     } catch (error) {
-        if (error?.name === "AbortError") {
+        if (isAbortError(error)) {
             return;
         }
-        errorMessage.value = error?.message ?? String(error);
+        errorMessage.value = describeError(error);
         mode.value = "error";
         return;
     }
@@ -179,18 +199,23 @@ async function startExport() {
     progress.value = { frame: 0, totalFrames: estimatedFrames.value, bytesWritten: 0, etaSecs: 0 };
 
     try {
+        const { canvasRefs, graph } = graphStore;
+        const log = logStore.flightLog;
+        if (!canvasRefs || !graph || !log) {
+            throw new Error("No log is loaded");
+        }
         const outcome = await runVideoExport({
             canvas: exportCanvas,
-            canvasRefs: graphStore.canvasRefs,
-            graph: graphStore.graph,
-            log: logStore.flightLog,
+            canvasRefs,
+            graph,
+            log,
             userSettings: toRaw(settingsStore.userSettings),
             includeSticks: graphStore.hasSticks,
             includeCraft: graphStore.hasCraft,
             includeAnalyser: graphStore.hasAnalyser,
             getAnalyserLayout: () => graphStore.analyserLayout,
-            restoreCanvasSize: graphStore.updateCanvasSize,
-            invalidateGraph: graphStore.invalidateGraph,
+            restoreCanvasSize: graphStore.updateCanvasSize ?? undefined,
+            invalidateGraph: graphStore.invalidateGraph ?? undefined,
             inTime: playbackStore.videoExportInTime,
             outTime: playbackStore.videoExportOutTime,
             frameRate: frameRate.value,
@@ -209,7 +234,7 @@ async function startExport() {
         resultInfo.value = { ...outcome, name: fileName };
         mode.value = "done";
     } catch (error) {
-        errorMessage.value = error?.message ?? String(error);
+        errorMessage.value = describeError(error);
         mode.value = "error";
     }
 }
@@ -273,14 +298,14 @@ onUnmounted(cancelExport);
                     {{ estimatedFrames }} frames · estimated {{ humanSize(estimatedBytes) }}
                 </p>
                 <UAlert
-                    v-if="probeResult?.saveMode === 'buffered'"
+                    v-if="encodableProbe?.saveMode === 'buffered'"
                     color="warning"
                     variant="subtle"
                     title="This browser cannot stream the video directly to disk."
                     :description="`The complete file (about ${humanSize(estimatedBytes)}) is held until export finishes. Keep the export short.`"
                 />
                 <UAlert
-                    v-if="probeResult?.androidBridge"
+                    v-if="encodableProbe?.androidBridge"
                     color="warning"
                     variant="subtle"
                     title="Video export can be slow on Android."

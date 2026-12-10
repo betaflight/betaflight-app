@@ -268,18 +268,12 @@
         <div class="content_toolbar toolbar_fixed_bottom">
             <UButton
                 :label="$t('powerCalibrationManagerButton')"
+                :disabled="isSaving"
                 v-if="showCalibration"
                 @click="openCalibrationManager"
                 variant="soft"
-                size="xs"
             />
-            <UButton
-                :label="$t('powerButtonSave')"
-                :disabled="!dirty"
-                :loading="isSaving"
-                @click="handleSave"
-                size="xs"
-            />
+            <UButton :label="$t('save')" :disabled="!dirty" :loading="isSaving" @click="handleSave" />
         </div>
 
         <!-- Calibration Manager Dialog -->
@@ -377,19 +371,19 @@
     </BaseTab>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, onMounted, computed, nextTick, ref } from "vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "../elements/WikiButton.vue";
 import Dialog from "../elements/Dialog.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
-import GUI from "../../js/gui";
-import FC from "../../js/fc";
+import { useFlightControllerStore } from "@/stores/fc";
 import { i18n } from "../../js/localization";
 import { usePower } from "../../composables/usePower";
 import { useInterval } from "../../composables/useInterval";
 import { useSaving } from "../../composables/useSaving";
+import { registerTabSave } from "@/js/unsaved_changes";
 
 export default defineComponent({
     name: "PowerTab",
@@ -401,6 +395,7 @@ export default defineComponent({
         SettingRow,
     },
     setup() {
+        const fcStore = useFlightControllerStore();
         const {
             supported,
             hasBatteryProfiles,
@@ -446,7 +441,7 @@ export default defineComponent({
         } = usePower();
 
         const calibrationVisibility = computed(() => getCalibrationVisibility());
-        const numberOfBatteryProfiles = computed(() => FC.CONFIG.numberOfBatteryProfiles || 0);
+        const numberOfBatteryProfiles = computed(() => fcStore.config.numberOfBatteryProfiles || 0);
 
         const batteryProfileItems = computed(() =>
             Array.from({ length: numberOfBatteryProfiles.value }, (_, i) => ({
@@ -463,7 +458,7 @@ export default defineComponent({
             currentMeterTypes.value.map((type, index) => ({ label: type, value: index })),
         );
 
-        const onBatteryProfileChange = async (value) => {
+        const onBatteryProfileChange = async (value: unknown) => {
             const profileIndex = Number(value);
             if (!Number.isInteger(profileIndex) || profileIndex < 0 || profileIndex >= numberOfBatteryProfiles.value) {
                 return;
@@ -486,7 +481,6 @@ export default defineComponent({
 
             nextTick(() => {
                 i18n.localizePage();
-                GUI.content_ready();
             });
 
             // Start polling
@@ -502,6 +496,7 @@ export default defineComponent({
                 await saveConfig();
                 await loadData();
             });
+        registerTabSave(() => handleSave());
 
         const openCalibrationManager = () => {
             sourceschanged.value = false;

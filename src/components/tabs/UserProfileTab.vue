@@ -158,13 +158,47 @@
                         </template>
                     </UTable>
                 </UiBox>
+
+                <!-- Delete Account Section -->
+                <UiBox
+                    ref="deleteAccountBox"
+                    class="options col-span-3"
+                    :title="$t('sectionDeleteAccount')"
+                    type="error"
+                    highlight
+                >
+                    <p>{{ $t("deleteAccountDescription") }}</p>
+                    <p>
+                        <label for="delete-account-email">{{ $t("deleteAccountTypeEmail") }}</label>
+                        <input
+                            ref="deleteAccountEmailInput"
+                            v-model="deleteAccountEmail"
+                            type="email"
+                            id="delete-account-email"
+                            name="delete-account-email"
+                            autocomplete="off"
+                            :placeholder="profile?.email"
+                        />
+                    </p>
+                    <div>
+                        <UButton
+                            color="error"
+                            icon="i-lucide-trash-2"
+                            :loading="isDeletingAccount"
+                            :disabled="isDeletingAccount || !deleteAccountEmailMatches"
+                            @click="deleteAccount"
+                        >
+                            {{ $t("actionDeleteAccount") }}
+                        </UButton>
+                    </div>
+                </UiBox>
             </div>
         </div>
     </BaseTab>
 </template>
 
-<script setup>
-import { ref, computed, onMounted, onUnmounted } from "vue";
+<script setup lang="ts">
+import { ref, computed, nextTick, onMounted, onUnmounted } from "vue";
 import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
 import UiBox from "../elements/UiBox.vue";
@@ -172,21 +206,32 @@ import TabLoadingState from "../elements/TabLoadingState.vue";
 import { useDialog } from "@/composables/useDialog";
 import loginManager from "../../js/LoginManager";
 import { gui_log } from "../../js/gui_log";
+import { consumeDeleteAccountFocus } from "../../js/utils/deleteAccountLink";
+import type { default as UserApi, UserPasskey, UserProfile, UserToken } from "../../js/UserApi";
 
 const { t } = useTranslation();
 const dialog = useDialog();
 
 const isLoading = ref(true);
 const isLoggedIn = ref(false);
-const editError = ref(null);
-const profile = ref(null);
+const editError = ref<string | null>(null);
+const profile = ref<UserProfile | null>(null);
 const editForm = ref({ name: "", address: "", country: "", avatar: "" });
-const tokens = ref([]);
-const passkeys = ref([]);
+const tokens = ref<UserToken[]>([]);
+const passkeys = ref<UserPasskey[]>([]);
 const editOpen = ref(false);
-let userApi = null;
-let unsubscribeLogin = null;
-let unsubscribeLogout = null;
+const isDeletingAccount = ref(false);
+const deleteAccountBox = ref<InstanceType<typeof UiBox> | null>(null);
+const deleteAccountEmailInput = ref<HTMLInputElement | null>(null);
+const deleteAccountEmail = ref("");
+const deleteAccountEmailMatches = computed(() => {
+    const email = profile.value?.email?.trim();
+    return !!email && deleteAccountEmail.value.trim().toLowerCase() === email.toLowerCase();
+});
+let userApi: UserApi | null = null;
+// The unsubscribe functions LoginManager returns; take their type from there.
+let unsubscribeLogin: ReturnType<typeof loginManager.onLogin> | null = null;
+let unsubscribeLogout: ReturnType<typeof loginManager.onLogout> | null = null;
 
 const tokenColumns = computed(() => [
     { accessorKey: "id", header: t("labelId") },
@@ -261,6 +306,16 @@ async function loadProfile() {
     }
 
     isLoading.value = false;
+    await focusDeleteAccountIfRequested();
+}
+
+async function focusDeleteAccountIfRequested() {
+    if (!consumeDeleteAccountFocus()) {
+        return;
+    }
+    await nextTick();
+    deleteAccountBox.value?.$el.scrollIntoView({ block: "center" });
+    deleteAccountEmailInput.value?.focus();
 }
 
 function startEdit() {
@@ -304,12 +359,13 @@ async function saveProfileChanges() {
         gui_log(t("userProfileUpdateSuccess"));
         editOpen.value = false;
     } catch (error) {
-        editError.value = `${t("userProfileUpdateFailed")}: ${error.message || error}`;
-        gui_log(editError.value);
+        const message = `${t("userProfileUpdateFailed")}: ${(error as Error).message || error}`;
+        editError.value = message;
+        gui_log(message);
     }
 }
 
-async function deleteToken(tokenId) {
+async function deleteToken(tokenId: UserToken["id"]) {
     const confirmed = await dialog.showYesNo(t("actionDelete"), t("confirmDelete", { item: t("itemToken") }));
     if (!confirmed) {
         return;
@@ -329,7 +385,7 @@ async function deleteToken(tokenId) {
     }
 }
 
-async function deletePasskey(passkeyId) {
+async function deletePasskey(passkeyId: UserPasskey["id"]) {
     const confirmed = await dialog.showYesNo(t("actionDelete"), t("confirmDelete", { item: t("itemPasskey") }));
     if (!confirmed) {
         return;
@@ -349,7 +405,28 @@ async function deletePasskey(passkeyId) {
     }
 }
 
-function formatDate(dateString) {
+async function deleteAccount() {
+    const confirmed = await dialog.showYesNo(t("sectionDeleteAccount"), t("confirmDeleteAccount"), {
+        destructive: true,
+        yesText: t("actionDeleteAccount"),
+        noText: t("cancel"),
+    });
+    if (!confirmed) {
+        return;
+    }
+
+    isDeletingAccount.value = true;
+    try {
+        await loginManager.deleteAccount(deleteAccountEmail.value.trim());
+        deleteAccountEmail.value = "";
+    } catch (error) {
+        gui_log(`${t("userAccountDeleteFailed")}: ${error}`);
+    } finally {
+        isDeletingAccount.value = false;
+    }
+}
+
+function formatDate(dateString: string | undefined) {
     if (!dateString) {
         return "";
     }

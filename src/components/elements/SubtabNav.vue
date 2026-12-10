@@ -11,14 +11,16 @@
     </div>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent } from "vue";
+import type { PropType } from "vue";
+import type { TabsItem } from "@nuxt/ui";
 
 export default defineComponent({
     name: "SubtabNav",
     props: {
         items: {
-            type: Array,
+            type: Array as PropType<TabsItem[]>,
             required: true,
         },
         modelValue: {
@@ -30,7 +32,7 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
+<style lang="less">
 .subtab-nav {
     width: calc(100% - 22px);
     margin-bottom: 6px;

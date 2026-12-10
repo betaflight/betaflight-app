@@ -72,11 +72,12 @@
             :sensor-type="sensor.type"
             :svg-id="sensor.type"
             :visible="checkboxes[sensor.checkboxIndex]"
-            :title="$t(sensor.titleKey)"
+            :title="sensorTitle(sensor)"
             :hint="sensor.hintKey ? $t(sensor.hintKey) : null"
             :rate="rates[sensor.type]"
             :scale="sensor.hasScale ? scales[sensor.type] : null"
             :scale-options="sensor.scaleOptions"
+            :scale-factor="sensorFactor(sensor.type)"
             :display-values="sensor.getDisplayValues()"
             @update:rate="updateRate(sensor.type, $event)"
             @update:scale="sensor.hasScale ? updateScale(sensor.type, $event) : null"
@@ -103,15 +104,17 @@
     </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, reactive, computed, onMounted, nextTick } from "vue";
 import { storeToRefs } from "pinia";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useDebugStore } from "@/stores/debug";
 import { decodeDebugFieldToFriendly } from "@/js/utils/debugModes";
-import { useSensorsStore } from "@/stores/sensors";
+import { useSensorsStore, type RatedSensor, type ScaledSensor } from "@/stores/sensors";
+import { useDisplayUnits } from "@/composables/useDisplayUnits";
+import { i18n } from "@/js/localization";
 import { useSensorGraph } from "@/composables/useSensorGraph";
-import { useInterval } from "../../../composables/useInterval";
+import { useLiveSensorData } from "@/composables/sensors/useLiveSensorData";
 import { have_sensor } from "../../../js/sensor_helpers";
 import { radToDeg, clamp } from "../../../js/utils/common";
 import {
@@ -123,15 +126,34 @@ import {
     REFRESH_RATE_OPTIONS,
 } from "./constants";
 import SensorGraph from "./SensorGraph.vue";
-import MSP from "../../../js/msp";
-import MSPCodes from "../../../js/msp/MSPCodes";
 import semver from "semver";
 import { API_VERSION_1_46 } from "../../../js/data_storage";
 
 const fcStore = useFlightControllerStore();
+const { isMetric, usesMetricLength } = useDisplayUnits();
+const sensorFactor = (type: string) => {
+    if (type === "altitude") return usesMetricLength.value ? 1 : 1 / 0.3048;
+    if (type === "sonar") return usesMetricLength.value ? 0.01 : 1 / 30.48;
+    if (type === "pitot") return isMetric.value ? 0.036 : 0.022369362921;
+    return 1;
+};
+function sensorTitle(sensor: SensorConfig): string {
+    if (sensor.type === "pitot") {
+        return i18n.getMessage("sensorsPitotDisplayTitle", {
+            unit: isMetric.value ? "km/h" : "mph",
+            interpolation: { escapeValue: false },
+        });
+    }
+    const key = sensor.type === "altitude" ? "sensorsAltitudeDisplayTitle" : "sensorsSonarDisplayTitle";
+    if (sensor.type !== "altitude" && sensor.type !== "sonar") return i18n.getMessage(sensor.titleKey);
+    return i18n.getMessage(key, {
+        unit: usesMetricLength.value ? "m" : "ft",
+        interpolation: { escapeValue: false },
+    });
+}
 const debugStore = useDebugStore();
 const sensorsStore = useSensorsStore();
-const { addInterval, removeInterval } = useInterval();
+const { loadMotorConfig, loadAdvancedConfig, startPolling, stopPolling } = useLiveSensorData();
 
 const { checkboxes, globalRate, rates, scales, debugScales, debugColumns } = storeToRefs(sensorsStore);
 
@@ -161,7 +183,24 @@ const sonarDisplay = ref("0");
 const pitotDisplay = ref("0");
 const debugDisplay = ref(new Array(8).fill("0"));
 
-const sensorConfigs = [
+interface SensorConfigBase {
+    checkboxIndex: number;
+    titleKey: string;
+    hintKey?: string;
+    getDisplayValues: () => string[];
+}
+
+// Discriminated on hasScale, so the template's `sensor.hasScale ? scales[sensor.type] : null`
+// only indexes the scales with a sensor that has one.
+type SensorConfig =
+    | (SensorConfigBase & { type: ScaledSensor; hasScale: true; scaleOptions: number[] })
+    | (SensorConfigBase & {
+          type: Exclude<RatedSensor, ScaledSensor | "debug">;
+          hasScale: false;
+          scaleOptions?: undefined;
+      });
+
+const sensorConfigs: SensorConfig[] = [
     {
         type: "gyro",
         checkboxIndex: 0,
@@ -192,14 +231,16 @@ const sensorConfigs = [
         titleKey: "sensorsAltitudeTitle",
         hintKey: "sensorsAltitudeHint",
         hasScale: false,
-        getDisplayValues: () => [altitudeDisplay.value],
+        getDisplayValues: () => [
+            Number((Number(altitudeDisplay.value) * sensorFactor("altitude")).toFixed(2)).toString(),
+        ],
     },
     {
         type: "sonar",
         checkboxIndex: 4,
         titleKey: "sensorsSonarTitle",
         hasScale: false,
-        getDisplayValues: () => [sonarDisplay.value],
+        getDisplayValues: () => [Number((Number(sonarDisplay.value) * sensorFactor("sonar")).toFixed(2)).toString()],
     },
     {
         type: "pitot",
@@ -207,7 +248,7 @@ const sensorConfigs = [
         titleKey: "sensorsPitotTitle",
         hasScale: true,
         scaleOptions: PITOT_SCALE_OPTIONS,
-        getDisplayValues: () => [pitotDisplay.value],
+        getDisplayValues: () => [Number((Number(pitotDisplay.value) * sensorFactor("pitot")).toFixed(2)).toString()],
     },
 ];
 
@@ -244,67 +285,29 @@ function initSensorData() {
 }
 
 function initializeTimers() {
-    removeInterval("IMU_pull");
-    removeInterval("altitude_pull");
-    removeInterval("sonar_pull");
-    removeInterval("debug_pull");
+    stopPolling();
 
     // Gyro/accel/mag share one MSP_RAW_IMU pull, so use the fastest of the three.
     const fastest = Math.min(rates.value.gyro, rates.value.accel, rates.value.mag);
 
     if (checkboxes.value[0] || checkboxes.value[1] || checkboxes.value[2]) {
-        addInterval(
-            "IMU_pull",
-            () => {
-                MSP.send_message(MSPCodes.MSP_RAW_IMU, false, false, update_imu_graphs);
-            },
-            fastest,
-            true,
-        );
+        startPolling("imu", fastest, update_imu_graphs);
     }
 
     if (checkboxes.value[3]) {
-        addInterval(
-            "altitude_pull",
-            () => {
-                MSP.send_message(MSPCodes.MSP_ALTITUDE, false, false, update_altitude_graph);
-            },
-            rates.value.altitude,
-            true,
-        );
+        startPolling("altitude", rates.value.altitude, update_altitude_graph);
     }
 
     if (checkboxes.value[4]) {
-        addInterval(
-            "sonar_pull",
-            () => {
-                MSP.send_message(MSPCodes.MSP_SONAR, false, false, update_sonar_graphs);
-            },
-            rates.value.sonar,
-            true,
-        );
+        startPolling("sonar", rates.value.sonar, update_sonar_graphs);
     }
 
     if (checkboxes.value[5]) {
-        addInterval(
-            "pitot_pull",
-            () => {
-                MSP.send_message(MSPCodes.MSP_PITOT, false, false, update_pitot_graphs);
-            },
-            rates.value.pitot,
-            true,
-        );
+        startPolling("pitot", rates.value.pitot, update_pitot_graphs);
     }
 
     if (checkboxes.value[6]) {
-        addInterval(
-            "debug_pull",
-            () => {
-                MSP.send_message(MSPCodes.MSP_DEBUG, false, false, update_debug_graphs);
-            },
-            rates.value.debug,
-            true,
-        );
+        startPolling("debug", rates.value.debug, update_debug_graphs);
     }
 }
 
@@ -351,8 +354,13 @@ function update_sonar_graphs() {
 }
 
 function update_pitot_graphs() {
-    addPitotSample([fcStore.sensorData.pitot.airspeed]);
-    pitotDisplay.value = fcStore.sensorData.pitot.airspeed;
+    // MSP_PITOT's decoder sets this before the callback runs; null only before the first reply.
+    const pitot = fcStore.sensorData.pitot;
+    if (!pitot) {
+        return;
+    }
+    addPitotSample([pitot.airspeed]);
+    pitotDisplay.value = String(pitot.airspeed);
     updateGraphs();
 }
 
@@ -369,10 +377,10 @@ function liveDebugContext() {
         apiVersion: fcStore.config?.apiVersion,
         // `|| 1` (not `??`) so an unloaded 0 can't divide-by-zero in RPM modes.
         motorPoles: fcStore.motorConfig?.motor_poles || 1,
-        gyroRawToDegreesPerSecond: (v) => v * (4 / 16.4),
-        accRawToGs: (v) => v / 2048,
-        rcCommandRawToThrottle: (v) => clamp(((v - minThrottle) / (maxThrottle - minThrottle)) * 100, 0, 100),
-        throttleToRcCommandRaw: (v) => (v / 100) * (maxThrottle - minThrottle) + minThrottle,
+        gyroRawToDegreesPerSecond: (v: number) => v * (4 / 16.4),
+        accRawToGs: (v: number) => v / 2048,
+        rcCommandRawToThrottle: (v: number) => clamp(((v - minThrottle) / (maxThrottle - minThrottle)) * 100, 0, 100),
+        throttleToRcCommandRaw: (v: number) => (v / 100) * (maxThrottle - minThrottle) + minThrottle,
     };
 }
 
@@ -408,22 +416,22 @@ function onCheckboxChange() {
     initializeTimers();
 }
 
-function updateRate(sensor, value) {
+function updateRate(sensor: RatedSensor, value: number) {
     sensorsStore.updateRate(sensor, value);
     initializeTimers();
 }
 
-function updateGlobalRate(value) {
+function updateGlobalRate(value: number) {
     sensorsStore.updateGlobalRate(value);
     initializeTimers();
 }
 
-function updateScale(sensor, value) {
+function updateScale(sensor: ScaledSensor, value: number) {
     sensorsStore.updateScale(sensor, value);
     updateGraphScales(scales.value);
 }
 
-function updateDebugScale(index, value) {
+function updateDebugScale(index: number, value: number) {
     sensorsStore.updateDebugScale(index, value);
     updateGraphDebugScales(debugScales.value);
 }
@@ -433,11 +441,11 @@ onMounted(async () => {
 
     // Needed for DSHOT_RPM_TELEMETRY debug decoding (motor_poles); other tabs
     // load it on mount too, and it isn't fetched at connection time.
-    await MSP.promise(MSPCodes.MSP_MOTOR_CONFIG);
+    await loadMotorConfig();
 
     if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_46)) {
         sensorsStore.debugColumns = 8;
-        await MSP.promise(MSPCodes.MSP_ADVANCED_CONFIG);
+        await loadAdvancedConfig();
         displayDebugColumnNames();
     } else {
         sensorsStore.debugColumns = 4;

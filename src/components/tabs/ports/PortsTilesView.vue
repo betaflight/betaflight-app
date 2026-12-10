@@ -112,10 +112,9 @@
     </template>
 </template>
 
-<script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted } from "vue";
+<script setup lang="ts">
+import { computed, onMounted } from "vue";
 import { useTranslation } from "i18next-vue";
-import GUI from "../../../js/gui";
 import { switchTab } from "../../../js/tab_switch";
 import UiBox from "@/components/elements/UiBox.vue";
 import TabLoadingState from "@/components/elements/TabLoadingState.vue";
@@ -128,7 +127,7 @@ const { isLoading, supported, serialPorts, canNodes, sensors, load } = usePeriph
 
 // Which tab configures each DroneCAN sensor, so a node tile can link to it the same way a serial
 // port tile links to the tab that claims it. This tab stays read-only: the link only navigates.
-const DRONECAN_SENSOR_TABS = {
+const DRONECAN_SENSOR_TABS: Record<string, string | undefined> = {
     GPS: "gps",
     MAG: "sensors",
     AIRSPEED: "sensors",
@@ -153,7 +152,7 @@ const serialTiles = computed(() =>
     })),
 );
 
-const sensorClassLabels = {
+const sensorClassLabels: Record<string, string | undefined> = {
     gyro: "portsSensorGyro",
     acc: "portsSensorAcc",
     baro: "portsSensorBaro",
@@ -168,27 +167,14 @@ const sensorTiles = computed(() =>
     }),
 );
 
-function healthBoxType(health) {
+function healthBoxType(health: string) {
     if (health === "OK") {
         return "neutral";
     }
     return health === "WARNING" ? "warning" : "error";
 }
 
-// The inventory load is a multi-second CLI exchange; a navigation away midway
-// must not let a late content_ready rewrite shared state for the next tab.
-let disposed = false;
-onBeforeUnmount(() => {
-    disposed = true;
-});
-
 onMounted(async () => {
     await load();
-    if (disposed) {
-        return;
-    }
-    nextTick(() => {
-        GUI.content_ready();
-    });
 });
 </script>

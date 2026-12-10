@@ -19,15 +19,26 @@ import { API_VERSION_1_48, API_VERSION_1_49 } from "../../../src/js/data_storage
  * hand-written tables, and firmware that predates the annotations is untouched.
  */
 
+/**
+ * Narrows away an `undefined`/`null` and says what was missing, so a test that
+ * loses its subject reports that rather than a property access on nothing.
+ */
+function expectPresent<T>(value: T | undefined | null, what: string): T {
+    if (value === undefined || value === null) {
+        throw new Error(`expected ${what} to be present`);
+    }
+    return value;
+}
+
 // Enough context for the device-native units; the factors are arbitrary but
 // exact, so a double conversion is visible rather than plausible.
-const ctx = (apiVersion) => ({
+const ctx = (apiVersion: string) => ({
     apiVersion,
     motorPoles: 14,
-    accRawToGs: (value) => value / 2048,
-    gyroRawToDegreesPerSecond: (value) => value / 16,
-    rcCommandRawToThrottle: (value) => value / 10,
-    throttleToRcCommandRaw: (value) => value * 10,
+    accRawToGs: (value: number) => value / 2048,
+    gyroRawToDegreesPerSecond: (value: number) => value / 16,
+    rcCommandRawToThrottle: (value: number) => value / 10,
+    throttleToRcCommandRaw: (value: number) => value * 10,
     fftCalcSteps: ["STEP_WINDOW", "STEP_DETECT_PEAKS"],
 });
 
@@ -62,20 +73,38 @@ describe("firmware debug field annotations", () => {
             }
         });
 
-        it("names both meanings of a field two subsystems write differently", () => {
-            const battery = FIRMWARE_DEBUG_FIELD_CONFLICTS.find(
-                (conflict) => conflict.mode === "BATTERY" && conflict.index === 3,
-            );
-            // battery.c writes the stable-voltage bits there, mixer.c the sag
-            // compensation attenuation - betaflight/betaflight#15594.
-            expect(battery).toBeDefined();
-            expect(battery.meanings.map((meaning) => meaning.label)).toEqual([
-                "Sag Compensation Attenuation",
-                "Voltage Stable Bits",
-            ]);
-            expect(getDebugFieldNames(ANNOTATED).BATTERY["debug[3]"]).toBe(
-                "Sag Compensation Attenuation / Voltage Stable Bits",
-            );
+        it("labels the fields firmware split out of a shared mode", () => {
+            // battery.c wrote the stable-voltage bits to BATTERY debug[3] while
+            // mixer.c wrote the sag compensation attenuation there
+            // (betaflight/betaflight#15594), until #15727 gave sag compensation
+            // a mode of its own.
+            expect(getDebugFieldNames(ANNOTATED).BATTERY["debug[3]"]).toBe("Voltage Stable Bits");
+            expect(getDebugFieldNames(ANNOTATED).SAG_COMPENSATION["debug[0]"]).toBe("Battery Goodness");
+            expect(getDebugFieldNames(ANNOTATED).SAG_COMPENSATION["debug[1]"]).toBe("Motor Range Attenuation");
+            expect(FIRMWARE_DEBUG_FIELD_CONFLICTS.filter((conflict) => conflict.mode === "BATTERY")).toEqual([]);
+        });
+
+        it("labels the GPS rescue fields firmware gave a slot each", () => {
+            // GPS_RESCUE_HEADING debug[4] held the aircraft heading in degrees
+            // and the magnetic heading in decidegrees, and GPS_RESCUE_TRACKING
+            // debug[0] held ground speed and current velocity, until #15727
+            // moved the magnetic heading to debug[5] and dropped the duplicate.
+            const heading = FIRMWARE_DEBUG_FIELDS[ANNOTATED].GPS_RESCUE_HEADING;
+            expect(heading[4]).toEqual({ label: "Aircraft Heading", unit: "deg", scale: 1 });
+            expect(heading[5]).toEqual({ label: "Magnetic Heading", unit: "deg", scale: 0.1 });
+            expect(FIRMWARE_DEBUG_FIELDS[ANNOTATED].GPS_RESCUE_TRACKING[0]).toEqual({
+                label: "Ground Speed",
+                unit: "cm/s",
+                scale: 1,
+            });
+        });
+
+        it("has no conflicting fields left", () => {
+            // #15727 gave every field one meaning, and firmware's
+            // debug_annotations_unittest keeps it that way. The conflict tests
+            // below still run over whatever the table holds; the rendering of a
+            // conflict is covered with synthetic input in debugModesGenerator.
+            expect(FIRMWARE_DEBUG_FIELD_CONFLICTS).toEqual([]);
         });
 
         it("names the display suffix of every unit in the vocabulary", () => {
@@ -150,8 +179,10 @@ describe("firmware debug field annotations", () => {
                         const expected = DEBUG_UNITS[field.unit];
                         expect(expected, `${where}: unit is not in the vocabulary`).toBeDefined();
                         const decoded = decodeDebugFieldToFriendly(mode, `debug[${index}]`, 1, scaleContext);
-                        const parsed = /^(-?[\d.]+) (\S+)$/.exec(decoded);
-                        expect(parsed, `${where}: "${decoded}"`).not.toBeNull();
+                        const parsed = expectPresent(
+                            /^(-?[\d.]+) (\S+)$/.exec(decoded),
+                            `${where}: a "<value> <unit>" reading of "${decoded}"`,
+                        );
                         expect(parsed[2], where).toBe(expected.suffix);
                         used.add(field.unit);
                     }
@@ -160,19 +191,16 @@ describe("firmware debug field annotations", () => {
 
             // A unit no generated field uses is unchecked above, so say which, to
             // keep the count honest rather than let the loop look exhaustive.
-            expect([...Object.keys(DEBUG_UNITS)].filter((unit) => !used.has(unit))).toEqual(["kHz", "m", "rcCommand"]);
+            expect([...Object.keys(DEBUG_UNITS)].filter((unit) => !used.has(unit))).toEqual(["kHz", "rcCommand"]);
         });
 
-        it("names both meanings only when they differ", () => {
-            // Two variants can disagree on the unit alone - the LIDAR-TF driver
-            // reports centimetres where the UPT1 reports millimetres - and
-            // "Distance / Distance" would name nothing.
-            expect(getDebugFieldNames(ANNOTATED).LIDAR_TF["debug[0]"]).toBe("Distance");
-            expect(
-                FIRMWARE_DEBUG_FIELD_CONFLICTS.find(
-                    (conflict) => conflict.mode === "LIDAR_TF" && conflict.index === 0,
-                ).meanings.map((meaning) => meaning.unit),
-            ).toEqual(["cm", "m"]);
+        it("keeps each rangefinder's distance in its own unit", () => {
+            // LIDAR_TF debug[0] was centimetres from the LIDAR-TF driver and
+            // millimetres from the UPT1, until #15727 gave the UPT1 its own mode.
+            expect(FIRMWARE_DEBUG_FIELDS[ANNOTATED].LIDAR_TF[0].unit).toBe("cm");
+            expect(FIRMWARE_DEBUG_FIELDS[ANNOTATED].UPT1[0].unit).toBe("m");
+            expect(decodeDebugFieldToFriendly("LIDAR_TF", "debug[0]", 150, ctx(ANNOTATED))).toBe("1.50 m");
+            expect(decodeDebugFieldToFriendly("UPT1", "debug[0]", 1500, ctx(ANNOTATED))).toBe("1.500 m");
         });
 
         it("keeps every meaning whole, including the enum values that may be all that differs", () => {
@@ -377,15 +405,12 @@ describe("firmware debug field annotations", () => {
             expect(getDebugFieldAxis("debug[0]", { modeName: "FFT_FREQ", apiVersion: ANNOTATED })).toEqual({
                 fit: ["debug[0]"],
             });
-            expect(getDebugFieldAxis("debug[1]", { modeName: "FFT_FREQ", apiVersion: ANNOTATED }).fit).toEqual([
-                "debug[1]",
-                "debug[2]",
-                "debug[3]",
-                "debug[4]",
-                "debug[5]",
-                "debug[6]",
-                "debug[7]",
-            ]);
+            expect(
+                expectPresent(
+                    getDebugFieldAxis("debug[1]", { modeName: "FFT_FREQ", apiVersion: ANNOTATED }),
+                    "an axis grouping for FFT_FREQ debug[1]",
+                ).fit,
+            ).toEqual(["debug[1]", "debug[2]", "debug[3]", "debug[4]", "debug[5]", "debug[6]", "debug[7]"]);
         });
 
         it("never groups a field with no unit, whatever else the mode holds", () => {

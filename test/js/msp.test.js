@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import MSP from "../../src/js/msp";
 import { serial } from "../../src/js/serial";
 
@@ -89,9 +89,8 @@ describe("MSP", () => {
 
     describe("_dispatch_message CRC bypass (BT-11/CC2541 corruption)", () => {
         // The bypass is a CAPABILITY check on the active protocol: only the Bluetooth
-        // protocols implement shouldBypassCrc. It must not be gated on the
-        // `serial.protocol` name getter — that returns the lowercased constructor name
-        // ("webbluetooth"), which made the old `=== "bluetooth"` comparison dead code.
+        // protocols implement shouldBypassCrc. The transport owns the rule, so the
+        // check asks it instead of comparing `serial.protocol` to "bluetooth".
         function primeMessage() {
             MSP.message_buffer = new ArrayBuffer(2);
             MSP.message_length_expected = 2;
@@ -119,6 +118,21 @@ describe("MSP", () => {
             } finally {
                 serial._protocol = savedProtocol;
                 MSP.clearListeners();
+            }
+        });
+
+        it("hands the protocol both the received and the computed checksum", () => {
+            const savedProtocol = serial._protocol;
+            const shouldBypassCrc = vi.fn(() => false);
+            try {
+                serial._protocol = { shouldBypassCrc };
+                primeMessage();
+
+                MSP._dispatch_message(0xff);
+
+                expect(shouldBypassCrc).toHaveBeenCalledWith(0xff, 0x12);
+            } finally {
+                serial._protocol = savedProtocol;
             }
         });
     });

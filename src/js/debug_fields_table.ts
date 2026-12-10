@@ -4,7 +4,7 @@
  * Generator    : `scripts/generate-debug-modes.mjs`
  * Source       : https://github.com/betaflight/betaflight (`//!<` annotations on the DEBUG_SET() call sites)
  * Firmware refs:
- *   API 1.49.0  9d01e8aaaa 2026-09-18  (520 annotated fields)
+ *   API 1.49.0  b780e4af0e 2026-11-16  (599 annotated fields)
  */
 
 /**
@@ -149,6 +149,40 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             6: Object.freeze({ label: "Altitude A Term", unit: "us", scale: 1 }),
             7: Object.freeze({ label: "Altitude Feedforward Term", unit: "us", scale: 1 }),
         }),
+        AUTOPILOT_CLIMB: Object.freeze({
+            0: Object.freeze({ label: "Climb Rate Demand", unit: "cm/s", scale: 1 }),
+            1: Object.freeze({ label: "Climb Rate", unit: "cm/s", scale: 1 }),
+            2: Object.freeze({ label: "Pitch Integrator", unit: "deg", scale: 0.1 }),
+            3: Object.freeze({ label: "Pitch Demand From Trim", unit: "deg", scale: 0.1 }),
+            4: Object.freeze({ label: "Turn Pitch Rate", unit: "dps", scale: 0.1 }),
+            5: Object.freeze({ label: "Airspeed Estimate", unit: "m/s", scale: 0.1 }),
+        }),
+        AUTOPILOT_GUIDANCE: Object.freeze({
+            0: Object.freeze({ label: "Lateral Acceleration Demand", unit: "cm/s2", scale: 1 }),
+            1: Object.freeze({ label: "Bank Demand", unit: "deg", scale: 0.1 }),
+            2: Object.freeze({ label: "Radius Error", unit: "cm", scale: 1 }),
+            3: Object.freeze({ label: "Radial Speed", unit: "cm/s", scale: 1 }),
+            4: Object.freeze({ label: "Tangential Speed", unit: "cm/s", scale: 1 }),
+            5: Object.freeze({
+                label: "Guidance State",
+                unit: null,
+                scale: 1,
+                flags: Object.freeze(["Capture", "No Position", "Pilot"]),
+            }),
+            6: Object.freeze({
+                label: "Guidance",
+                unit: null,
+                scale: 1,
+                enumTag: "wingGuidance_e",
+                values: Object.freeze([
+                    "WING_GUIDANCE_LOITER",
+                    "WING_GUIDANCE_LINE",
+                    "WING_GUIDANCE_NO_POSITION",
+                    "WING_GUIDANCE_PILOT",
+                ]),
+            }),
+            7: Object.freeze({ label: "Look-Ahead Distance", unit: "m", scale: 1 }),
+        }),
         AUTOPILOT_HEADING: Object.freeze({
             0: Object.freeze({ label: "Heading", unit: "deg", scale: 0.1 }),
             1: Object.freeze({ label: "Target Heading", unit: "deg", scale: 0.1 }),
@@ -158,6 +192,46 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             6: Object.freeze({ label: "Position Hold Sensor Status", unit: null, scale: 1 }),
             7: Object.freeze({ label: "Yaw Disable Reason", unit: null, scale: 1 }),
         }),
+        AUTOPILOT_LANDING: Object.freeze({
+            0: Object.freeze({
+                label: "Landing Phase",
+                unit: null,
+                scale: 1,
+                enumTag: "landingWingPhase_e",
+                values: Object.freeze([
+                    "LANDING_WING_IDLE",
+                    "LANDING_WING_LOITER_DOWN",
+                    "LANDING_WING_ALIGN",
+                    "LANDING_WING_DOWNWIND",
+                    "LANDING_WING_BASE",
+                    "LANDING_WING_FINAL",
+                    "LANDING_WING_FLARE",
+                    "LANDING_WING_TOUCHDOWN",
+                    "LANDING_WING_GO_AROUND",
+                    "LANDING_WING_DESCEND",
+                ]),
+            }),
+            1: Object.freeze({ label: "Go-Arounds Flown", unit: null, scale: 1 }),
+            2: Object.freeze({
+                label: "Last Go-Around Cause",
+                unit: null,
+                scale: 1,
+                enumTag: "landingWingGoAround_e",
+                values: Object.freeze([
+                    "LANDING_WING_GO_AROUND_NONE",
+                    "LANDING_WING_GO_AROUND_STICK",
+                    "LANDING_WING_GO_AROUND_OVERSHOOT",
+                    "LANDING_WING_GO_AROUND_SLOPE",
+                    "LANDING_WING_GO_AROUND_CROSS_TRACK",
+                    "LANDING_WING_GO_AROUND_POSITION",
+                ]),
+            }),
+            3: Object.freeze({ label: "Distance To Touchdown Along Final", unit: "m", scale: 1 }),
+            4: Object.freeze({ label: "Cross Track Error Right Of Final", unit: "m", scale: 0.1 }),
+            5: Object.freeze({ label: "Height Above Touchdown", unit: "cm", scale: 1 }),
+            6: Object.freeze({ label: "Landing Heading", unit: "deg", scale: 1 }),
+            7: Object.freeze({ label: "Still On The Ground", unit: null, scale: 1 }),
+        }),
         AUTOPILOT_PID: Object.freeze({
             0: Object.freeze({ label: "Velocity (dbg-axis)", unit: "cm/s", scale: 1 }),
             1: Object.freeze({ label: "Distance Error (dbg-axis)", unit: "cm", scale: 1 }),
@@ -166,7 +240,22 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             4: Object.freeze({ label: "D Term (dbg-axis)", unit: "deg", scale: 0.1 }),
             5: Object.freeze({ label: "A Term (dbg-axis)", unit: "deg", scale: 0.1 }),
             6: Object.freeze({ label: "Feedforward Term (dbg-axis)", unit: "deg", scale: 0.1 }),
-            7: Object.freeze({ label: "Status Flags", unit: null, scale: 1 }),
+            7: Object.freeze({
+                label: "Status Flags",
+                unit: null,
+                scale: 1,
+                flags: Object.freeze([
+                    "Nav Active",
+                    "Anchor Off",
+                    "Abort Nav",
+                    "Position Held",
+                    "Sticks Active",
+                    "Braking",
+                    "Control Failure",
+                    "Force Pitch Fwd",
+                    "Sensors Not Ok",
+                ]),
+            }),
         }),
         AUTOPILOT_STOP: Object.freeze({
             0: Object.freeze({ label: "Velocity Error East", unit: "cm/s", scale: 1 }),
@@ -175,8 +264,23 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             3: Object.freeze({ label: "PID Sum North", unit: "deg", scale: 0.1 }),
             4: Object.freeze({ label: "Roll Angle Command", unit: "deg", scale: 0.1 }),
             5: Object.freeze({ label: "Pitch Angle Command", unit: "deg", scale: 0.1 }),
-            6: Object.freeze({ label: "Status Flags", unit: null, scale: 1 }),
-            7: Object.freeze({ label: "Status Flags", unit: null, scale: 1 }),
+            6: Object.freeze({
+                label: "Status Flags",
+                unit: null,
+                scale: 1,
+                flags: Object.freeze([
+                    "Nav Active",
+                    "Anchor Off",
+                    "Abort Nav",
+                    "Position Held",
+                    "Sticks Active",
+                    "Braking",
+                    "Control Failure",
+                    "Force Pitch Fwd",
+                    "Sensors Not Ok",
+                ]),
+            }),
+            7: Object.freeze({ label: "Braking Time", unit: "s", scale: 0.01 }),
         }),
         BARO: Object.freeze({
             0: Object.freeze({
@@ -202,8 +306,7 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
         BATTERY: Object.freeze({
             0: Object.freeze({ label: "Battery Voltage Unfiltered", unit: "V", scale: 0.01 }),
             1: Object.freeze({ label: "Battery Voltage", unit: "V", scale: 0.01 }),
-            2: Object.freeze({ label: "Sag Compensation Battery Goodness", unit: "%", scale: 1 }),
-            3: Object.freeze({ label: "Sag Compensation Attenuation / Voltage Stable Bits", unit: null, scale: 1 }),
+            3: Object.freeze({ label: "Voltage Stable Bits", unit: null, scale: 1 }),
             4: Object.freeze({ label: "Voltage Is Stable", unit: null, scale: 1 }),
             5: Object.freeze({ label: "Voltage Is From Battery", unit: null, scale: 1 }),
             6: Object.freeze({ label: "Last Stable Battery Voltage", unit: "V", scale: 0.01 }),
@@ -232,6 +335,10 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             1: Object.freeze({ label: "Chirp Axis", unit: null, scale: 1 }),
             2: Object.freeze({ label: "Chirp Frequency", unit: "Hz", scale: 0.1 }),
             3: Object.freeze({ label: "Chirp Excitation", unit: null, scale: 0.001 }),
+            4: Object.freeze({ label: "Current Angle (roll)", unit: "deg", scale: 0.1 }),
+            5: Object.freeze({ label: "Angle Target (roll)", unit: "deg", scale: 0.1 }),
+            6: Object.freeze({ label: "Current Angle (pitch)", unit: "deg", scale: 0.1 }),
+            7: Object.freeze({ label: "Angle Target (pitch)", unit: "deg", scale: 0.1 }),
         }),
         CRSF_LINK_STATISTICS_DOWN: Object.freeze({
             0: Object.freeze({ label: "Downlink RSSI", unit: "dBm", scale: -1 }),
@@ -267,6 +374,8 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
         CYCLETIME: Object.freeze({
             0: Object.freeze({ label: "Cycle Time", unit: "us", scale: 1 }),
             1: Object.freeze({ label: "CPU Load", unit: "%", scale: 1 }),
+            2: Object.freeze({ label: "Motor Update Interval", unit: "us", scale: 1 }),
+            3: Object.freeze({ label: "Motor Update Interval Error", unit: "us", scale: 1 }),
         }),
         D_LPF: Object.freeze({
             0: Object.freeze({ label: "Unfiltered D Delta (roll)", unit: "dps2", scale: 25 }),
@@ -280,6 +389,12 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             2: Object.freeze({ label: "Boosted D (dbg-axis)", unit: null, scale: 0.1 }),
             3: Object.freeze({ label: "D Max Multiplier (dbg-axis)", unit: "%", scale: 1 }),
         }),
+        DSHOT_RPM_ERRORS: Object.freeze({
+            0: Object.freeze({ label: "Motor 1 Invalid", unit: "%", scale: 1 }),
+            1: Object.freeze({ label: "Motor 2 Invalid", unit: "%", scale: 1 }),
+            2: Object.freeze({ label: "Motor 3 Invalid", unit: "%", scale: 1 }),
+            3: Object.freeze({ label: "Motor 4 Invalid", unit: "%", scale: 1 }),
+        }),
         DSHOT_RPM_TELEMETRY: Object.freeze({
             0: Object.freeze({ label: "Motor 1", unit: "eRPM", scale: 100 }),
             1: Object.freeze({ label: "Motor 2", unit: "eRPM", scale: 100 }),
@@ -291,7 +406,11 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             7: Object.freeze({ label: "Motor 8", unit: "eRPM", scale: 100 }),
         }),
         DSHOT_TELEMETRY_COUNTS: Object.freeze({
+            0: Object.freeze({ label: "Telemetry Packets Read", unit: null, scale: 1 }),
+            1: Object.freeze({ label: "Missing Edge Count", unit: null, scale: 1 }),
+            2: Object.freeze({ label: "Failed Frame Count", unit: null, scale: 1 }),
             3: Object.freeze({ label: "Preamble Skip", unit: null, scale: 1 }),
+            4: Object.freeze({ label: "Telemetry Wait Count", unit: null, scale: 1 }),
         }),
         DYN_IDLE: Object.freeze({
             0: Object.freeze({ label: "Dyn Idle P", unit: null, scale: 0.0001 }),
@@ -358,7 +477,7 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             0: Object.freeze({ label: "Setpoint (dbg-axis)", unit: "dps", scale: 1 }),
             1: Object.freeze({ label: "Setpoint Speed (dbg-axis)", unit: "dps2", scale: 100 }),
             2: Object.freeze({ label: "Feedforward Boost (dbg-axis)", unit: null, scale: 100 }),
-            3: Object.freeze({ label: "RC Command Delta (dbg-axis)", unit: null, scale: 0.1 }),
+            3: Object.freeze({ label: "RC Command Delta (dbg-axis)", unit: null, scale: 0.001 }),
             4: Object.freeze({ label: "Jitter Attenuator (dbg-axis)", unit: "%", scale: 1 }),
             5: Object.freeze({ label: "Duplicate Packet (dbg-axis)", unit: null, scale: 1 }),
             6: Object.freeze({ label: "Yaw Feedforward Without Hold", unit: null, scale: 100 }),
@@ -410,6 +529,40 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             2: Object.freeze({ label: "Checked Length", unit: "bytes", scale: 1 }),
             6: Object.freeze({ label: "Pages In Check Length", unit: null, scale: 1 }),
             7: Object.freeze({ label: "Error Count", unit: null, scale: 1 }),
+        }),
+        FLIGHT_PLAN: Object.freeze({
+            0: Object.freeze({
+                label: "Executor State",
+                unit: null,
+                scale: 1,
+                enumTag: "flightPlanNavState_e",
+                values: Object.freeze([
+                    "FP_NAV_IDLE",
+                    "FP_NAV_TARGETING",
+                    "FP_NAV_HOLDING",
+                    "FP_NAV_COMPLETE",
+                    "FP_NAV_LANDING",
+                    "FP_NAV_ABORTED",
+                ]),
+            }),
+            1: Object.freeze({
+                label: "Abort Reason",
+                unit: null,
+                scale: 1,
+                enumTag: "flightPlanAbortReason_e",
+                values: Object.freeze([
+                    "FP_ABORT_NONE",
+                    "FP_ABORT_ESTIMATOR",
+                    "FP_ABORT_STALLED",
+                    "FP_ABORT_FLYAWAY",
+                    "FP_ABORT_HEADING",
+                    "FP_ABORT_MAG_FAULT",
+                ]),
+            }),
+            2: Object.freeze({ label: "Waypoint Index", unit: null, scale: 1 }),
+            3: Object.freeze({ label: "Distance To Go Along The Track", unit: "m", scale: 1 }),
+            4: Object.freeze({ label: "Cross Track Error Right", unit: "m", scale: 0.1 }),
+            5: Object.freeze({ label: "Turn Distance", unit: "m", scale: 1 }),
         }),
         FPORT: Object.freeze({
             0: Object.freeze({ label: "Frame Interval", unit: "us", scale: 1 }),
@@ -471,10 +624,11 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             1: Object.freeze({ label: "GPS Ground Course", unit: "deg", scale: 0.1 }),
             2: Object.freeze({ label: "Yaw Attitude", unit: "deg", scale: 0.1 }),
             3: Object.freeze({ label: "Direction To Home", unit: "deg", scale: 1 }),
-            4: Object.freeze({ label: "Aircraft Heading / Magnetic Heading", unit: null, scale: 1 }),
+            4: Object.freeze({ label: "Aircraft Heading", unit: "deg", scale: 1 }),
+            5: Object.freeze({ label: "Magnetic Heading", unit: "deg", scale: 0.1 }),
         }),
         GPS_RESCUE_TRACKING: Object.freeze({
-            0: Object.freeze({ label: "Ground Speed / Current Velocity", unit: null, scale: 1 }),
+            0: Object.freeze({ label: "Ground Speed", unit: "cm/s", scale: 1 }),
             1: Object.freeze({ label: "Target Velocity", unit: "cm/s", scale: 1 }),
             2: Object.freeze({ label: "Current Altitude", unit: "cm", scale: 1 }),
             3: Object.freeze({ label: "Target Altitude", unit: "cm", scale: 1 }),
@@ -583,29 +737,29 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
                 scale: 1,
                 flags: Object.freeze(["Bungee", "Swing", "Ground Speed"]),
             }),
-        }),
-        LIDAR_TF: Object.freeze({
-            0: Object.freeze({ label: "Distance", unit: null, scale: 1 }),
-            1: Object.freeze({ label: "Signal Strength / Confidence", unit: null, scale: 1 }),
-            2: Object.freeze({ label: "Frame Byte 4 / Optical Flow X", unit: null, scale: 1 }),
-            3: Object.freeze({ label: "Frame Byte 5 / Optical Flow Y", unit: null, scale: 1 }),
-            4: Object.freeze({ label: "Checksum Error Count / Laser Valid Status", unit: null, scale: 1 }),
-            5: Object.freeze({ label: "Integration Time", unit: "us", scale: 1 }),
-            6: Object.freeze({ label: "Reported Distance", unit: "cm", scale: 1 }),
             7: Object.freeze({
-                label: "Frame Parser State",
+                label: "Launch Exit Reason",
                 unit: null,
                 scale: 1,
-                enumTag: "upt1FrameState_e",
+                enumTag: "launchWingExit_e",
                 values: Object.freeze([
-                    "UPT1_FRAME_WAIT_RESET",
-                    "UPT1_FRAME_STATE_WAIT_HEADER",
-                    "UPT1_FRAME_STATE_WAIT_LENGTH",
-                    "UPT1_FRAME_STATE_READING_DATA",
-                    "UPT1_FRAME_STATE_WAIT_CKSUM",
-                    "UPT1_FRAME_STATE_WAIT_FOOTER",
+                    "LAUNCH_WING_EXIT_NONE",
+                    "LAUNCH_WING_EXIT_STICKS",
+                    "LAUNCH_WING_EXIT_ATTITUDE",
+                    "LAUNCH_WING_EXIT_ALTITUDE",
+                    "LAUNCH_WING_EXIT_TIMEOUT",
+                    "LAUNCH_WING_EXIT_HANDOVER",
+                    "LAUNCH_WING_EXIT_MODE_OFF",
+                    "LAUNCH_WING_EXIT_HOLD",
                 ]),
             }),
+        }),
+        LIDAR_TF: Object.freeze({
+            0: Object.freeze({ label: "Distance", unit: "cm", scale: 1 }),
+            1: Object.freeze({ label: "Signal Strength", unit: null, scale: 1 }),
+            2: Object.freeze({ label: "Frame Byte 4", unit: null, scale: 1 }),
+            3: Object.freeze({ label: "Frame Byte 5", unit: null, scale: 1 }),
+            4: Object.freeze({ label: "Checksum Error Count", unit: null, scale: 1 }),
         }),
         MAG_CALIB: Object.freeze({
             0: Object.freeze({ label: "Mag X", unit: null, scale: 1 }),
@@ -644,7 +798,13 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
         }),
         MAX7456_SPICLOCK: Object.freeze({
             0: Object.freeze({ label: "CPU Overclocked", unit: null, scale: 1 }),
-            1: Object.freeze({ label: "Device Type", unit: null, scale: 1 }),
+            1: Object.freeze({
+                label: "Device Type",
+                unit: null,
+                scale: 1,
+                enumTag: "max7456DeviceType_e",
+                values: Object.freeze(["MAX7456_DEVICE_TYPE_MAX", "MAX7456_DEVICE_TYPE_AT"]),
+            }),
             2: Object.freeze({ label: "SPI Clock Divisor", unit: null, scale: 1 }),
             3: Object.freeze({ label: "SPI Clock", unit: "MHz", scale: 0.01 }),
         }),
@@ -688,6 +848,15 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             6: Object.freeze({ label: "Filtered Flow Rate X", unit: "rad/s", scale: 0.001 }),
             7: Object.freeze({ label: "Filtered Flow Rate Y", unit: "rad/s", scale: 0.001 }),
         }),
+        PB04: Object.freeze({
+            0: Object.freeze({ label: "Distance", unit: "m", scale: 0.001 }),
+            1: Object.freeze({ label: "Confidence", unit: "%", scale: 1 }),
+            2: Object.freeze({ label: "Flow Rate X", unit: "rad/s", scale: 0.001 }),
+            3: Object.freeze({ label: "Flow Rate Y", unit: "rad/s", scale: 0.001 }),
+            4: Object.freeze({ label: "Flow Valid Status", unit: null, scale: 1 }),
+            5: Object.freeze({ label: "Frame Gap", unit: "us", scale: 1 }),
+            6: Object.freeze({ label: "Reported Distance", unit: "cm", scale: 1 }),
+        }),
         PIDLOOP: Object.freeze({
             0: Object.freeze({ label: "Gyro Update Time", unit: "us", scale: 1 }),
             1: Object.freeze({ label: "PID Controller Time", unit: "us", scale: 1 }),
@@ -718,7 +887,12 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             4: Object.freeze({ label: "I Term (dbg-axis)", unit: "deg", scale: 0.1 }),
             5: Object.freeze({ label: "D Term (dbg-axis)", unit: "deg", scale: 0.1 }),
             6: Object.freeze({ label: "A Term (dbg-axis)", unit: "deg", scale: 0.1 }),
-            7: Object.freeze({ label: "Status Flags", unit: null, scale: 1 }),
+            7: Object.freeze({
+                label: "Status Flags",
+                unit: null,
+                scale: 1,
+                flags: Object.freeze(["Anchor Off", "Buildup Clamped"]),
+            }),
         }),
         RANGEFINDER: Object.freeze({
             1: Object.freeze({ label: "Raw Altitude", unit: "cm", scale: 1 }),
@@ -832,12 +1006,38 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             1: Object.freeze({ label: "Filtered Phase Offset", unit: "us", scale: 1 }),
             2: Object.freeze({ label: "Timer Frequency Offset", unit: "ticks", scale: 1 }),
             3: Object.freeze({ label: "Timer Phase Shift", unit: "us", scale: 1 }),
+            4: Object.freeze({ label: "Resync Count", unit: null, scale: 1 }),
+            5: Object.freeze({
+                label: "Resync Trigger Bits",
+                unit: null,
+                scale: 1,
+                flags: Object.freeze(["Was Disconnected", "Nonce Mismatch", "FHSS Mismatch", "Model Match Change"]),
+            }),
+            6: Object.freeze({ label: "Resync Nonce Delta", unit: null, scale: 1 }),
+            7: Object.freeze({ label: "Resync FHSS Index Delta", unit: null, scale: 1 }),
         }),
         RX_EXPRESSLRS_SPI: Object.freeze({
             0: Object.freeze({ label: "Lost Connection Count", unit: null, scale: 1 }),
             1: Object.freeze({ label: "Filtered RSSI", unit: "dBm", scale: 1 }),
             2: Object.freeze({ label: "SNR", unit: "dB", scale: 1 }),
             3: Object.freeze({ label: "Uplink Link Quality", unit: "%", scale: 1 }),
+            4: Object.freeze({ label: "RC Payload Age", unit: "ms", scale: 1 }),
+            5: Object.freeze({ label: "Model Match", unit: null, scale: 1 }),
+            6: Object.freeze({
+                label: "Last Lost Connection Reason",
+                unit: null,
+                scale: 1,
+                enumTag: "lostConnectionReason_e",
+                values: Object.freeze([
+                    "ELRS_LOST_NONE",
+                    "ELRS_LOST_RATE_CHANGE",
+                    "ELRS_LOST_TENTATIVE_TIMEOUT",
+                    "ELRS_LOST_PACKET_TIMEOUT",
+                    "ELRS_LOST_CHAOS_RESYNC",
+                    "ELRS_LOST_STOP",
+                ]),
+            }),
+            7: Object.freeze({ label: "Connection State | Timer State << 8", unit: null, scale: 1 }),
         }),
         RX_FRSKY_SPI: Object.freeze({
             0: Object.freeze({ label: "Data Error Count", unit: null, scale: 1 }),
@@ -869,6 +1069,11 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             1: Object.freeze({ label: "Receive Error", unit: null, scale: 1 }),
             2: Object.freeze({ label: "Transmit IRQ Status", unit: null, scale: 1 }),
         }),
+        RX_STATE_TIME: Object.freeze({
+            0: Object.freeze({ label: "RX Task Duration (check)", unit: "us", scale: 1 }),
+            1: Object.freeze({ label: "RX Task Duration (modes)", unit: "us", scale: 1 }),
+            2: Object.freeze({ label: "RX Task Duration (update)", unit: "us", scale: 1 }),
+        }),
         RX_TIMING: Object.freeze({
             0: Object.freeze({ label: "Frame Interval", unit: "ms", scale: 0.01 }),
             1: Object.freeze({ label: "Frame Timestamp", unit: "ms", scale: 0.1 }),
@@ -886,6 +1091,10 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             3: Object.freeze({ label: "S-Term After TPA (pitch)", unit: null, scale: 1 }),
             4: Object.freeze({ label: "S-Term (yaw)", unit: null, scale: 1 }),
             5: Object.freeze({ label: "S-Term After TPA (yaw)", unit: null, scale: 1 }),
+        }),
+        SAG_COMPENSATION: Object.freeze({
+            0: Object.freeze({ label: "Battery Goodness", unit: "%", scale: 1 }),
+            1: Object.freeze({ label: "Motor Range Attenuation", unit: null, scale: 0.001 }),
         }),
         SBUS: Object.freeze({
             0: Object.freeze({
@@ -952,9 +1161,47 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
             4: Object.freeze({ label: "Estimated Airspeed", unit: "m/s", scale: 0.1 }),
             5: Object.freeze({ label: "TPA Argument", unit: null, scale: 0.001 }),
         }),
+        UART_BIDIR: Object.freeze({
+            0: Object.freeze({ label: "UART number", unit: null, scale: 1 }),
+            1: Object.freeze({ label: "TEMT timeouts", unit: null, scale: 1 }),
+            2: Object.freeze({ label: "TX fault latched", unit: null, scale: 1 }),
+        }),
+        UPT1: Object.freeze({
+            0: Object.freeze({ label: "Distance", unit: "m", scale: 0.001 }),
+            1: Object.freeze({ label: "Confidence", unit: "%", scale: 1 }),
+            2: Object.freeze({ label: "Optical Flow X", unit: null, scale: 1 }),
+            3: Object.freeze({ label: "Optical Flow Y", unit: null, scale: 1 }),
+            4: Object.freeze({ label: "Laser Valid Status", unit: null, scale: 1 }),
+            5: Object.freeze({ label: "Integration Time", unit: "us", scale: 1 }),
+            6: Object.freeze({ label: "Reported Distance", unit: "cm", scale: 1 }),
+            7: Object.freeze({
+                label: "Frame Parser State",
+                unit: null,
+                scale: 1,
+                enumTag: "upt1FrameState_e",
+                values: Object.freeze([
+                    "UPT1_FRAME_WAIT_RESET",
+                    "UPT1_FRAME_STATE_WAIT_HEADER",
+                    "UPT1_FRAME_STATE_WAIT_LENGTH",
+                    "UPT1_FRAME_STATE_READING_DATA",
+                    "UPT1_FRAME_STATE_WAIT_CKSUM",
+                    "UPT1_FRAME_STATE_WAIT_FOOTER",
+                ]),
+            }),
+        }),
         USB: Object.freeze({
             0: Object.freeze({ label: "USB Cable Inserted", unit: null, scale: 1 }),
             1: Object.freeze({ label: "USB VCP Connected", unit: null, scale: 1 }),
+        }),
+        VELOCITY_EST: Object.freeze({
+            0: Object.freeze({ label: "GPS Velocity East", unit: "cm/s", scale: 1 }),
+            1: Object.freeze({ label: "GPS Velocity North", unit: "cm/s", scale: 1 }),
+            2: Object.freeze({ label: "Flow Velocity East", unit: "cm/s", scale: 1 }),
+            3: Object.freeze({ label: "Flow Velocity North", unit: "cm/s", scale: 1 }),
+            4: Object.freeze({ label: "Estimated Velocity East", unit: "cm/s", scale: 1 }),
+            5: Object.freeze({ label: "Estimated Velocity North", unit: "cm/s", scale: 1 }),
+            6: Object.freeze({ label: "Linear Acceleration East", unit: "cm/s2", scale: 1 }),
+            7: Object.freeze({ label: "Linear Acceleration North", unit: "cm/s2", scale: 1 }),
         }),
         VTX_MSP: Object.freeze({
             0: Object.freeze({ label: "Packet Count", unit: null, scale: 1 }),
@@ -997,160 +1244,7 @@ export const FIRMWARE_DEBUG_FIELDS: FirmwareDebugFields = Object.freeze({
  * field cannot be labelled: both meanings are kept here so the app can say so
  * rather than pick one. Every entry is a firmware bug.
  */
-export const FIRMWARE_DEBUG_FIELD_CONFLICTS: readonly FirmwareDebugFieldConflict[] = Object.freeze([
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "BATTERY",
-        index: 3,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Sag Compensation Attenuation",
-                unit: null,
-                scale: 0.001,
-                sites: Object.freeze(["src/main/flight/mixer.c:263"]),
-            }),
-            Object.freeze({
-                label: "Voltage Stable Bits",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/sensors/battery.c:179"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "GPS_RESCUE_HEADING",
-        index: 4,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Aircraft Heading",
-                unit: "deg",
-                scale: 1,
-                sites: Object.freeze(["src/main/flight/autopilot_multirotor.c:824"]),
-            }),
-            Object.freeze({
-                label: "Magnetic Heading",
-                unit: "deg",
-                scale: 0.1,
-                sites: Object.freeze(["src/main/flight/imu.c:549"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "GPS_RESCUE_TRACKING",
-        index: 0,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Ground Speed",
-                unit: "cm/s",
-                scale: 1,
-                sites: Object.freeze(["src/main/flight/autopilot_multirotor.c:1098"]),
-            }),
-            Object.freeze({
-                label: "Current Velocity",
-                unit: "cm/s",
-                scale: 1,
-                sites: Object.freeze(["src/main/flight/autopilot_multirotor.c:1289"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "LIDAR_TF",
-        index: 0,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Distance",
-                unit: "cm",
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_lidartf.c:178"]),
-            }),
-            Object.freeze({
-                label: "Distance",
-                unit: "m",
-                scale: 0.001,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_upt1.c:228"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "LIDAR_TF",
-        index: 1,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Signal Strength",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_lidartf.c:179"]),
-            }),
-            Object.freeze({
-                label: "Confidence",
-                unit: "%",
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_upt1.c:229"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "LIDAR_TF",
-        index: 2,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Frame Byte 4",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_lidartf.c:180"]),
-            }),
-            Object.freeze({
-                label: "Optical Flow X",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_upt1.c:230"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "LIDAR_TF",
-        index: 3,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Frame Byte 5",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_lidartf.c:181"]),
-            }),
-            Object.freeze({
-                label: "Optical Flow Y",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_upt1.c:231"]),
-            }),
-        ]),
-    }),
-    Object.freeze({
-        apiVersion: "1.49.0",
-        mode: "LIDAR_TF",
-        index: 4,
-        meanings: Object.freeze([
-            Object.freeze({
-                label: "Checksum Error Count",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_lidartf.c:259"]),
-            }),
-            Object.freeze({
-                label: "Laser Valid Status",
-                unit: null,
-                scale: 1,
-                sites: Object.freeze(["src/main/drivers/rangefinder/rangefinder_upt1.c:232"]),
-            }),
-        ]),
-    }),
-]);
+export const FIRMWARE_DEBUG_FIELD_CONFLICTS: readonly FirmwareDebugFieldConflict[] = Object.freeze([]);
 
 /**
  * Enumerator names of every firmware enum a `[enum:...]` annotation names,
@@ -1190,6 +1284,52 @@ export const FIRMWARE_DEBUG_ENUMS: Readonly<Record<string, Readonly<Record<strin
                 "FAILSAFE_GPS_RESCUE",
                 "FAILSAFE_AUTOPILOT",
             ]),
+            flightPlanAbortReason_e: Object.freeze([
+                "FP_ABORT_NONE",
+                "FP_ABORT_ESTIMATOR",
+                "FP_ABORT_STALLED",
+                "FP_ABORT_FLYAWAY",
+                "FP_ABORT_HEADING",
+                "FP_ABORT_MAG_FAULT",
+            ]),
+            flightPlanNavState_e: Object.freeze([
+                "FP_NAV_IDLE",
+                "FP_NAV_TARGETING",
+                "FP_NAV_HOLDING",
+                "FP_NAV_COMPLETE",
+                "FP_NAV_LANDING",
+                "FP_NAV_ABORTED",
+            ]),
+            landingWingGoAround_e: Object.freeze([
+                "LANDING_WING_GO_AROUND_NONE",
+                "LANDING_WING_GO_AROUND_STICK",
+                "LANDING_WING_GO_AROUND_OVERSHOOT",
+                "LANDING_WING_GO_AROUND_SLOPE",
+                "LANDING_WING_GO_AROUND_CROSS_TRACK",
+                "LANDING_WING_GO_AROUND_POSITION",
+            ]),
+            landingWingPhase_e: Object.freeze([
+                "LANDING_WING_IDLE",
+                "LANDING_WING_LOITER_DOWN",
+                "LANDING_WING_ALIGN",
+                "LANDING_WING_DOWNWIND",
+                "LANDING_WING_BASE",
+                "LANDING_WING_FINAL",
+                "LANDING_WING_FLARE",
+                "LANDING_WING_TOUCHDOWN",
+                "LANDING_WING_GO_AROUND",
+                "LANDING_WING_DESCEND",
+            ]),
+            launchWingExit_e: Object.freeze([
+                "LAUNCH_WING_EXIT_NONE",
+                "LAUNCH_WING_EXIT_STICKS",
+                "LAUNCH_WING_EXIT_ATTITUDE",
+                "LAUNCH_WING_EXIT_ALTITUDE",
+                "LAUNCH_WING_EXIT_TIMEOUT",
+                "LAUNCH_WING_EXIT_HANDOVER",
+                "LAUNCH_WING_EXIT_MODE_OFF",
+                "LAUNCH_WING_EXIT_HOLD",
+            ]),
             launchWingState_e: Object.freeze([
                 "LAUNCH_WING_IDLE",
                 "LAUNCH_WING_WAIT_THROTTLE",
@@ -1202,6 +1342,15 @@ export const FIRMWARE_DEBUG_ENUMS: Readonly<Record<string, Readonly<Record<strin
                 "LAUNCH_WING_FLYING",
                 "LAUNCH_WING_ABORTED",
             ]),
+            lostConnectionReason_e: Object.freeze([
+                "ELRS_LOST_NONE",
+                "ELRS_LOST_RATE_CHANGE",
+                "ELRS_LOST_TENTATIVE_TIMEOUT",
+                "ELRS_LOST_PACKET_TIMEOUT",
+                "ELRS_LOST_CHAOS_RESYNC",
+                "ELRS_LOST_STOP",
+            ]),
+            max7456DeviceType_e: Object.freeze(["MAX7456_DEVICE_TYPE_MAX", "MAX7456_DEVICE_TYPE_AT"]),
             rescueFailureState_e: Object.freeze([
                 "RESCUE_HEALTHY",
                 "RESCUE_FLYAWAY",
@@ -1253,6 +1402,12 @@ export const FIRMWARE_DEBUG_ENUMS: Readonly<Record<string, Readonly<Record<strin
                 "UPT1_FRAME_STATE_READING_DATA",
                 "UPT1_FRAME_STATE_WAIT_CKSUM",
                 "UPT1_FRAME_STATE_WAIT_FOOTER",
+            ]),
+            wingGuidance_e: Object.freeze([
+                "WING_GUIDANCE_LOITER",
+                "WING_GUIDANCE_LINE",
+                "WING_GUIDANCE_NO_POSITION",
+                "WING_GUIDANCE_PILOT",
             ]),
         }),
     });

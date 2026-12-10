@@ -6,18 +6,19 @@
     </UModal>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { getConnectionState } from "@/js/connection_state";
 import { useDialogStore } from "@/stores/dialog";
-import CONFIGURATOR from "@/js/data_storage";
 import { i18n } from "@/js/localization";
+import { useConnectionStore } from "@/stores/connection";
 
 // How long the outcome stays on screen before the dialog closes itself.
 const RESULT_LINGER_MS = 1000;
 const TICK_MS = 100;
 
 const dialogStore = useDialogStore();
+const connectionStore = useConnectionStore();
 const open = ref(false);
 
 // The reboot window is nulled the moment the reboot concludes, so snapshot its numbers —
@@ -37,18 +38,20 @@ const status = computed(() => {
         return i18n.getMessage("rebootFlightController");
     }
     return i18n.getMessage(
-        CONFIGURATOR.connectionValid ? "rebootFlightControllerReady" : "rebootFlightControllerFailed",
+        connectionStore.connectionValid ? "rebootFlightControllerReady" : "rebootFlightControllerFailed",
     );
 });
 
-let lingerTimer = null;
+let lingerTimer: ReturnType<typeof setTimeout> | null = null;
 
 // The dialog store holds one activeDialog. A user disconnect closes this dialog through
 // serial_backend, unmounting the component — a linger timer left running would then close
 // whatever dialog took the slot in the meantime.
 function stopTimers() {
     clearInterval(ticker);
-    clearTimeout(lingerTimer);
+    if (lingerTimer !== null) {
+        clearTimeout(lingerTimer);
+    }
     lingerTimer = null;
 }
 

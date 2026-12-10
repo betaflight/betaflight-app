@@ -111,11 +111,15 @@
                                 v-for="feature in featuresList"
                                 :key="feature.bit"
                                 fullWidth
+                                :data-setting-search-key-runtime="'feature' + feature.name"
+                                :data-setting-search-id="
+                                    configurationDynamicSearchId('configurationFeatures', 'feature' + feature.name)
+                                "
                                 :help="feature.haveTip ? $t('feature' + feature.name + 'Tip') : undefined"
                             >
                                 <USwitch
                                     :model-value="isFeatureEnabled(feature)"
-                                    @update:model-value="(checked) => toggleFeature(feature, checked)"
+                                    @update:model-value="(checked: boolean) => toggleFeature(feature, checked)"
                                 />
                                 <template #label>
                                     <span class="w-48 shrink-0 font-bold text-xs leading-snug">{{ feature.name }}</span>
@@ -159,10 +163,18 @@
                                     size="xs"
                                 />
                             </div>
-                            <SettingRow v-for="cond in dshotBeaconConditionsList" :key="cond.bit" fullWidth>
+                            <SettingRow
+                                v-for="cond in dshotBeaconConditionsList"
+                                :key="cond.bit"
+                                fullWidth
+                                :data-setting-search-key-runtime="'beeper' + cond.name"
+                                :data-setting-search-id="
+                                    configurationDynamicSearchId('configurationDshotBeeper', 'beeper' + cond.name)
+                                "
+                            >
                                 <USwitch
                                     :model-value="isDshotConditionEnabled(cond)"
-                                    @update:model-value="(checked) => toggleDshotCondition(cond, checked)"
+                                    @update:model-value="(checked: boolean) => toggleDshotCondition(cond, checked)"
                                 />
                                 <template #label>
                                     <span class="w-20 shrink-0 font-bold text-xs leading-snug">{{ cond.name }}</span>
@@ -195,10 +207,14 @@
                                 :key="beeper.bit"
                                 v-show="beeper.visible !== false"
                                 fullWidth
+                                :data-setting-search-key-runtime="'beeper' + beeper.name"
+                                :data-setting-search-id="
+                                    configurationDynamicSearchId('configurationBeeper', 'beeper' + beeper.name)
+                                "
                             >
                                 <USwitch
                                     :model-value="isBeeperEnabled(beeper)"
-                                    @update:model-value="(checked) => toggleBeeper(beeper, checked)"
+                                    @update:model-value="(checked: boolean) => toggleBeeper(beeper, checked)"
                                 />
                                 <template #label>
                                     <span class="w-48 shrink-0 font-bold text-xs leading-snug">{{ beeper.name }}</span>
@@ -213,19 +229,13 @@
                 </div>
             </div>
             <div class="content_toolbar toolbar_fixed_bottom">
-                <UButton
-                    :label="$t('configurationButtonSave')"
-                    size="xs"
-                    :disabled="!dirty"
-                    :loading="isSaving"
-                    @click="saveConfig"
-                />
+                <UButton :label="$t('saveAndReboot')" :disabled="!dirty" :loading="isSaving" @click="saveConfig" />
             </div>
         </div>
     </BaseTab>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, ref, reactive, onMounted, computed, nextTick } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useReboot } from "@/composables/useReboot";
@@ -233,10 +243,7 @@ import { useIsMounted } from "@/composables/useIsMounted";
 import { useDirtyState } from "@/composables/useDirtyState";
 import { useSaving } from "@/composables/useSaving";
 import { runTabLoad } from "@/composables/useTabLoad";
-import GUI from "../../js/gui";
-import MSP from "../../js/msp";
-import MSPCodes from "../../js/msp/MSPCodes";
-import { mspHelper } from "../../js/msp/MSPHelper.js";
+import { useConfigurationData } from "@/composables/configuration/useConfigurationData";
 import { gui_log } from "../../js/gui_log";
 import { i18n } from "../../js/localization";
 import semver from "semver";
@@ -246,6 +253,10 @@ import BaseTab from "./BaseTab.vue";
 import WikiButton from "../elements/WikiButton.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import type { Beeper } from "../../js/Beepers";
+import { configurationDynamicSearchId } from "../settings-search/settingsSearch";
+import { registerTabSave } from "@/js/unsaved_changes";
+import { tabSwitchCleanup } from "@/js/tab_adapters";
 
 export default defineComponent({
     name: "ConfigurationTab",
@@ -258,7 +269,7 @@ export default defineComponent({
     setup() {
         // Reactive State
         const fcStore = useFlightControllerStore();
-        const { saveAndReboot } = useReboot();
+        const { reboot, saveToEeprom } = useReboot();
 
         const pidAdvancedConfig = reactive({
             pid_process_denom: 1,
@@ -325,11 +336,11 @@ export default defineComponent({
         });
 
         // Methods for toggling bits
-        const isFeatureEnabled = (feature) => {
+        const isFeatureEnabled = (feature: { name: string }) => {
             return fcStore.features?.features?.isEnabled?.(feature.name) ?? false;
         };
 
-        const toggleFeature = (feature, checked) => {
+        const toggleFeature = (feature: { name: string }, checked: boolean) => {
             const featuresHelper = fcStore.features?.features;
             if (!featuresHelper) {
                 return;
@@ -338,18 +349,18 @@ export default defineComponent({
             updateTabList(featuresHelper);
         };
 
-        const isBeeperEnabled = (beeper) => {
+        const isBeeperEnabled = (beeper: Beeper) => {
             return fcStore.beepers?.beepers?.isEnabled?.(beeper.name) ?? false;
         };
 
-        const toggleBeeper = (beeper, checked) => {
+        const toggleBeeper = (beeper: Beeper, checked: boolean) => {
             fcStore.beepers?.beepers?.setEnabled?.(beeper.name, checked);
         };
 
         const enableAllBeepers = () => {
             beepersList.value.forEach((beeper) => {
                 if (beeper.visible !== false) {
-                    fcStore.beepers.beepers.setEnabled(beeper.name, true);
+                    fcStore.beepers?.beepers?.setEnabled(beeper.name, true);
                 }
             });
         };
@@ -357,28 +368,28 @@ export default defineComponent({
         const disableAllBeepers = () => {
             beepersList.value.forEach((beeper) => {
                 if (beeper.visible !== false) {
-                    fcStore.beepers.beepers.setEnabled(beeper.name, false);
+                    fcStore.beepers?.beepers?.setEnabled(beeper.name, false);
                 }
             });
         };
 
-        const isDshotConditionEnabled = (cond) => {
+        const isDshotConditionEnabled = (cond: Beeper) => {
             return fcStore.beepers?.dshotBeaconConditions?.isEnabled?.(cond.name) ?? false;
         };
 
-        const toggleDshotCondition = (cond, checked) => {
+        const toggleDshotCondition = (cond: Beeper, checked: boolean) => {
             fcStore.beepers?.dshotBeaconConditions?.setEnabled?.(cond.name, checked);
         };
 
         const enableAllDshot = () => {
             dshotBeaconConditionsList.value.forEach((cond) => {
-                fcStore.beepers.dshotBeaconConditions.setEnabled(cond.name, true);
+                fcStore.beepers?.dshotBeaconConditions?.setEnabled(cond.name, true);
             });
         };
 
         const disableAllDshot = () => {
             dshotBeaconConditionsList.value.forEach((cond) => {
-                fcStore.beepers.dshotBeaconConditions.setEnabled(cond.name, false);
+                fcStore.beepers?.dshotBeaconConditions?.setEnabled(cond.name, false);
             });
         };
 
@@ -386,7 +397,7 @@ export default defineComponent({
         const accHardwareEnabled = computed(() => fcStore.sensorConfig.acc_hardware !== 1);
 
         const gyroFrequencyDisplay = ref("");
-        const pidDenomOptions = ref([]);
+        const pidDenomOptions = ref<{ value: number; label: string }[]>([]);
 
         // Features, beepers and DShot conditions are edited on the shared FC helpers rather than
         // local copies, so their masks belong in the snapshot; both readers are side-effect free.
@@ -407,52 +418,19 @@ export default defineComponent({
             });
 
         const { dirty, markClean, takeSnapshot } = useDirtyState(serializeConfigForDirtyCheck);
+        const { loadConfigurationData, sendConfigurationData } = useConfigurationData();
 
         // Loading Logic
         const loadConfig = async () => {
             await runTabLoad(
                 async () => {
-                    if (!isMounted.value) return;
-                    await MSP.promise(MSPCodes.MSP_FEATURE_CONFIG);
-                    await MSP.promise(MSPCodes.MSP_BEEPER_CONFIG);
-                    await MSP.promise(MSPCodes.MSP_ARMING_CONFIG);
-                    await MSP.promise(MSPCodes.MSP_SENSOR_CONFIG);
-
-                    if (!isMounted.value) return;
-
-                    if (semver.lt(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                        await MSP.promise(MSPCodes.MSP_NAME);
-                    }
-
-                    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                        await MSP.promise(
-                            MSPCodes.MSP2_GET_TEXT,
-                            mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSPCodes.CRAFT_NAME),
-                        );
-                    }
-
-                    await MSP.promise(MSPCodes.MSP_RX_CONFIG);
-
-                    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                        await MSP.promise(
-                            MSPCodes.MSP2_GET_TEXT,
-                            mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSPCodes.PILOT_NAME),
-                        );
-                    }
-
-                    if (!isMounted.value) return;
-
-                    await MSP.promise(MSPCodes.MSP_ADVANCED_CONFIG);
-
-                    if (!isMounted.value) return;
+                    if (!(await loadConfigurationData(isMounted))) return;
 
                     await initializeUI();
                     await nextTick();
-                    GUI.content_ready();
                 },
                 (e) => {
                     console.error("Failed to load configuration", e);
-                    GUI.content_ready();
                 },
             );
         };
@@ -495,7 +473,7 @@ export default defineComponent({
             markClean();
         };
 
-        const updateGyroDenom = (gyroFrequency) => {
+        const updateGyroDenom = (gyroFrequency: number) => {
             // Mirror legacy updateGyroDenomReadOnly
             if (gyroFrequency === 0) {
                 gyroFrequencyDisplay.value = i18n.getMessage("configurationSpeedGyroNoGyro");
@@ -510,7 +488,7 @@ export default defineComponent({
             // Mirror legacy logic
             const pidBaseFreq = fcStore.config.sampleRateHz / 1000;
             const MAX_DENOM = 8;
-            const options = [];
+            const options: { value: number; label: string }[] = [];
 
             for (let denom = 1; denom <= MAX_DENOM; denom++) {
                 let text;
@@ -554,38 +532,21 @@ export default defineComponent({
                     fcStore.armingConfig.auto_disarm_delay = armingConfig.auto_disarm_delay;
                 }
 
-                // Send MSP commands
-                await MSP.promise(MSPCodes.MSP_SET_FEATURE_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_FEATURE_CONFIG));
-
-                if (fcStore.beepers) {
-                    await MSP.promise(MSPCodes.MSP_SET_BEEPER_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_BEEPER_CONFIG));
-                }
-
-                await MSP.promise(MSPCodes.MSP_SET_ARMING_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_ARMING_CONFIG));
-
-                if (semver.lt(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                    await MSP.promise(MSPCodes.MSP_SET_NAME, mspHelper.crunch(MSPCodes.MSP_SET_NAME));
-                } else {
-                    await MSP.promise(
-                        MSPCodes.MSP2_SET_TEXT,
-                        mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSPCodes.CRAFT_NAME),
-                    );
-                    await MSP.promise(
-                        MSPCodes.MSP2_SET_TEXT,
-                        mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSPCodes.PILOT_NAME),
-                    );
-                }
-
-                await MSP.promise(MSPCodes.MSP_SET_RX_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_RX_CONFIG));
-                await MSP.promise(MSPCodes.MSP_SET_ADVANCED_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_ADVANCED_CONFIG));
+                await sendConfigurationData();
 
                 gui_log(i18n.getMessage("configurationSaved"));
 
-                // Save to EEPROM and Reboot
-                await saveAndReboot();
+                // Error-aware persist: a timeout rejects here instead of leaving the save pending.
+                // Same settle delay that writeConfiguration() gives the writes before the EEPROM write.
+                await new Promise((resolve) => setTimeout(resolve, 100));
+                await saveToEeprom();
+                tabSwitchCleanup(() => {
+                    reboot();
+                });
 
                 markClean(savedSnapshot);
             });
+        registerTabSave(() => saveConfig());
 
         onMounted(() => {
             loadConfig();
@@ -614,6 +575,7 @@ export default defineComponent({
             disableAllBeepers,
             isDshotConditionEnabled,
             toggleDshotCondition,
+            configurationDynamicSearchId,
             armingConfig,
             showGyroCalOnFirstArm,
             showAutoDisarmDelay,

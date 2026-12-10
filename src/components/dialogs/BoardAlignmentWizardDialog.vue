@@ -178,33 +178,42 @@
     </dialog>
 </template>
 
-<script setup>
-import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick } from "vue";
+<script setup lang="ts">
+import { ref, reactive, computed, onMounted, onUnmounted, watch, nextTick, type PropType } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
-import MSP from "@/js/msp";
-import MSPCodes from "@/js/msp/MSPCodes";
 import Model from "@/js/model";
 import { i18n } from "@/js/localization";
 import { have_sensor } from "@/js/sensor_helpers";
 import { bit_check } from "@/js/bit";
 import { detectBoardAlignment, meanVec3, tiltAngleDeg, matrixToEuler } from "@/js/utils/boardAlignment";
 import { eulerToMatrix } from "@/js/utils/magAlignment";
+import { useBoardAlignmentPolling } from "@/composables/sensors/useBoardAlignmentPolling";
 
 const ACC_NEEDS_CALIBRATION_BIT = 0;
 
+/** Board alignment in degrees, yaw in Betaflight's CW-positive convention. */
+interface Alignment {
+    roll: number;
+    pitch: number;
+    yaw: number;
+}
+
+type Vec = number[];
+type Mat3 = number[][];
+
 const props = defineProps({
     currentAlignment: {
-        type: Object,
+        type: Object as PropType<Alignment>,
         required: true,
     },
 });
 
-const emit = defineEmits(["apply", "close"]);
+const emit = defineEmits<{ apply: [alignment: Alignment]; close: [] }>();
 
 const fcStore = useFlightControllerStore();
-const dialogRef = ref(null);
-const modelWrapper = ref(null);
-const modelCanvas = ref(null);
+const dialogRef = ref<HTMLDialogElement | null>(null);
+const modelWrapper = ref<HTMLElement | null>(null);
+const modelCanvas = ref<HTMLCanvasElement | null>(null);
 
 // --- Constants ---
 const POLL_MS = 50;
@@ -245,10 +254,17 @@ const COLLECTING_PHASES = new Set([
     "await_level_3",
 ]);
 
-const CONFIRMED_PHASES = new Set(["confirmed_flat", "confirmed_pitch", "confirmed_roll", "confirmed_yaw"]);
+type ConfirmedPhase = "confirmed_flat" | "confirmed_pitch" | "confirmed_roll" | "confirmed_yaw";
+type LevelPhase = "await_level_1" | "await_level_2" | "await_level_3";
+
+const CONFIRMED_PHASES = new Set<string>(["confirmed_flat", "confirmed_pitch", "confirmed_roll", "confirmed_yaw"]);
+
+function isConfirmed(phaseName: string): phaseName is ConfirmedPhase {
+    return CONFIRMED_PHASES.has(phaseName);
+}
 
 // Maps each confirmed phase → the next collecting phase (or '__compute__').
-const CONFIRMED_NEXT = {
+const CONFIRMED_NEXT: Record<ConfirmedPhase, string> = {
     confirmed_flat: "await_pitch",
     confirmed_pitch: "await_roll",
     confirmed_roll: "await_yaw",
@@ -256,7 +272,7 @@ const CONFIRMED_NEXT = {
 };
 
 // Maps each return-to-level phase → the gesture it confirms once level is regained.
-const LEVEL_NEXT = {
+const LEVEL_NEXT: Record<LevelPhase, ConfirmedPhase> = {
     await_level_1: "confirmed_pitch",
     await_level_2: "confirmed_roll",
     await_level_3: "confirmed_yaw",
@@ -276,7 +292,7 @@ const errorMessage = ref("");
 const detected = reactive({ roll: 0, pitch: 0, yaw: 0 });
 const confidence = ref("high");
 
-const i18nMessage = (key) => i18n.getMessage(key);
+const i18nMessage = (key: string) => i18n.getMessage(key);
 const yawResetLabel = computed(() => i18n.getMessage("initialSetupButtonResetZaxisValue", [yawFix.value.toFixed(1)]));
 
 const hasAccSensor = computed(() => {
@@ -302,7 +318,7 @@ const isConfirmedPhase = computed(() => CONFIRMED_PHASES.has(phase.value));
 const showTimeline = computed(() => isCollectingPhase.value || isConfirmedPhase.value);
 
 // Visual state of each timeline step: 'pending' | 'active' | 'confirmed' | 'done'.
-const PHASE_STEP_STATES = {
+const PHASE_STEP_STATES: Record<string, string[] | undefined> = {
     await_flat: ["active", "pending", "pending", "pending"],
     confirmed_flat: ["confirmed", "pending", "pending", "pending"],
     await_pitch: ["done", "active", "pending", "pending"],
@@ -347,13 +363,16 @@ const phaseHintText = computed(() => {
 const phaseDetail = ref("");
 
 // --- Sample buffers ---
-let accelBuf = []; // rolling buffer of recent accel vectors
-let gyroBuf = []; // rolling buffer of recent gyro vectors
-let pollTimer = null;
-let isPolling = false;
+let accelBuf: Vec[] = []; // rolling buffer of recent accel vectors
 
 // Captured pose averages
-const captured = {
+const captured: {
+    flatAccel: Vec | null;
+    pitchAccel: Vec | null;
+    rollAccel: Vec | null;
+    upAxis: Vec | null;
+    yawIntegralDeg: number;
+} = {
     flatAccel: null,
     pitchAccel: null,
     rollAccel: null,
@@ -362,11 +381,11 @@ const captured = {
 };
 
 // --- Model & animation ---
-let modelInstance = null;
-let animationFrameId = null;
+let modelInstance: Model | null = null;
+let animationFrameId: number | null = null;
 let animationStartTime = 0;
-let boundResize = null;
-let confirmTimer = null;
+let boundResize: (() => void) | null = null;
+let confirmTimer: ReturnType<typeof setTimeout> | null = null;
 
 function initModel() {
     if (!modelWrapper.value || !modelCanvas.value) {
@@ -399,7 +418,7 @@ function disposeModel() {
 // the user, which matches the physical setup the wizard expects.
 const MODEL_BASE_YAW_RAD = 0;
 
-function setModelRotation(rollDeg, pitchDeg, yawDeg) {
+function setModelRotation(rollDeg: number, pitchDeg: number, yawDeg: number) {
     if (!modelInstance) return;
     const x = pitchDeg * -DEG_TO_RAD;
     const y = yawDeg * DEG_TO_RAD + MODEL_BASE_YAW_RAD;
@@ -411,7 +430,7 @@ function setModelRotation(rollDeg, pitchDeg, yawDeg) {
  * Tilt the modelWrapper to give a top-down view of the drone. rotateTo() does not
  * touch wrapper.rotation.x, so setting it here persists across the yaw animation.
  */
-function setTopDownView(enabled) {
+function setTopDownView(enabled: boolean) {
     if (!modelInstance?.modelWrapper) return;
     modelInstance.modelWrapper.rotation.x = enabled ? Math.PI / 2 : 0;
 }
@@ -467,7 +486,7 @@ function startPhaseAnimation() {
 // Correction matrix pre-computed when entering the test phase:
 // R_new · R_old^T — transforms the old-alignment attitude into what the FC
 // would report with the new alignment applied.
-let testCorrectionMatrix = null;
+let testCorrectionMatrix: Mat3 | null = null;
 
 // Yaw reference offset so the model starts at a neutral heading in the test phase.
 const yawFix = ref(0);
@@ -511,31 +530,15 @@ function startLiveAttitudeRender() {
 
 // --- Polling ---
 
-function startPolling() {
-    if (isPolling) return;
-    isPolling = true;
-    pollLoop();
-}
-
-function stopPolling() {
-    isPolling = false;
-    if (pollTimer !== null) {
-        clearTimeout(pollTimer);
-        pollTimer = null;
-    }
-}
-
-function pollLoop() {
-    if (!isPolling) return;
-    MSP.send_message(MSPCodes.MSP_RAW_IMU, false, false, () => {
-        if (!isPolling) return;
-        onImuSample();
-        pollTimer = setTimeout(pollLoop, POLL_MS);
-    });
-}
+const {
+    startImuPolling: startPolling,
+    stopImuPolling: stopPolling,
+    startAttitudePolling,
+    stopAttitudePolling,
+} = useBoardAlignmentPolling(POLL_MS, onImuSample);
 
 // Rolling tilt history (one number per IMU sample) used for accel-direction stability.
-let tiltHistory = [];
+let tiltHistory: number[] = [];
 let phaseEnteredAt = 0;
 
 function onImuSample() {
@@ -547,15 +550,15 @@ function onImuSample() {
     const gyro = [fcStore.sensorData.gyroscope[0], fcStore.sensorData.gyroscope[1], fcStore.sensorData.gyroscope[2]];
 
     accelBuf.push(accel);
-    gyroBuf.push(gyro);
     if (accelBuf.length > SAMPLE_BUFFER_LEN) {
         accelBuf.shift();
-        gyroBuf.shift();
     }
 
     if (accelBuf.length < SAMPLE_BUFFER_LEN) return;
 
     const meanAccel = meanVec3(accelBuf);
+    // null only for an empty buffer, which the length check above rules out.
+    if (!meanAccel) return;
     const gyroMag = Math.hypot(gyro[0], gyro[1], gyro[2]);
     const dwellMs = Date.now() - phaseEnteredAt;
 
@@ -573,7 +576,7 @@ function onImuSample() {
         case "await_level_1":
         case "await_level_2":
         case "await_level_3":
-            handleLevel(meanAccel, dwellMs);
+            handleLevel(meanAccel, dwellMs, phase.value);
             break;
         case "await_roll":
             handleTilt(meanAccel, dwellMs, "roll");
@@ -586,7 +589,7 @@ function onImuSample() {
     }
 }
 
-function handleFlat(meanAccel, gyroMag, dwellMs) {
+function handleFlat(meanAccel: Vec, gyroMag: number, dwellMs: number) {
     // Require BOTH: very low gyro AND accel direction drifting < FLAT_DRIFT_DEG over
     // the rolling buffer. Both must hold continuously for FLAT_HOLD_MS — which also
     // gives the user time to read the instruction before the wizard auto-advances.
@@ -626,7 +629,7 @@ function handleFlat(meanAccel, gyroMag, dwellMs) {
     }
 }
 
-function handleTilt(meanAccel, dwellMs, kind) {
+function handleTilt(meanAccel: Vec, dwellMs: number, kind: "pitch" | "roll") {
     if (!captured.upAxis) return;
 
     const tilt = tiltAngleDeg(meanAccel, captured.upAxis);
@@ -664,7 +667,7 @@ function handleTilt(meanAccel, dwellMs, kind) {
     }
 }
 
-function handleLevel(meanAccel, dwellMs) {
+function handleLevel(meanAccel: Vec, dwellMs: number, levelPhase: LevelPhase) {
     if (!captured.upAxis) return;
 
     const tilt = tiltAngleDeg(meanAccel, captured.upAxis);
@@ -683,7 +686,7 @@ function handleLevel(meanAccel, dwellMs) {
     if (dwellMs < LEVEL_HOLD_MS) return;
 
     // Confirm the preceding gesture before advancing.
-    const next = LEVEL_NEXT[phase.value];
+    const next = LEVEL_NEXT[levelPhase];
     if (next === "confirmed_yaw") {
         // Last gesture — no more IMU samples are needed after this.
         stopPolling();
@@ -707,12 +710,14 @@ function handleYaw() {
  * if fewer than 2 valid samples remain, returns 0 so the gravity-magnitude guard in
  * handleFlat catches the bad-data case instead.
  */
-function accelDriftDeg(buf) {
+function accelDriftDeg(buf: Vec[]) {
     if (buf.length < 2) return 0;
     const valid = buf.filter((s) => Math.hypot(s[0], s[1], s[2]) > 0.01);
     if (valid.length < 2) return 0;
     const dirs = valid.map(normalize);
-    const mean = normalize(meanVec3(dirs));
+    const meanDir = meanVec3(dirs);
+    if (!meanDir) return 0;
+    const mean = normalize(meanDir);
     if (Math.hypot(mean[0], mean[1], mean[2]) < 0.5) return 0;
     let maxAngle = 0;
     for (const d of dirs) {
@@ -725,16 +730,15 @@ function accelDriftDeg(buf) {
 // --- Stability tracking ---
 let flatStableSince = 0;
 
-function advanceTo(nextPhase) {
+function advanceTo(nextPhase: string) {
     accelBuf = [];
-    gyroBuf = [];
     tiltHistory = [];
     flatStableSince = 0;
     phaseEnteredAt = Date.now();
     phaseDetail.value = "";
     phase.value = nextPhase;
 
-    if (CONFIRMED_PHASES.has(nextPhase)) {
+    if (isConfirmed(nextPhase)) {
         // Freeze the model at its current position (don't snap to a new pose — the model
         // is already at level after the return-to-level phase, which is the natural state
         // to show during the confirmation flash).
@@ -765,7 +769,7 @@ function runComputation() {
             yawIntegral: captured.yawIntegralDeg,
             currentAlignment: props.currentAlignment,
         });
-        if (result.error) {
+        if (result.error !== undefined) {
             errorMessage.value = i18nMessage(`boardAlignmentWizard-Error-${result.error}`) || result.error;
             phase.value = "error";
             return;
@@ -823,28 +827,6 @@ function enterTestPhase() {
     startLiveAttitudeRender();
 }
 
-let attitudePollTimer = null;
-let attitudePolling = false;
-function startAttitudePolling() {
-    if (attitudePolling) return;
-    attitudePolling = true;
-    const loop = () => {
-        if (!attitudePolling) return;
-        MSP.send_message(MSPCodes.MSP_ATTITUDE, false, false, () => {
-            if (!attitudePolling) return;
-            attitudePollTimer = setTimeout(loop, POLL_MS);
-        });
-    };
-    loop();
-}
-function stopAttitudePolling() {
-    attitudePolling = false;
-    if (attitudePollTimer !== null) {
-        clearTimeout(attitudePollTimer);
-        attitudePollTimer = null;
-    }
-}
-
 function onApply() {
     cleanup();
     emit("apply", { roll: detected.roll, pitch: detected.pitch, yaw: detected.yaw });
@@ -880,7 +862,6 @@ function resetCaptured() {
     captured.upAxis = null;
     captured.yawIntegralDeg = 0;
     accelBuf = [];
-    gyroBuf = [];
     tiltHistory = [];
     flatStableSince = 0;
     phaseEnteredAt = 0;
@@ -908,21 +889,21 @@ function closeDialog() {
 }
 
 // --- Helpers ---
-function dot(a, b) {
+function dot(a: Vec, b: Vec) {
     return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
-function normalize(v) {
+function normalize(v: Vec): Vec {
     const m = Math.hypot(v[0], v[1], v[2]);
     return m > 1e-9 ? [v[0] / m, v[1] / m, v[2] / m] : [0, 0, 0];
 }
-function mat3Transpose(m) {
+function mat3Transpose(m: Mat3): Mat3 {
     return [
         [m[0][0], m[1][0], m[2][0]],
         [m[0][1], m[1][1], m[2][1]],
         [m[0][2], m[1][2], m[2][2]],
     ];
 }
-function mat3Mul(a, b) {
+function mat3Mul(a: Mat3, b: Mat3): Mat3 {
     const r = [
         [0, 0, 0],
         [0, 0, 0],
@@ -975,239 +956,7 @@ watch(phase, (newPhase) => {
 defineExpose({ show, close });
 </script>
 
-<style scoped>
-.boardAlignmentWizard-dialog {
-    width: 90%;
-    max-width: 760px;
-    border: 2px solid var(--surface-600);
-    border-radius: 4px;
-    background-color: var(--surface-100);
-    color: var(--text);
-    padding: 0;
-    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
-    font-size: 14px;
-    line-height: 1.5;
-}
-
-.boardAlignmentWizard-dialog p {
-    font-size: 14px;
-    line-height: 1.5;
-    margin: 0;
-}
-
-.boardAlignmentWizard-dialog h4 {
-    font-size: 16px;
-    font-weight: 600;
-    margin: 0 0 4px 0;
-}
-
-.boardAlignmentWizard-dialog::backdrop {
-    background-color: rgba(0, 0, 0, 0.85);
-    backdrop-filter: blur(4px);
-}
-
-.wizard-container {
-    display: flex;
-    flex-direction: column;
-}
-
-.wizard-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 12px 16px;
-    border-bottom: 1px solid var(--surface-300);
-}
-
-.wizard-header h3 {
-    margin: 0;
-    font-size: 18px;
-    font-weight: 600;
-}
-
-.wizard-close {
-    background: none;
-    border: none;
-    font-size: 24px;
-    line-height: 1;
-    cursor: pointer;
-    color: var(--text);
-    padding: 0 6px;
-}
-
-.wizard-body {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
-    gap: 16px;
-    padding: 16px;
-}
-
-.wizard-instructions {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
-}
-
-.wizard-steps {
-    margin: 6px 0 6px 18px;
-    padding: 0;
-    line-height: 1.6;
-    font-size: 14px;
-}
-
-.wizard-substep {
-    font-size: 13px;
-    color: var(--text-secondary, var(--text));
-    opacity: 0.75;
-    margin: 0;
-}
-
-.wizard-detail {
-    font-size: 13px;
-    color: var(--text);
-    opacity: 0.85;
-}
-
-.wizard-warning {
-    background: var(--warning-500-15, rgba(255, 187, 0, 0.15));
-    border-inline-start: 3px solid var(--warning-500, #f0b400);
-    padding: 8px 12px;
-    font-size: 13px;
-    border-radius: 2px;
-}
-
-.wizard-result-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 14px;
-    margin-top: 8px;
-}
-
-.wizard-result-table th,
-.wizard-result-table td {
-    padding: 4px 8px;
-    text-align: center;
-    border: 1px solid var(--surface-300);
-}
-
-.wizard-result-table th:first-child,
-.wizard-result-table td:first-child {
-    text-align: start;
-}
-
-.wizard-result-detected td {
-    font-weight: 600;
-    background: var(--surface-200);
-}
-
-.wizard-buttons {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    margin-top: auto;
-    padding-top: 12px;
-}
-
-.regular-button {
-    padding: 8px 16px;
-    font-size: 14px;
-    cursor: pointer;
-}
-
-.regular-button.primary {
-    font-weight: 600;
-}
-
-.regular-button:disabled {
-    opacity: 0.45;
-    cursor: not-allowed;
-}
-
-/* ---- Step timeline ---- */
-.wizard-timeline {
-    display: flex;
-    align-items: flex-start;
-    margin-bottom: 10px;
-}
-
-.wizard-timeline-step {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    flex: 1;
-    position: relative;
-}
-
-/* Connector line between steps */
-.wizard-timeline-step:not(:first-child)::before {
-    content: "";
-    position: absolute;
-    inset-inline-start: -50%;
-    inset-inline-end: 50%;
-    top: 11px;
-    height: 2px;
-    background: var(--surface-300);
-    z-index: 0;
-}
-
-.wizard-timeline-step.done:not(:first-child)::before,
-.wizard-timeline-step.confirmed:not(:first-child)::before,
-.wizard-timeline-step.active:not(:first-child)::before {
-    background: var(--primary-500);
-}
-
-.step-node {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 11px;
-    font-weight: 700;
-    border: 2px solid var(--surface-400);
-    background: var(--surface-100);
-    color: var(--surface-500);
-    position: relative;
-    z-index: 1;
-    transition:
-        background 0.2s,
-        border-color 0.2s;
-}
-
-.wizard-timeline-step.active .step-node {
-    border-color: var(--primary-500);
-    background: var(--primary-500);
-    color: #fff;
-}
-
-.wizard-timeline-step.confirmed .step-node {
-    border-color: #22c55e;
-    background: #22c55e;
-    color: #fff;
-    animation: pulse-confirm 0.4s ease-out;
-}
-
-.wizard-timeline-step.done .step-node {
-    border-color: #22c55e;
-    background: #22c55e;
-    color: #fff;
-}
-
-.step-label {
-    font-size: 10px;
-    margin-top: 3px;
-    color: var(--surface-500);
-    text-align: center;
-}
-
-.wizard-timeline-step.active .step-label,
-.wizard-timeline-step.confirmed .step-label,
-.wizard-timeline-step.done .step-label {
-    color: var(--text);
-    font-weight: 600;
-}
-
+<style lang="less">
 @keyframes pulse-confirm {
     0% {
         transform: scale(1);
@@ -1222,65 +971,297 @@ defineExpose({ show, close });
     }
 }
 
-/* ---- Confirmed-phase flash ---- */
-.wizard-confirmed-badge {
-    display: inline-block;
-    margin-top: 6px;
-    padding: 2px 10px;
-    background: #22c55e22;
-    border: 1px solid #22c55e;
-    border-radius: 99px;
-    font-size: 12px;
-    font-weight: 600;
-    color: #16a34a;
-}
-
-.wizard-model {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.wizard-model-canvas-wrapper {
-    width: 100%;
-    height: 260px;
-    position: relative;
+.boardAlignmentWizard-dialog {
+    width: 90%;
+    max-width: 760px;
+    border: 2px solid var(--surface-600);
     border-radius: 4px;
-    overflow: hidden;
-}
+    background-color: var(--surface-100);
+    color: var(--text);
+    padding: 0;
+    box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
+    font-size: 14px;
+    line-height: 1.5;
 
-.wizard-model-canvas-wrapper canvas {
-    width: 100% !important;
-    height: 100% !important;
-    display: block;
-}
+    & p {
+        font-size: 14px;
+        line-height: 1.5;
+        margin: 0;
+    }
 
-.attitude-overlay {
-    position: absolute;
-    top: 0.5rem;
-    inset-inline-start: 0.5rem;
-    font-size: 0.75rem;
-    color: var(--surface-950);
-    pointer-events: none;
+    & h4 {
+        font-size: 16px;
+        font-weight: 600;
+        margin: 0 0 4px 0;
+    }
 
-    dl {
+    &::backdrop {
+        background-color: rgba(0, 0, 0, 0.85);
+        backdrop-filter: blur(4px);
+    }
+
+    .wizard-container {
+        display: flex;
+        flex-direction: column;
+    }
+
+    .wizard-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        border-bottom: 1px solid var(--surface-300);
+    }
+
+    .wizard-header h3 {
+        margin: 0;
+        font-size: 18px;
+        font-weight: 600;
+    }
+
+    .wizard-close {
+        background: none;
+        border: none;
+        font-size: 24px;
+        line-height: 1;
+        cursor: pointer;
+        color: var(--text);
+        padding: 0 6px;
+    }
+
+    .wizard-body {
         display: grid;
-        grid-template-columns: auto auto;
-        gap: 0 0.4rem;
+        grid-template-columns: 1fr 1fr;
+        gap: 16px;
+        padding: 16px;
+    }
+
+    .wizard-instructions {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+    }
+
+    .wizard-steps {
+        margin: 6px 0 6px 18px;
+        padding: 0;
+        line-height: 1.6;
+        font-size: 14px;
+    }
+
+    .wizard-substep {
+        font-size: 13px;
+        color: var(--text-secondary, var(--text));
+        opacity: 0.75;
         margin: 0;
     }
 
-    dd {
-        white-space: pre;
-        margin: 0;
-        font-variant-numeric: tabular-nums;
+    .wizard-detail {
+        font-size: 13px;
+        color: var(--text);
+        opacity: 0.85;
     }
-}
 
-.yaw-reset-btn {
-    position: absolute;
-    top: 0.5rem;
-    inset-inline-end: 0.5rem;
-    z-index: 10;
+    .wizard-warning {
+        background: var(--warning-500-15, rgba(255, 187, 0, 0.15));
+        border-inline-start: 3px solid var(--warning-500);
+        padding: 8px 12px;
+        font-size: 13px;
+        border-radius: 2px;
+    }
+
+    .wizard-result-table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 14px;
+        margin-top: 8px;
+    }
+
+    .wizard-result-table th,
+    .wizard-result-table td {
+        padding: 4px 8px;
+        text-align: center;
+        border: 1px solid var(--surface-300);
+    }
+
+    .wizard-result-table th:first-child,
+    .wizard-result-table td:first-child {
+        text-align: start;
+    }
+
+    .wizard-result-detected td {
+        font-weight: 600;
+        background: var(--surface-200);
+    }
+
+    .wizard-buttons {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: auto;
+        padding-top: 12px;
+    }
+
+    .regular-button {
+        padding: 8px 16px;
+        font-size: 14px;
+        cursor: pointer;
+    }
+
+    .regular-button.primary {
+        font-weight: 600;
+    }
+
+    .regular-button:disabled {
+        opacity: 0.45;
+        cursor: not-allowed;
+    }
+
+    /* ---- Step timeline ---- */
+    .wizard-timeline {
+        display: flex;
+        align-items: flex-start;
+        margin-bottom: 10px;
+    }
+
+    .wizard-timeline-step {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        flex: 1;
+        position: relative;
+    }
+
+    /* Connector line between steps */
+    .wizard-timeline-step:not(:first-child)::before {
+        content: "";
+        position: absolute;
+        inset-inline-start: -50%;
+        inset-inline-end: 50%;
+        top: 11px;
+        height: 2px;
+        background: var(--surface-300);
+        z-index: 0;
+    }
+
+    .wizard-timeline-step.done:not(:first-child)::before,
+    .wizard-timeline-step.confirmed:not(:first-child)::before,
+    .wizard-timeline-step.active:not(:first-child)::before {
+        background: var(--primary-500);
+    }
+
+    .step-node {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 11px;
+        font-weight: 700;
+        border: 2px solid var(--surface-400);
+        background: var(--surface-100);
+        color: var(--surface-500);
+        position: relative;
+        z-index: 1;
+        transition:
+            background 0.2s,
+            border-color 0.2s;
+    }
+
+    .wizard-timeline-step.active .step-node {
+        border-color: var(--primary-500);
+        background: var(--primary-500);
+        color: black;
+    }
+
+    .wizard-timeline-step.confirmed .step-node {
+        border-color: var(--success-500);
+        background: var(--success-500);
+        color: black;
+        animation: pulse-confirm 0.4s ease-out;
+    }
+
+    .wizard-timeline-step.done .step-node {
+        border-color: var(--success-500);
+        background: var(--success-500);
+        color: black;
+    }
+
+    .step-label {
+        font-size: 10px;
+        margin-top: 3px;
+        color: var(--surface-500);
+        text-align: center;
+    }
+
+    .wizard-timeline-step.active .step-label,
+    .wizard-timeline-step.confirmed .step-label,
+    .wizard-timeline-step.done .step-label {
+        color: var(--text);
+        font-weight: 600;
+    }
+
+    /* ---- Confirmed-phase flash ---- */
+    .wizard-confirmed-badge {
+        display: inline-block;
+        margin-top: 6px;
+        padding: 2px 10px;
+        background: var(--success-transparent-1);
+        border: 1px solid var(--success-500);
+        border-radius: 99px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--success-700);
+    }
+
+    .wizard-model {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+
+    .wizard-model-canvas-wrapper {
+        width: 100%;
+        height: 260px;
+        position: relative;
+        border-radius: 4px;
+        overflow: hidden;
+    }
+
+    .wizard-model-canvas-wrapper canvas {
+        width: 100% !important;
+        height: 100% !important;
+        display: block;
+    }
+
+    .attitude-overlay {
+        position: absolute;
+        top: 0.5rem;
+        inset-inline-start: 0.5rem;
+        font-size: 0.75rem;
+        color: var(--surface-950);
+        pointer-events: none;
+
+        dl {
+            display: grid;
+            grid-template-columns: auto auto;
+            gap: 0 0.4rem;
+            margin: 0;
+        }
+
+        dd {
+            white-space: pre;
+            margin: 0;
+            font-variant-numeric: tabular-nums;
+        }
+    }
+
+    .yaw-reset-btn {
+        position: absolute;
+        top: 0.5rem;
+        inset-inline-end: 0.5rem;
+        z-index: 10;
+    }
 }
 </style>

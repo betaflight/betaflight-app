@@ -1,5 +1,5 @@
 <template>
-    <UModal v-model:open="open" :title="title">
+    <UModal v-model:open="open" :title="title" class="connect-options-dialog">
         <template #body>
             <div class="connect-options">
                 <p class="connect-options__help">
@@ -97,16 +97,10 @@
     </UModal>
 </template>
 
-<script>
+<script lang="ts">
 import { computed, defineComponent, ref, watch } from "vue";
 import { i18n } from "../../js/localization";
-import { useConnectionBookmarksStore } from "../../stores/connectionBookmarks";
-
-/**
- * @typedef {object} ConnectionBookmark
- * @property {string} name - the label shown in the list and the connect menu
- * @property {string} url - the manual target, e.g. "tcp://192.168.4.1:5761"
- */
+import { useConnectionBookmarksStore, type ConnectionBookmark } from "../../stores/connectionBookmarks";
 
 const FIRMWARE_VERSIONS = [
     { value: "1.48.0", label: "MSP: 1.48 | Firmware: 2026.06.*" },
@@ -180,17 +174,13 @@ export default defineComponent({
             bookmarksStore.save(portOverride.value, bookmarkName.value);
         }
 
-        /**
-         * @param {ConnectionBookmark} bookmark - the row the user picked
-         */
-        function applyBookmark(bookmark) {
+        /** @param bookmark the row the user picked */
+        function applyBookmark(bookmark: ConnectionBookmark) {
             portOverride.value = bookmark.url;
         }
 
-        /**
-         * @param {ConnectionBookmark} bookmark - the row the user dropped
-         */
-        function removeBookmark(bookmark) {
+        /** @param bookmark the row the user dropped */
+        function removeBookmark(bookmark: ConnectionBookmark) {
             bookmarksStore.remove(bookmark.url);
         }
 
@@ -231,36 +221,38 @@ export default defineComponent({
 });
 </script>
 
-<style scoped>
-.connect-options {
-    display: flex;
-    flex-direction: column;
-    gap: 1rem;
-    min-width: min(26rem, 80vw);
-}
+<style lang="less">
+.connect-options-dialog {
+    .connect-options {
+        display: flex;
+        flex-direction: column;
+        gap: 1rem;
+        min-width: min(26rem, 80vw);
+    }
 
-.connect-options__help {
-    margin: 0;
-    color: var(--text);
-    opacity: 0.8;
-    font-size: 0.875rem;
-}
+    .connect-options__help {
+        margin: 0;
+        color: var(--text);
+        opacity: 0.8;
+        font-size: 0.875rem;
+    }
 
-.connect-options__field {
-    display: flex;
-    flex-direction: column;
-    gap: 0.375rem;
-}
+    .connect-options__field {
+        display: flex;
+        flex-direction: column;
+        gap: 0.375rem;
+    }
 
-.connect-options__field > span,
-.connect-options__field > label {
-    font-size: 0.875rem;
-    color: var(--text);
-}
+    .connect-options__field > span,
+    .connect-options__field > label {
+        font-size: 0.875rem;
+        color: var(--text);
+    }
 
-.connect-options__actions {
-    display: flex;
-    justify-content: flex-end;
-    gap: 0.5rem;
+    .connect-options__actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+    }
 }
 </style>

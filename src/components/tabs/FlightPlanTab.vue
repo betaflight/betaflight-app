@@ -4,7 +4,7 @@
             <!-- Title and Documentation -->
             <div class="cf_column">
                 <div class="tab_title" v-html="$t('tabFlightPlan')"></div>
-                <WikiButton docUrl="flight-plan" />
+                <WikiButton docUrl="flight_plan" />
             </div>
 
             <div class="flex flex-col gap-[25px]">
@@ -55,27 +55,27 @@
         </Dialog>
 
         <!-- Bottom toolbar -->
-        <div class="content_toolbar toolbar_fixed_bottom flex items-center gap-2">
-            <UButton variant="soft" color="error" size="xs" @click="handleClear">
+        <div class="content_toolbar toolbar_fixed_bottom">
+            <UButton variant="soft" color="error" :disabled="isSaving" @click="handleClear">
                 {{ $t("flightPlanClear") }}
             </UButton>
             <UButton
                 variant="soft"
-                :disabled="!canUseFC"
+                :disabled="!canUseFC || isSaving"
                 :title="$t('flightPlanLoadFromFC')"
-                size="xs"
                 @click="handleLoad"
             >
                 {{ $t("flightPlanLoad") }}
             </UButton>
-            <UButton :disabled="!canUseFC" :title="$t('flightPlanSaveToFC')" size="xs" @click="handleSave">
+            <UButton :disabled="!canUseFC" :loading="isSaving" :title="$t('flightPlanSaveToFC')" @click="handleSave">
                 {{ $t("save") }}
             </UButton>
         </div>
     </BaseTab>
 </template>
 
-<script setup>
+<script setup lang="ts">
+import { useSaving } from "@/composables/useSaving";
 import { ref, computed, onMounted } from "vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
@@ -87,9 +87,10 @@ import ElevationProfile from "./FlightPlan/ElevationProfile.vue";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useConnectionStore } from "@/stores/connection";
 import { useBuildOptions } from "@/composables/useBuildOptions";
-import GUI from "@/js/gui";
 import { gui_log } from "@/js/gui_log";
 import { i18n } from "@/js/localization";
+
+const { isSaving, runSave } = useSaving();
 
 const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();
 const connectionStore = useConnectionStore();
@@ -111,15 +112,13 @@ onMounted(async () => {
             showLoadPromptDialog.value = true;
         }
     }
-
-    GUI.content_ready();
 });
 
 const handleSave = async () => {
     if (!canUseFC.value) {
         return;
     }
-    await saveToFC();
+    await runSave(saveToFC);
 };
 
 const handleLoad = async () => {
@@ -155,11 +154,3 @@ const declineLoadFromFC = () => {
     showLoadPromptDialog.value = false;
 };
 </script>
-
-<style scoped>
-/* Bottom toolbar (CRITICAL: must be exactly 2rem) */
-.content_toolbar.toolbar_fixed_bottom {
-    position: fixed;
-    bottom: 2rem;
-}
-</style>

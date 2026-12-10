@@ -12,15 +12,14 @@
                 'blackbox-unsupported': blackboxSupport === 'no',
                 'msc-supported': mscSupported,
                 'msc-not-ready': !mscReady,
-                'sdcard-error': sdcardState === MSP.SDCARD_STATE_FATAL,
-                'sdcard-initializing':
-                    sdcardState === MSP.SDCARD_STATE_CARD_INIT || sdcardState === MSP.SDCARD_STATE_FS_INIT,
-                'sdcard-ready': sdcardState === MSP.SDCARD_STATE_READY,
+                'sdcard-error': sdcardState === SdcardState.FATAL,
+                'sdcard-initializing': sdcardState === SdcardState.CARD_INIT || sdcardState === SdcardState.FS_INIT,
+                'sdcard-ready': sdcardState === SdcardState.READY,
             }"
         >
             <div class="content_wrapper">
                 <div class="tab_title">{{ $t("tabOnboardLogging") }}</div>
-                <WikiButton docUrl="logging" />
+                <WikiButton docUrl="onboard_logging" />
 
                 <div class="require-blackbox-unsupported note">
                     <p>{{ $t("blackboxNotSupported") }}</p>
@@ -61,7 +60,8 @@
                                 :help="$t('onboardLoggingSerialBaudHelp')"
                             >
                                 <USelect
-                                    v-model="blackboxBaud"
+                                    :model-value="blackboxBaud ?? undefined"
+                                    @update:model-value="blackboxBaud = $event"
                                     :items="blackboxBaudOptions"
                                     :disabled="!blackboxPortWritable"
                                     size="xs"
@@ -295,18 +295,12 @@
         </div>
 
         <div class="content_toolbar toolbar_fixed_bottom">
-            <UButton
-                :label="$t('blackboxButtonSave')"
-                size="xs"
-                :disabled="!dirty"
-                :loading="isSaving"
-                @click="saveSettings"
-            />
+            <UButton :label="$t('saveAndReboot')" :disabled="!dirty" :loading="isSaving" @click="saveSettings" />
         </div>
     </BaseTab>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, ref, computed, onMounted, onUnmounted } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useConnectionStore } from "@/stores/connection";
@@ -315,10 +309,6 @@ import WikiButton from "../elements/WikiButton.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
 import HelpIcon from "../elements/HelpIcon.vue";
-import GUI from "../../js/gui";
-import MSP from "../../js/msp";
-import MSPCodes from "../../js/msp/MSPCodes";
-import { mspHelper } from "../../js/msp/MSPHelper";
 import { API_VERSION_1_45, API_VERSION_1_47 } from "../../js/data_storage";
 import { i18n } from "../../js/localization";
 import semver from "semver";
@@ -329,9 +319,8 @@ import FileSystem from "../../js/FileSystem";
 import { isExpertModeEnabled } from "../../js/utils/isExpertModeEnabled";
 import NotificationManager from "../../js/utils/notifications";
 import { get as getConfig } from "../../js/ConfigStorage";
-import { tracking } from "../../js/Analytics";
+import { getTracking } from "../../js/Analytics";
 import { sensorTypes } from "../../js/sensor_types";
-import { MspCancelledError } from "../../js/msp/mspErrors";
 import { bit_check, bit_set } from "../../js/bit";
 import { useDirtyState } from "../../composables/useDirtyState";
 import { useSaving } from "../../composables/useSaving";
@@ -340,11 +329,19 @@ import { useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
 import { runTabLoad } from "../../composables/useTabLoad";
 import { useDataflashErase } from "../../composables/useDataflashErase";
+import {
+    useOnboardLoggingData,
+    isMspCancelled,
+    SdcardState,
+} from "../../composables/onboardLogging/useOnboardLoggingData";
+import { useOnboardLoggingSave } from "../../composables/onboardLogging/useOnboardLoggingSave";
+import { registerTabSave } from "@/js/unsaved_changes";
+import { tabSwitchCleanup } from "@/js/tab_adapters";
 
 const BLOCK_SIZE = 4096;
 
 // Helper function for GCD calculation
-function gcd(a, b) {
+function gcd(a: number, b: number): number {
     // Convert to integers and get absolute values
     a = Math.abs(Math.floor(a));
     b = Math.abs(Math.floor(b));
@@ -364,7 +361,7 @@ function gcd(a, b) {
     return gcd(b, a % b);
 }
 
-function formatKilobytes(kilobytes) {
+function formatKilobytes(kilobytes: number) {
     if (kilobytes < 1024) {
         return `${Math.round(kilobytes)}kB`;
     }
@@ -376,7 +373,7 @@ function formatKilobytes(kilobytes) {
     return `${gigabytes.toFixed(1)}GB`;
 }
 
-function formatBytes(bytes) {
+function formatBytes(bytes: number) {
     if (bytes < 1024) {
         return `${bytes}B`;
     }
@@ -397,7 +394,15 @@ export default defineComponent({
         const connectionStore = useConnectionStore();
         const debugStore = useDebugStore();
         const { isSaving, runSave } = useSaving();
-        const { saveAndReboot } = useReboot();
+        const { reboot, saveToEeprom } = useReboot();
+        const {
+            loadOnboardLoggingData,
+            requestDataflashSummary,
+            requestSdcardSummary,
+            readDataflash,
+            rebootToMassStorage,
+        } = useOnboardLoggingData();
+        const { sendLoggingConfig } = useOnboardLoggingSave();
 
         // Refs
         const eraseOpen = ref(false);
@@ -415,7 +420,7 @@ export default defineComponent({
         const blockSize = ref(BLOCK_SIZE);
         const writeError = ref(false);
 
-        let sdcardTimer = null;
+        let sdcardTimer: ReturnType<typeof setTimeout> | null = null;
 
         // Computed
         const dataflashSupported = computed(() => fcStore.dataflash?.supported);
@@ -482,7 +487,7 @@ export default defineComponent({
         });
 
         const loggingRates = computed(() => {
-            const rates = [];
+            const rates: { value: number; label: string }[] = [];
 
             // Validate data is available before processing
             if (!fcStore.config?.sampleRateHz || !fcStore.pidAdvancedConfig?.pid_process_denom) {
@@ -563,15 +568,15 @@ export default defineComponent({
 
         const sdcardStatusText = computed(() => {
             switch (sdcardState.value) {
-                case MSP.SDCARD_STATE_NOT_PRESENT:
+                case SdcardState.NOT_PRESENT:
                     return i18n.getMessage("sdcardStatusNoCard");
-                case MSP.SDCARD_STATE_FATAL:
+                case SdcardState.FATAL:
                     return i18n.getMessage("sdcardStatusReboot");
-                case MSP.SDCARD_STATE_READY:
+                case SdcardState.READY:
                     return i18n.getMessage("sdcardStatusReady");
-                case MSP.SDCARD_STATE_CARD_INIT:
+                case SdcardState.CARD_INIT:
                     return i18n.getMessage("sdcardStatusStarting");
-                case MSP.SDCARD_STATE_FS_INIT:
+                case SdcardState.FS_INIT:
                     return i18n.getMessage("sdcardStatusFileSystem");
                 default:
                     return i18n.getMessage("sdcardStatusUnknown", [sdcardState.value]);
@@ -579,7 +584,7 @@ export default defineComponent({
         });
 
         const mscReady = computed(() => {
-            return dataflashPresent.value || sdcardState.value === MSP.SDCARD_STATE_READY;
+            return dataflashPresent.value || sdcardState.value === SdcardState.READY;
         });
 
         const mscSupported = computed(() => {
@@ -631,23 +636,24 @@ export default defineComponent({
             },
         });
 
-        function updateDebugField(index, value) {
+        function updateDebugField(index: number, value: boolean) {
             // Use splice to ensure Vue 3 reactivity
             debugFieldsEnabled.value.splice(index, 1, value);
         }
 
-        function saveSettings() {
+        async function saveSettings() {
             if (!fcStore.blackbox?.supported) {
                 return;
             }
 
-            return runSave(async () => {
-                // Warn before a pick that would take a port from another feature; a cancel here
-                // leaves the save untouched, before anything has been written to the FC.
-                if (!(await confirmPortConflicts())) {
-                    return;
-                }
+            // Warn before a pick that would take a port from another feature; a cancel here
+            // leaves the save untouched, before anything has been written to the FC, and counts
+            // as not saved.
+            if (!(await confirmPortConflicts())) {
+                return false;
+            }
 
+            return runSave(async () => {
                 const savedSnapshot = takeSnapshot();
 
                 fcStore.blackbox.blackboxSampleRate = blackboxRate.value;
@@ -663,20 +669,22 @@ export default defineComponent({
                 });
                 fcStore.blackbox.blackboxDisabledMask = mask;
 
-                await MSP.promise(MSPCodes.MSP_SET_BLACKBOX_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_BLACKBOX_CONFIG));
-
-                fcStore.pidAdvancedConfig.debugMode = debugMode.value;
-                await MSP.promise(MSPCodes.MSP_SET_ADVANCED_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_ADVANCED_CONFIG));
+                await sendLoggingConfig(debugMode);
 
                 // Between the parameter group write and the persist that serialises it, so a
                 // refused port throws before anything reaches EEPROM.
                 await writeBlackboxPort();
 
-                await saveAndReboot();
+                // Error-aware persist: a timeout rejects here instead of leaving the save pending.
+                await saveToEeprom();
+                tabSwitchCleanup(() => {
+                    reboot();
+                });
 
                 markClean(savedSnapshot);
             });
         }
+        registerTabSave(() => saveSettings());
 
         function askToEraseFlash() {
             if (dataflashUsedSize.value === 0) {
@@ -694,14 +702,6 @@ export default defineComponent({
             cancelFlashErase();
         }
 
-        function flashUpdateSummary(onDone) {
-            MSP.send_message(MSPCodes.MSP_DATAFLASH_SUMMARY, false, false, () => {
-                if (onDone) {
-                    onDone();
-                }
-            });
-        }
-
         function showSavingDialog() {
             saveProgress.value = 0;
             saveCancelled.value = false;
@@ -713,14 +713,14 @@ export default defineComponent({
             saveOpen.value = false;
         }
 
-        function logSaveStats(startTime, totalBytes, totalBytesCompressed) {
+        function logSaveStats(startTime: number, totalBytes: number, totalBytesCompressed: number | null) {
             const totalTime = (Date.now() - startTime) / 1000;
             console.log(
                 `Received ${totalBytes} bytes in ${totalTime.toFixed(2)}s (${(totalBytes / totalTime / 1024).toFixed(
                     2,
                 )}kB / s) with block size ${blockSize.value}.`,
             );
-            if (!Number.isNaN(totalBytesCompressed)) {
+            if (totalBytesCompressed !== null) {
                 console.log(
                     "Compressed into",
                     totalBytesCompressed,
@@ -737,7 +737,13 @@ export default defineComponent({
             }
         }
 
-        function completeSave(startTime, nextAddress, totalBytesCompressed, maxBytes, alsoErase) {
+        function completeSave(
+            startTime: number,
+            nextAddress: number,
+            totalBytesCompressed: number | null,
+            maxBytes: number,
+            alsoErase: boolean,
+        ) {
             logSaveStats(startTime, nextAddress, totalBytesCompressed);
 
             if (alsoErase && !saveCancelled.value) {
@@ -755,7 +761,7 @@ export default defineComponent({
             saveCancelled.value = true;
         }
 
-        function conditionallyEraseFlash(maxBytes, nextAddress) {
+        function conditionallyEraseFlash(maxBytes: number, nextAddress: number) {
             if (Number.isFinite(maxBytes) && nextAddress >= maxBytes) {
                 eraseOpen.value = true;
                 void startFlashErase({ clearQueue: false });
@@ -768,16 +774,17 @@ export default defineComponent({
         }
 
         async function flashSaveBegin(alsoErase = false) {
-            if (!GUI.connected_to || dataflashUsedSize.value === 0) {
+            if (!connectionStore.connectedTo || dataflashUsedSize.value === 0) {
                 return;
             }
 
             blockSize.value = BLOCK_SIZE;
 
             // Refresh the occupied size
-            flashUpdateSummary(async () => {
+            requestDataflashSummary(async () => {
                 const maxBytes = fcStore.dataflash?.usedSize || 0;
-                let openedFile;
+                // Assigned before the first readDataflash(), so every onChunkRead sees it.
+                let openedFile: Awaited<ReturnType<typeof FileSystem.openFile>>;
 
                 try {
                     const prefix = "BLACKBOX_LOG";
@@ -790,15 +797,25 @@ export default defineComponent({
                         `.${suffix}`,
                         "blackbox-dump-file",
                     );
+                    // Android returns null when the picker is dismissed; the other platforms throw AbortError.
+                    if (!fileWriter) {
+                        return;
+                    }
 
                     let nextAddress = 0;
-                    let totalBytesCompressed = 0;
+                    // null once a chunk reports no compressed size
+                    let totalBytesCompressed: number | null = 0;
 
                     showSavingDialog();
 
-                    function onChunkRead(chunkAddress, chunkDataView, bytesCompressed, error) {
+                    function onChunkRead(
+                        _chunkAddress: number,
+                        chunkDataView: DataView | null,
+                        bytesCompressed?: number | null,
+                        error?: unknown,
+                    ) {
                         if (error) {
-                            if (error instanceof MspCancelledError) {
+                            if (isMspCancelled(error)) {
                                 dismissSavingDialog();
                                 FileSystem.closeFile(openedFile);
                                 return;
@@ -816,7 +833,7 @@ export default defineComponent({
                         if (chunkDataView !== null) {
                             if (chunkDataView.byteLength > 0) {
                                 nextAddress += chunkDataView.byteLength;
-                                if (Number.isNaN(bytesCompressed) || Number.isNaN(totalBytesCompressed)) {
+                                if (bytesCompressed == null || totalBytesCompressed === null) {
                                     totalBytesCompressed = null;
                                 } else {
                                     totalBytesCompressed += bytesCompressed;
@@ -826,7 +843,15 @@ export default defineComponent({
                                 // reported usedSize, and UProgress rejects value > max (100).
                                 saveProgress.value = Math.min((nextAddress / maxBytes) * 100, 100);
 
-                                const blob = new Blob([chunkDataView]);
+                                // Copy into an ArrayBuffer-backed view: Blob does not take a view over
+                                // ArrayBufferLike. Same bytes, one extra copy per chunk.
+                                const blob = new Blob([
+                                    new Uint8Array(
+                                        chunkDataView.buffer,
+                                        chunkDataView.byteOffset,
+                                        chunkDataView.byteLength,
+                                    ).slice(),
+                                ]);
                                 FileSystem.writeChunck(openedFile, blob).then(() => {
                                     if (saveCancelled.value || nextAddress >= maxBytes) {
                                         FileSystem.closeFile(openedFile);
@@ -848,7 +873,7 @@ export default defineComponent({
                                         dismissSavingDialog();
                                         FileSystem.closeFile(openedFile);
                                     } else {
-                                        mspHelper.dataflashRead(nextAddress, blockSize.value, onChunkRead);
+                                        readDataflash(nextAddress, blockSize.value, onChunkRead);
                                     }
                                 });
                             } else {
@@ -858,13 +883,13 @@ export default defineComponent({
                             }
                         } else {
                             // Error - retry
-                            mspHelper.dataflashRead(nextAddress, blockSize.value, onChunkRead);
+                            readDataflash(nextAddress, blockSize.value, onChunkRead);
                         }
                     }
 
                     const startTime = Date.now();
                     openedFile = await FileSystem.openFile(fileWriter);
-                    mspHelper.dataflashRead(nextAddress, blockSize.value, onChunkRead);
+                    readDataflash(nextAddress, blockSize.value, onChunkRead);
                 } catch (error) {
                     console.error("Error saving blackbox file:", error);
                     gui_log(i18n.getMessage("dataflashFileWriteFailed"));
@@ -882,13 +907,7 @@ export default defineComponent({
                 return;
             }
 
-            const buffer = [];
-            if (GUI.operating_system === "Linux") {
-                buffer.push(mspHelper.REBOOT_TYPES.MSC_UTC);
-            } else {
-                buffer.push(mspHelper.REBOOT_TYPES.MSC);
-            }
-            MSP.send_message(MSPCodes.MSP_SET_REBOOT, buffer, false);
+            rebootToMassStorage();
         }
 
         function updateHtml() {
@@ -896,30 +915,30 @@ export default defineComponent({
                 sdcardTimer = setTimeout(() => {
                     sdcardTimer = null;
                     if (connectionStore.connectionValid) {
-                        MSP.send_message(MSPCodes.MSP_SDCARD_SUMMARY, false, false, updateHtml);
+                        requestSdcardSummary(updateHtml);
                     }
                 }, 2000);
             }
 
             // Track logging status
             let loggingStatus;
-            if (dataflashPresent.value && sdcardState.value === MSP.SDCARD_STATE_NOT_PRESENT) {
+            if (dataflashPresent.value && sdcardState.value === SdcardState.NOT_PRESENT) {
                 loggingStatus = "Dataflash";
             } else {
                 switch (sdcardState.value) {
-                    case MSP.SDCARD_STATE_NOT_PRESENT:
+                    case SdcardState.NOT_PRESENT:
                         loggingStatus = "SdCard: NotPresent";
                         break;
-                    case MSP.SDCARD_STATE_FATAL:
+                    case SdcardState.FATAL:
                         loggingStatus = "SdCard: Error";
                         break;
-                    case MSP.SDCARD_STATE_READY:
+                    case SdcardState.READY:
                         loggingStatus = "SdCard: Ready";
                         break;
-                    case MSP.SDCARD_STATE_CARD_INIT:
+                    case SdcardState.CARD_INIT:
                         loggingStatus = "SdCard: Init";
                         break;
-                    case MSP.SDCARD_STATE_FS_INIT:
+                    case SdcardState.FS_INIT:
                         loggingStatus = "SdCard: FsInit";
                         break;
                     default:
@@ -927,8 +946,8 @@ export default defineComponent({
                 }
             }
 
-            // `tracking` is null until createAnalytics(settings) has run, so it still needs a guard —
-            // but on the imported binding rather than the window global it used to rely on.
+            // The tracker is null until createAnalytics(settings) has run, so it still needs a guard.
+            const tracking = getTracking();
             if (tracking) {
                 tracking.sendEvent(tracking.EVENT_CATEGORIES.FLIGHT_CONTROLLER, "DataLogging", {
                     logSize: fcStore.dataflash?.usedSize || 0,
@@ -938,53 +957,31 @@ export default defineComponent({
         }
 
         async function loadData() {
-            try {
-                await runTabLoad(
-                    async () => {
-                        await MSP.promise(MSPCodes.MSP_FEATURE_CONFIG);
-                        await MSP.promise(MSPCodes.MSP_DATAFLASH_SUMMARY);
-                        await MSP.promise(MSPCodes.MSP_SDCARD_SUMMARY);
-                        await MSP.promise(MSPCodes.MSP_BLACKBOX_CONFIG);
-                        await MSP.promise(MSPCodes.MSP_ADVANCED_CONFIG);
-                        await MSP.promise(MSPCodes.MSP_SENSOR_CONFIG);
+            await runTabLoad(
+                async () => {
+                    await loadOnboardLoggingData();
 
-                        if (fcStore.config?.apiVersion && semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                            await MSP.promise(
-                                MSPCodes.MSP2_GET_TEXT,
-                                mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSPCodes.CRAFT_NAME),
-                            );
-                        } else {
-                            await MSP.promise(MSPCodes.MSP_NAME);
-                        }
+                    // Populate UI state
+                    await loadBlackboxPort();
 
-                        if (fcStore.config?.apiVersion && semver.gte(fcStore.config.apiVersion, API_VERSION_1_47)) {
-                            await MSP.promise(MSPCodes.MSP2_SENSOR_CONFIG_ACTIVE);
-                        }
+                    blackboxDevice.value = fcStore.blackbox?.blackboxDevice || 0;
+                    blackboxRate.value = fcStore.blackbox?.blackboxSampleRate || 0;
+                    debugMode.value = fcStore.pidAdvancedConfig?.debugMode || 0;
 
-                        // Populate UI state
-                        await loadBlackboxPort();
+                    // Initialize debug fields checkboxes
+                    if (showDebugFields.value) {
+                        const disabledMask = fcStore.blackbox?.blackboxDisabledMask || 0;
+                        debugFieldsEnabled.value = debugStore.enableFields.map((_, index) => {
+                            return !bit_check(disabledMask, index);
+                        });
+                    }
 
-                        blackboxDevice.value = fcStore.blackbox?.blackboxDevice || 0;
-                        blackboxRate.value = fcStore.blackbox?.blackboxSampleRate || 0;
-                        debugMode.value = fcStore.pidAdvancedConfig?.debugMode || 0;
-
-                        // Initialize debug fields checkboxes
-                        if (showDebugFields.value) {
-                            const disabledMask = fcStore.blackbox?.blackboxDisabledMask || 0;
-                            debugFieldsEnabled.value = debugStore.enableFields.map((_, index) => {
-                                return !bit_check(disabledMask, index);
-                            });
-                        }
-
-                        updateVirtualGyro();
-                        markClean();
-                        updateHtml();
-                    },
-                    (error) => console.error("Failed to load onboard logging data", error),
-                );
-            } finally {
-                GUI.content_ready();
-            }
+                    updateVirtualGyro();
+                    markClean();
+                    updateHtml();
+                },
+                (error) => console.error("Failed to load onboard logging data", error),
+            );
         }
 
         onMounted(() => {
@@ -999,7 +996,7 @@ export default defineComponent({
         });
 
         return {
-            MSP,
+            SdcardState,
             eraseOpen,
             saveOpen,
             saveDone,
@@ -1227,8 +1224,8 @@ export default defineComponent({
         background-position: 21px 20px;
         background-size: 50px 50px;
         background-repeat: no-repeat;
-        background-color: #808080;
-        border: 1px solid #888888;
+        background-color: var(--surface-700);
+        border: 1px solid var(--surface-700);
         border-radius: 45px;
     }
 }
@@ -1327,8 +1324,8 @@ export default defineComponent({
         display: block;
     }
     .sdcard-icon {
-        background-color: #56ac1d;
-        border: 1px solid #5bbb1b;
+        background-color: var(--success-600);
+        border: 1px solid var(--success-500);
     }
 }
 .tab-onboard_logging.blackbox-supported {
@@ -1372,14 +1369,14 @@ export default defineComponent({
 }
 .tab-onboard_logging.sdcard-error {
     .sdcard-icon {
-        background-color: #e60000;
-        border: 1px solid #fe0000;
+        background-color: var(--error-500);
+        border: 1px solid var(--error-400);
     }
 }
 .tab-onboard_logging.sdcard-initializing {
     .sdcard-icon {
-        background-color: #64a5f6;
-        border: 1px solid #68a7ff;
+        background-color: var(--info-500);
+        border: 1px solid var(--info-500);
     }
 }
 </style>

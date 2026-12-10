@@ -105,9 +105,9 @@
         </UModal>
 
         <!-- Bottom toolbar -->
-        <div class="content_toolbar xs-compressed toolbar_fixed_bottom flex items-center gap-2">
-            <UButton :label="$t('cliSaveToFileBtn')" @click="cli.saveFile" variant="soft" />
-            <UButton :label="$t('cliLoadFromFileBtn')" @click="handleLoadFile" variant="soft" />
+        <div class="content_toolbar toolbar_fixed_bottom">
+            <UButton :label="$t('saveToFile')" @click="cli.saveFile" variant="soft" />
+            <UButton :label="$t('loadFromFile')" @click="handleLoadFile" variant="soft" />
             <UButton :label="$t('cliClearOutputHistoryBtn')" @click="cli.clearHistory" variant="soft" />
             <UButton
                 :label="cli.state.copyButtonText"
@@ -124,12 +124,12 @@
     </BaseTab>
 </template>
 
-<script>
+<script lang="ts">
 import { defineComponent, nextTick, ref } from "vue";
 import BaseTab from "./BaseTab.vue";
 import CliAutocompleteDropdown from "../cli/CliAutocompleteDropdown.vue";
 import { useCli } from "../../composables/useCli";
-import { TABS } from "../../js/gui";
+import { TABS } from "../../js/tab_adapters";
 import CliAutoComplete from "../../js/CliAutoComplete";
 import { EventBus } from "../eventBus";
 import { i18n } from "../../js/localization";
@@ -145,7 +145,7 @@ export default defineComponent({
     setup() {
         const cli = useCli();
 
-        let snippetExecuteCallback = null;
+        let snippetExecuteCallback: (() => void) | null = null;
 
         const onBuildStart = () => {
             if (cli.commandInputRef.value) {
@@ -178,7 +178,7 @@ export default defineComponent({
                 TABS.cli = {};
             }
             TABS.cli.read = cli.read;
-            TABS.cli.cleanup = (callback) => {
+            TABS.cli.cleanup = (callback?: () => void) => {
                 // cli.cleanup() true => CLI exit rebooted the FC; skip the destination mount
                 // (reconnect lands on lastTab). Only mount when not rebooting.
                 if (!cli.cleanup() && callback) {
@@ -200,7 +200,7 @@ export default defineComponent({
         };
 
         const onTabCleanup = () => {
-            // First, clean up the CLI to set CONFIGURATOR.cliActive = false
+            // First, clean up the CLI to set the connection store's cliActive = false
             // This prevents serial_backend from trying to call TABS.cli.read()
             cli.cleanup();
 
@@ -248,7 +248,7 @@ export default defineComponent({
             }
         };
 
-        const onAutocompleteSelect = (index) => {
+        const onAutocompleteSelect = (index: number) => {
             cli.autocomplete.selectItem(index);
             // Mouse click only applies the replacement, does not send the command.
             // Refocus the textarea so the user can continue typing.
@@ -365,16 +365,16 @@ body.mobile-app-shell {
 }
 
 .tab-cli .cli-window .cli-comment {
-    color: #7f848e;
+    color: var(--code-comment);
 }
 
 .tab-cli .cli-window .cli-cmd,
 .tab-cli .cli-window .cli-label {
-    color: #61afef;
+    color: var(--code-label);
 }
 
 .tab-cli .cli-window .cli-num {
-    color: #e5c07b;
+    color: var(--code-number);
 }
 
 /* On narrow screens the fixed bottom toolbar would wrap its 5 buttons onto
@@ -401,8 +401,6 @@ body.mobile-app-shell {
     .tab-cli .content_toolbar.toolbar_fixed_bottom {
         position: static;
         width: 100%;
-        max-width: 100%;
-        flex-wrap: wrap;
         justify-content: center;
         border-start-start-radius: 0;
     }

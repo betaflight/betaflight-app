@@ -37,26 +37,26 @@
                 />
             </SettingRow>
 
-            <SettingRow v-if="showAltitude" :label="$t('flightPlanAltitude')" fullWidth>
+            <SettingRow v-if="showAltitude" :label="altitudeLabel" fullWidth>
                 <UInputNumber
                     v-model="form.altitude"
                     :step="1"
                     :min="0"
-                    :max="50000"
+                    :max="maxAltitude"
                     required
-                    :aria-label="$t('flightPlanAltitude')"
+                    :aria-label="altitudeAriaLabel"
                     class="w-48"
                 />
             </SettingRow>
 
-            <SettingRow v-if="showSpeed" :label="$t('flightPlanSpeed')" fullWidth>
+            <SettingRow v-if="showSpeed" :label="speedLabel" fullWidth>
                 <UInputNumber
                     v-model="form.speed"
                     :step="0.1"
                     :min="0"
-                    :max="500"
+                    :max="maxSpeed"
                     required
-                    :aria-label="$t('flightPlanSpeed')"
+                    :aria-label="speedAriaLabel"
                     class="w-48"
                 />
             </SettingRow>
@@ -108,12 +108,19 @@
     </Dialog>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { reactive, computed, watch, ref } from "vue";
 import { useTranslation } from "i18next-vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
-import { useFlightPlan } from "@/composables/useFlightPlan";
+import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
+import {
+    useFlightPlanUnits,
+    altitudeToUnit,
+    altitudeFromUnit,
+    speedToUnit,
+    speedFromUnit,
+} from "@/composables/useFlightPlanUnits";
 
 const { t } = useTranslation();
 const {
@@ -125,23 +132,78 @@ const {
     cancelEdit,
     isModifierWaypointType,
 } = useFlightPlan();
+const {
+    unitSystem,
+    altitudeUnit,
+    speedUnit,
+    altitudeToDisplay,
+    altitudeFromDisplay,
+    speedToDisplay,
+    speedFromDisplay,
+} = useFlightPlanUnits();
+
+// Defaults and limits are defined in feet / knots (the stored units) and shown in the selected unit.
+const DEFAULT_ALTITUDE_FT = 400;
+const DEFAULT_SPEED_KTS = 10;
+const MAX_ALTITUDE_FT = 50000;
+const MAX_SPEED_KTS = 500;
 
 // Form element ref for validation
-const formElement = ref(null);
+const formElement = ref<HTMLFormElement | null>(null);
 
 // Timeout ID for delayed reset to prevent race conditions on quick reopen
-let closeResetTimeoutId = null;
+let closeResetTimeoutId: ReturnType<typeof setTimeout> | null = null;
+
+// Form altitude/speed hold display-unit values (yaw_rate keeps deg/s in the speed slot).
+const roundAltitude = (feet: number) => Math.round(altitudeToDisplay(feet));
+const roundSpeed = (knots: number) => Number(speedToDisplay(knots).toFixed(1));
 
 // Form state
 const form = reactive({
     latitude: 0,
     longitude: 0,
-    altitude: 400,
-    speed: 10,
+    altitude: roundAltitude(DEFAULT_ALTITUDE_FT),
+    speed: roundSpeed(DEFAULT_SPEED_KTS),
     type: "flyover",
     duration: 1,
     pattern: "circle",
 });
+
+// The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
+// stored value as-is instead of the rounded display value, so opening and saving never drifts it.
+let loadedWaypoint: Waypoint | null = null;
+let convertedAltitude: { shown: number; stored: number } | null = null;
+let convertedSpeed: { shown: number; stored: number } | null = null;
+watch(
+    () => form.altitude,
+    () => {
+        convertedAltitude = null;
+    },
+    { flush: "sync" },
+);
+watch(
+    () => form.speed,
+    () => {
+        convertedSpeed = null;
+    },
+    { flush: "sync" },
+);
+watch(
+    () => form.type,
+    () => {
+        convertedSpeed = null;
+    },
+    { flush: "sync" },
+);
+
+// Unit strings are fixed literals ("ft", "km/h"…); skip escaping so "km/h" isn't rendered as "km&#x2F;h".
+const withUnit = (key: string, unit: string) => t(key, { unit, interpolation: { escapeValue: false } });
+const altitudeLabel = computed(() => withUnit("flightPlanAltitudeWithUnit", altitudeUnit.value));
+const altitudeAriaLabel = computed(() => withUnit("flightPlanAltitudeAria", altitudeUnit.value));
+const speedLabel = computed(() => withUnit("flightPlanSpeedWithUnit", speedUnit.value));
+const speedAriaLabel = computed(() => withUnit("flightPlanSpeedAria", speedUnit.value));
+const maxAltitude = computed(() => roundAltitude(MAX_ALTITUDE_FT));
+const maxSpeed = computed(() => roundSpeed(MAX_SPEED_KTS));
 
 // Check if we're in edit mode
 const editMode = computed(() => editingWaypointUid.value !== null);
@@ -182,13 +244,49 @@ watch(editingWaypoint, (waypoint) => {
     if (waypoint) {
         form.latitude = Number(waypoint.latitude.toFixed(6));
         form.longitude = Number(waypoint.longitude.toFixed(6));
-        form.altitude = waypoint.altitude;
-        form.speed = waypoint.speed;
+        loadedWaypoint = { ...waypoint };
+        convertedAltitude = null;
+        convertedSpeed = null;
+        form.altitude = roundAltitude(waypoint.altitude);
+        form.speed = waypoint.type === "yaw_rate" ? waypoint.speed : roundSpeed(waypoint.speed);
         form.type = waypoint.type;
         form.duration = waypoint.duration;
         form.pattern = waypoint.pattern;
     }
 });
+
+// A unit change can come from the global options while the editor is open.
+watch(
+    unitSystem,
+    (next, previous) => {
+        if (!showEditorDialog.value || next === previous) return;
+        const oldAltitude = (feet: number) => Math.round(altitudeToUnit(feet, previous));
+        const oldSpeed = (knots: number) => Number(speedToUnit(knots, previous).toFixed(1));
+        let altitude = altitudeFromUnit(form.altitude, previous);
+        if (convertedAltitude && form.altitude === convertedAltitude.shown) {
+            altitude = convertedAltitude.stored;
+        } else if (loadedWaypoint && form.altitude === oldAltitude(loadedWaypoint.altitude)) {
+            altitude = loadedWaypoint.altitude;
+        }
+        form.altitude = roundAltitude(altitude);
+        convertedAltitude = { shown: form.altitude, stored: altitude };
+        if (form.type !== "yaw_rate") {
+            let speed = speedFromUnit(form.speed, previous);
+            if (convertedSpeed && form.speed === convertedSpeed.shown) {
+                speed = convertedSpeed.stored;
+            } else if (
+                loadedWaypoint &&
+                loadedWaypoint.type !== "yaw_rate" &&
+                form.speed === oldSpeed(loadedWaypoint.speed)
+            ) {
+                speed = loadedWaypoint.speed;
+            }
+            form.speed = roundSpeed(speed);
+            convertedSpeed = { shown: form.speed, stored: speed };
+        }
+    },
+    { flush: "sync" },
+);
 
 // Watch for dialog state changes
 watch(
@@ -221,13 +319,30 @@ watch(
     },
 );
 
+// Display-unit form values → stored feet / knots.
+const altitudeForSave = () => {
+    if (convertedAltitude && form.altitude === convertedAltitude.shown) return convertedAltitude.stored;
+    if (loadedWaypoint && form.altitude === roundAltitude(loadedWaypoint.altitude)) {
+        return loadedWaypoint.altitude;
+    }
+    return Math.min(MAX_ALTITUDE_FT, altitudeFromDisplay(form.altitude));
+};
+
+const speedForSave = () => {
+    if (convertedSpeed && form.speed === convertedSpeed.shown) return convertedSpeed.stored;
+    if (loadedWaypoint && loadedWaypoint.type !== "yaw_rate" && form.speed === roundSpeed(loadedWaypoint.speed)) {
+        return loadedWaypoint.speed;
+    }
+    return Math.min(MAX_SPEED_KTS, speedFromDisplay(form.speed));
+};
+
 // Build a save payload, zeroing slots that aren't meaningful for the type so
 // modifier waypoints don't leak stale form values into CLI/FC round-trips.
 const buildPayload = () => {
     const base = { type: form.type, latitude: 0, longitude: 0, altitude: 0, speed: 0, duration: 0, pattern: "circle" };
     switch (form.type) {
         case "alt_change":
-            return { ...base, altitude: form.altitude };
+            return { ...base, altitude: altitudeForSave() };
         case "delay":
             return { ...base, duration: form.duration };
         case "yaw_rate":
@@ -237,8 +352,8 @@ const buildPayload = () => {
                 ...base,
                 latitude: form.latitude,
                 longitude: form.longitude,
-                altitude: form.altitude,
-                speed: form.speed,
+                altitude: altitudeForSave(),
+                speed: speedForSave(),
                 duration: form.duration,
                 pattern: form.pattern,
             };
@@ -247,8 +362,8 @@ const buildPayload = () => {
                 ...base,
                 latitude: form.latitude,
                 longitude: form.longitude,
-                altitude: form.altitude,
-                speed: form.speed,
+                altitude: altitudeForSave(),
+                speed: speedForSave(),
             };
     }
 };
@@ -257,8 +372,11 @@ const buildPayload = () => {
 const resetForm = () => {
     form.latitude = 0;
     form.longitude = 0;
-    form.altitude = 400;
-    form.speed = 10;
+    loadedWaypoint = null;
+    convertedAltitude = null;
+    convertedSpeed = null;
+    form.altitude = roundAltitude(DEFAULT_ALTITUDE_FT);
+    form.speed = roundSpeed(DEFAULT_SPEED_KTS);
     form.type = "flyover";
     form.duration = 1;
     form.pattern = "circle";
@@ -291,7 +409,7 @@ const handleCancel = () => {
 };
 </script>
 
-<style scoped>
+<style lang="less">
 .editor-form {
     min-width: 400px;
 }

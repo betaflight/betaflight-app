@@ -1,5 +1,5 @@
 <template>
-    <UModal v-model:open="open" :title="$t('tabOptions')" :ui="{ content: 'max-w-4xl h-full' }">
+    <UModal v-model:open="open" :title="$t('tabOptions')" :ui="{ content: 'w-[calc(100%-2rem)] max-w-4xl h-full' }">
         <template #body>
             <div class="flex flex-col gap-4">
                 <UiBox>
@@ -33,6 +33,20 @@
                 </UiBox>
 
                 <UiBox :title="$t('languageAndAppearanceSettings')">
+                    <SettingRow :label="$t('displayUnits')" :help="$t('displayUnitsHelp')">
+                        <USelect
+                            :model-value="unitSystem"
+                            :items="[
+                                { label: $t('displayUnitsMetric'), value: 'metric' },
+                                { label: $t('displayUnitsImperial'), value: 'imperial' },
+                                { label: $t('displayUnitsBritish'), value: 'british' },
+                            ]"
+                            :aria-label="$t('displayUnits')"
+                            class="min-w-40"
+                            :ui="{ content: 'z-3002' }"
+                            @update:model-value="setUnitSystem"
+                        />
+                    </SettingRow>
                     <SettingRow :label="$t('useLegacyRenderingModel')">
                         <USwitch v-model="settings.useLegacyRenderingModel" size="sm" />
                     </SettingRow>
@@ -104,7 +118,12 @@
                             v-model="settings.userLanguage"
                             value-key="value"
                             :items="[
-                                { label: $t('language_default'), value: 'DEFAULT' },
+                                {
+                                    label: i18n.getMessage('language_DEFAULT', {
+                                        systemLanguage: i18n.getMessage(`language_${i18n.getSystemLocale()}`),
+                                    }),
+                                    value: 'DEFAULT',
+                                },
                                 { type: 'separator' },
                                 ...availableLanguages.map((lang) => ({
                                     label: $t(`language_${lang}`),
@@ -145,9 +164,10 @@
     </UModal>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, onUnmounted, reactive, watch } from "vue";
 import { useDialog } from "@/composables/useDialog";
+import { useDisplayUnits } from "@/composables/useDisplayUnits";
 import { get as getConfig, set as setConfig } from "../../js/ConfigStorage";
 import { applyUiScale, sanitizeUiScale, DEFAULT_UI_SCALE, MIN_UI_SCALE, MAX_UI_SCALE } from "../../js/UiScale";
 import { i18n } from "../../js/localization";
@@ -168,6 +188,7 @@ const props = defineProps({
 const emit = defineEmits(["update:modelValue"]);
 
 const dialog = useDialog();
+const { unitSystem, setUnitSystem } = useDisplayUnits();
 
 const open = computed({
     get: () => props.modelValue,
@@ -244,7 +265,7 @@ watch(
     (value) => {
         setConfig({ analyticsOptOut: value });
         checkSetupAnalytics((analyticsService) => {
-            analyticsService.setOptOut(value);
+            analyticsService?.setOptOut(value);
         });
     },
 );
@@ -325,7 +346,9 @@ watch(
 watch(
     () => settings.userLanguage,
     (value) => {
-        i18n.changeLanguage(value);
+        // The seed can be undefined (before i18n.init()), but the watcher only fires on a
+        // change, and the only writer is the language picker, which always emits a code.
+        i18n.changeLanguage(value!);
         i18n.localizePage();
     },
 );
@@ -362,7 +385,7 @@ watch(
     },
 );
 
-let uiScalePersistTimer = null;
+let uiScalePersistTimer: ReturnType<typeof setTimeout> | undefined;
 let notificationRequestId = 0;
 
 watch(
@@ -397,7 +420,7 @@ watch(
                     setConfig({ showNotifications: enabled });
                     break;
                 case "denied":
-                    dialog.openInfo(informationDialog.title, informationDialog.text, {
+                    dialog.openInfo(informationDialog.title, informationDialog.text, null, {
                         confirmText: informationDialog.buttonConfirmText,
                     });
                     settings.showNotifications = false;
@@ -413,7 +436,7 @@ watch(
                             setConfig({ showNotifications: true });
                             settings.showNotifications = true;
                         } else {
-                            dialog.openInfo(informationDialog.title, informationDialog.text, {
+                            dialog.openInfo(informationDialog.title, informationDialog.text, null, {
                                 confirmText: informationDialog.buttonConfirmText,
                             });
                         }

@@ -69,9 +69,9 @@
     </div>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { useWorkspaceStore } from "../stores/workspace.js";
+import { useWorkspaceStore } from "../stores/workspace";
 
 const emit = defineEmits(["switch-workspace", "save-workspace", "rename-workspace", "apply-default"]);
 
@@ -79,7 +79,7 @@ const workspaceStore = useWorkspaceStore();
 
 const menuOpen = ref(false);
 
-// Shift+W raises showDefaultMenu (keyboard_handler.js). Open the menu — which is where
+// Shift+W raises showDefaultMenu (keyboard_handler.ts). Open the menu — which is where
 // the default workspace presets live — and lower the flag again so a later press re-opens.
 watch(
     () => workspaceStore.showDefaultMenu,
@@ -92,10 +92,10 @@ watch(
 );
 
 const renameOpen = ref(false);
-const renameId = ref(null);
+const renameId = ref<number | null>(null);
 const renameTitle = ref("");
 
-function openRename(id, title) {
+function openRename(id: number, title: string) {
     renameId.value = id;
     // Offer an empty field rather than making the user clear the "Unnamed" placeholder.
     renameTitle.value = title === "Unnamed" ? "" : title;

@@ -55,11 +55,12 @@
 
                         <SettingRow v-if="showSerialPort" :label="$t('gpsSerialBaud')" :help="$t('gpsSerialBaudHelp')">
                             <USelect
-                                v-model="gpsBaud"
+                                :model-value="gpsBaud ?? undefined"
                                 :items="gpsBaudOptions"
                                 :disabled="!gpsPortWritable"
                                 size="xs"
                                 class="min-w-40"
+                                @update:model-value="gpsBaud = $event"
                             />
                         </SettingRow>
 
@@ -68,7 +69,14 @@
                             :label="$t('dronecanCanDevice')"
                             :help="$t('dronecanCanDeviceHelp')"
                         >
-                            <USelect v-model="canDevice" :items="canDeviceOptions" size="xs" class="min-w-40" />
+                            <!-- USelect's model has no null; null and undefined both leave it unselected. -->
+                            <USelect
+                                :model-value="canDevice ?? undefined"
+                                :items="canDeviceOptions"
+                                size="xs"
+                                class="min-w-40"
+                                @update:model-value="canDevice = $event"
+                            />
                         </SettingRow>
 
                         <SettingRow v-if="showAutoBaud" :label="$t('configurationGPSAutoBaud')">
@@ -171,11 +179,11 @@
                         </div>
                         <div class="flex justify-between items-center">
                             <span v-html="$t('gpsAltitude')"></span>
-                            <span>{{ gpsInfo.alt }} m</span>
+                            <span>{{ formatShortDistance(gpsInfo.alt) }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span v-html="$t('gpsSpeed')"></span>
-                            <span>{{ gpsInfo.speed }} cm/s</span>
+                            <span>{{ formatGroundSpeed(gpsInfo.speed) }}</span>
                         </div>
                         <div class="flex justify-between items-center">
                             <span v-html="$t('gpsHeading')"></span>
@@ -202,7 +210,7 @@
                         </div>
                         <div class="flex justify-between items-center">
                             <span v-html="$t('gpsDistToHome')"></span>
-                            <span>{{ gpsInfo.distToHome }} m</span>
+                            <span>{{ formatShortDistance(gpsInfo.distToHome) }}</span>
                         </div>
                         <div v-if="showPositionalDop" class="flex justify-between items-center">
                             <span v-html="$t('gpsPositionalDop')"></span>
@@ -239,7 +247,7 @@
                         <div v-show="showLoadMap" ref="mapContainerRef" class="map-container h-[433px] w-full">
                             <div ref="mapRef" class="map h-[400px] w-full"></div>
                             <div
-                                class="map-controls flex justify-end items-center gap-1 h-[33px] rounded-b px-1 bg-[#FAFAFA] dark:bg-transparent"
+                                class="map-controls flex justify-end items-center gap-1 h-[33px] rounded-b px-1 bg-(--surface-100) dark:bg-transparent"
                             >
                                 <UTooltip :text="$t('gpsMapSatelliteView')">
                                     <UButton
@@ -291,29 +299,18 @@
         </div>
 
         <div class="content_toolbar toolbar_fixed_bottom">
-            <!-- <div class="btn save_btn">
-                <button type="button" class="save" @click="saveConfig">{{ $t("configurationButtonSave") }}</button>
-            </div> -->
-            <UButton
-                :label="$t('configurationButtonSave')"
-                size="xs"
-                :disabled="!canSave"
-                :loading="isSaving"
-                @click="saveConfig"
-            />
+            <UButton :label="$t('saveAndReboot')" :disabled="!canSave" :loading="isSaving" @click="saveConfig" />
         </div>
     </BaseTab>
 </template>
 
-<script>
-import { defineComponent, ref, reactive, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
+<script lang="ts">
+import { defineComponent, ref, reactive, computed, onMounted, onUnmounted, nextTick, watch, type Ref } from "vue";
+import type { FeatureDefinition } from "../../js/Features";
+import type { GpsData } from "../../stores/fc.types";
 import BaseTab from "./BaseTab.vue";
-import GUI from "../../js/gui";
-import MSP from "../../js/msp";
-import MSPCodes from "../../js/msp/MSPCodes";
-import { mspHelper } from "../../js/msp/MSPHelper";
 import { updateTabList } from "../../js/utils/updateTabList";
-import { initMap } from "../../js/utils/map";
+import { initMap, type MapLayer } from "../../js/utils/map";
 import { fromLonLat } from "ol/proj";
 import { ispConnected } from "../../js/utils/connection";
 import { gpsProtocols as getGpsProtocols } from "../../js/sensor_types";
@@ -323,9 +320,11 @@ import { API_VERSION_1_46 } from "../../js/data_storage";
 import { i18n } from "../../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useConnectionStore } from "@/stores/connection";
-import { useNavigationStore } from "@/stores/navigation";
+import { tabSwitchCleanup } from "@/js/tab_adapters";
 import { useDialogStore } from "@/stores/dialog";
-import { useInterval } from "../../composables/useInterval";
+import { useDisplayUnits } from "@/composables/useDisplayUnits";
+import { useGpsData } from "../../composables/gps/useGpsData";
+import { useGpsSave } from "../../composables/gps/useGpsSave";
 import { useMapViewport } from "../../composables/useMapViewport";
 import { useDirtyState } from "../../composables/useDirtyState";
 import { useSaving, withSaveFailureMessage } from "../../composables/useSaving";
@@ -339,8 +338,21 @@ import { addArrayElement } from "../../js/utils/array";
 import WikiButton from "../elements/WikiButton.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import { registerTabSave } from "@/js/unsaved_changes";
 
 const loadingBarsUrl = new URL("../../images/loading-bars.svg", import.meta.url).href;
+
+/** One row of the satellite signal table. */
+interface SignalRow {
+    gnss: string;
+    /** "-" pads the table out to 32 rows; null marks a channel with no GNSS. */
+    satId: number | string | null;
+    satUsed: boolean;
+    cno: number;
+    /** A translated quality label, or the raw quality byte on pre-UBX-SV-INFO firmware. */
+    quality: string | number;
+    qualityClass: string;
+}
 
 export default defineComponent({
     name: "GpsTab",
@@ -352,24 +364,26 @@ export default defineComponent({
     },
     setup() {
         const fcStore = useFlightControllerStore();
+        const { formatShortDistance, formatGroundSpeed } = useDisplayUnits();
         const { hasBuildOption } = useBuildOptions();
         const connectionStore = useConnectionStore();
-        const navigationStore = useNavigationStore();
         const dialogStore = useDialogStore();
 
         const { isSaving, runSave } = useSaving();
-        const { saveAndReboot } = useReboot();
+        const { reboot, saveToEeprom } = useReboot();
 
-        const mapRef = ref(null);
-        const mapContainerRef = ref(null);
-        const mapInstance = ref(null);
+        const mapRef = ref<HTMLElement | null>(null);
+        const mapContainerRef = ref<HTMLElement | null>(null);
+        // Ref<T> rather than ref<T>()'s inferred type, which unwraps the OpenLayers classes
+        // into structural copies that no longer match OpenLayers' own signatures.
+        const mapInstance = ref(null) as Ref<ReturnType<typeof initMap> | null>;
         const {
             isFullscreen,
             toggleFullscreen,
             observeContainer,
             teardown: teardownMapViewport,
         } = useMapViewport(mapContainerRef, () => mapInstance.value?.map);
-        const activeLayer = ref("satellite");
+        const activeLayer = ref<MapLayer>("satellite");
         const isOnline = ref(false);
         const isWaiting = ref(true);
         const showMap = ref(false);
@@ -385,12 +399,12 @@ export default defineComponent({
             longitude: 0,
             distToHome: 0,
             positionalDopDisplay: "",
-            magDeclination: null,
+            magDeclination: null as string | null,
         });
 
-        const signalRows = ref([]);
+        const signalRows = ref<SignalRow[]>([]);
 
-        const gpsProtocols = ref([]);
+        const gpsProtocols = ref<string[]>([]);
         const gpsSbas = [
             i18n.getMessage("gpsSbasAutoDetect"),
             i18n.getMessage("gpsSbasEuropeanEGNOS"),
@@ -582,7 +596,7 @@ export default defineComponent({
 
         // Returns the i18n key so the template resolves it with $t and stays
         // reactive to locale changes.
-        const featureHelpKey = (feature) => {
+        const featureHelpKey = (feature: FeatureDefinition) => {
             if (!hasGpsBuildOption.value) {
                 return "configurationGPSNotInBuild";
             }
@@ -592,11 +606,11 @@ export default defineComponent({
             return "featureGPSTip";
         };
 
-        const isFeatureEnabled = (feature) => {
+        const isFeatureEnabled = (feature: FeatureDefinition) => {
             return fcStore.features?.features?.isEnabled?.(feature.name) ?? false;
         };
 
-        const toggleFeature = (feature, checked) => {
+        const toggleFeature = (feature: FeatureDefinition, checked: boolean) => {
             const featuresHelper = fcStore.features?.features;
             if (!featuresHelper) {
                 return;
@@ -605,7 +619,7 @@ export default defineComponent({
             updateTabList(featuresHelper);
         };
 
-        const setLayer = (layerKey) => {
+        const setLayer = (layerKey: MapLayer) => {
             if (!mapInstance.value?.layers) return;
             Object.entries(mapInstance.value.layers).forEach(([key, layer]) => {
                 layer.setVisible(key === layerKey);
@@ -615,16 +629,18 @@ export default defineComponent({
         };
 
         const zoomIn = () => {
-            if (!mapInstance.value?.mapView) return;
-            mapInstance.value.mapView.setZoom(mapInstance.value.mapView.getZoom() + 1);
+            const zoom = mapInstance.value?.mapView.getZoom();
+            if (zoom === undefined) return;
+            mapInstance.value?.mapView.setZoom(zoom + 1);
         };
 
         const zoomOut = () => {
-            if (!mapInstance.value?.mapView) return;
-            mapInstance.value.mapView.setZoom(mapInstance.value.mapView.getZoom() - 1);
+            const zoom = mapInstance.value?.mapView.getZoom();
+            if (zoom === undefined) return;
+            mapInstance.value?.mapView.setZoom(zoom - 1);
         };
 
-        const getPositionalDopQuality = (positionalDop) => {
+        const getPositionalDopQuality = (positionalDop: number) => {
             let qualityColor;
             let stars;
             if (positionalDop < 1) {
@@ -662,66 +678,122 @@ export default defineComponent({
             "gnssQualityFullyLocked",
         ];
 
-        const updateSignalStrengths = () => {
-            const hasGPS = hasGpsSensor.value;
-            const rows = [];
+        const qualityClassFor = (qualityValue: number) => {
+            if (qualityValue >= 5) {
+                return "bg-[var(--success-500)] text-white";
+            }
+            if (qualityValue === 4) {
+                return "bg-[var(--warning-500)] text-black";
+            }
+            return "bg-[var(--surface-500)] text-white";
+        };
 
-            if (!hasGPS) {
-                signalRows.value = rows;
+        // Firmware reporting more than 16 channels sends UBX-NAV-SIG style GNSS ids and quality bits.
+        const gnssSignalRows = (gpsData: GpsData, channels: number): SignalRow[] => {
+            const rows: SignalRow[] = [];
+            const maxUIChannels = 32;
+            const channelCount = Math.min(maxUIChannels, channels) || 32;
+
+            for (let i = 0; i < channelCount; i++) {
+                const gnssId = gpsData.chn[i];
+                if (gnssId >= 7) {
+                    rows.push({ gnss: "-", satId: null, satUsed: false, cno: 0, quality: "", qualityClass: "" });
+                    continue;
+                }
+
+                const satUsed = (gpsData.quality[i] & 0x8) >> 3;
+                const qualityValue = gpsData.quality[i] & 0x7;
+                rows.push({
+                    gnss: gnssArray[gnssId],
+                    satId: gpsData.svid[i],
+                    satUsed: !!satUsed,
+                    cno: gpsData.cno[i],
+                    quality: i18n.getMessage(qualityArray[qualityValue]),
+                    qualityClass: qualityClassFor(qualityValue),
+                });
+            }
+            return rows;
+        };
+
+        // Older firmware: raw quality bytes, padded out to 32 rows.
+        const legacySignalRows = (gpsData: GpsData, channels: number): SignalRow[] => {
+            const rows: SignalRow[] = [];
+            for (let i = 0; i < channels; i++) {
+                rows.push({
+                    gnss: "-",
+                    satId: gpsData.svid[i],
+                    satUsed: false,
+                    cno: gpsData.cno[i],
+                    quality: gpsData.quality[i],
+                    qualityClass: "",
+                });
+            }
+
+            for (let i = channels; i < 32; i++) {
+                rows.push({ gnss: "-", satId: "-", satUsed: false, cno: 0, quality: "", qualityClass: "" });
+            }
+            return rows;
+        };
+
+        const updateSignalStrengths = () => {
+            if (!hasGpsSensor.value) {
+                signalRows.value = [];
                 return;
             }
 
             const gpsData = fcStore.gpsData || {};
             const channels = gpsData?.chn?.length || 0;
 
-            if (channels > 16) {
-                const maxUIChannels = 32;
-                const channelCount = Math.min(maxUIChannels, channels) || 32;
+            signalRows.value = channels > 16 ? gnssSignalRows(gpsData, channels) : legacySignalRows(gpsData, channels);
+        };
 
-                for (let i = 0; i < channelCount; i++) {
-                    const gnssId = gpsData.chn[i];
-                    if (gnssId >= 7) {
-                        rows.push({ gnss: "-", satId: null, satUsed: false, cno: 0, quality: "", qualityClass: "" });
-                        continue;
-                    }
-
-                    const satUsed = (gpsData.quality[i] & 0x8) >> 3;
-                    const qualityValue = gpsData.quality[i] & 0x7;
-                    const quality = i18n.getMessage(qualityArray[qualityValue]);
-                    const qualityColor =
-                        qualityValue >= 5
-                            ? "bg-[var(--success-500)] text-white"
-                            : qualityValue === 4
-                              ? "bg-[var(--warning-500)] text-black"
-                              : "bg-[var(--surface-500)] text-white";
-
-                    rows.push({
-                        gnss: gnssArray[gnssId],
-                        satId: gpsData.svid[i],
-                        satUsed: !!satUsed,
-                        cno: gpsData.cno[i],
-                        quality,
-                        qualityClass: qualityColor,
-                    });
+        // Put the aircraft icon on the map, or show the no-fix icon when there is no position yet.
+        const placeOnMap = (gpsFoundPosition: boolean, longitude: number, latitude: number, headingRadians: number) => {
+            if (!gpsFoundPosition) {
+                if (mapInstance.value) {
+                    mapInstance.value.iconFeature.setStyle(mapInstance.value.iconStyleNoFix);
                 }
-            } else {
-                for (let i = 0; i < channels; i++) {
-                    rows.push({
-                        gnss: "-",
-                        satId: gpsData.svid[i],
-                        satUsed: false,
-                        cno: gpsData.cno[i],
-                        quality: gpsData.quality[i],
-                        qualityClass: "",
-                    });
-                }
-
-                for (let i = channels; i < 32; i++) {
-                    rows.push({ gnss: "-", satId: "-", satUsed: false, cno: 0, quality: "", qualityClass: "" });
-                }
+                return;
             }
 
-            signalRows.value = rows;
+            initializeMap();
+            const mapObj = mapInstance.value?.map;
+            const view = mapInstance.value?.mapView;
+            const geometry = mapInstance.value?.iconGeometry;
+            const feature = mapInstance.value?.iconFeature;
+            // initializeMap() leaves no map when the container is not mounted yet.
+            const iconStyle = hasMag.value ? mapInstance.value?.iconStyleMag : mapInstance.value?.iconStyleGPS;
+
+            const rerender = () => {
+                if (!mapObj || !mapObj.getTargetElement || !mapObj.getTargetElement()) return;
+                mapObj.updateSize();
+                const renderer = mapObj.getRenderer && mapObj.getRenderer();
+                if (renderer) {
+                    mapObj.renderSync();
+                }
+            };
+
+            if (iconStyle && feature && geometry && view && mapObj) {
+                iconStyle.getImage()?.setRotation(headingRadians);
+                feature.setStyle(iconStyle);
+                const center = fromLonLat([longitude, latitude]);
+                view.setCenter(center);
+                geometry.setCoordinates(center);
+                requestAnimationFrame(rerender);
+                setTimeout(rerender, 50);
+            }
+        };
+
+        const updatePositionalDop = (positionalDopRaw: number | undefined, magDeclination: number | undefined) => {
+            if (!showPositionalDop.value) {
+                gpsInfo.positionalDopDisplay = "";
+                gpsInfo.magDeclination = null;
+                return;
+            }
+            const positionalDop = Number(((positionalDopRaw || 0) / 100).toFixed(2));
+            const { qualityColor, stars } = getPositionalDopQuality(positionalDop);
+            gpsInfo.positionalDopDisplay = `${stars} <span class="px-1.5 py-0.5 rounded text-xs ${qualityColor}">${positionalDop}</span>`;
+            gpsInfo.magDeclination = hasMag.value ? (magDeclination || 0).toFixed(1) : null;
         };
 
         const updateUi = () => {
@@ -745,15 +817,7 @@ export default defineComponent({
             gpsInfo.longitude = longitude;
             gpsInfo.distToHome = gpsData?.distanceToHome || 0;
 
-            if (showPositionalDop.value) {
-                const positionalDop = Number(((gpsData?.positionalDop || 0) / 100).toFixed(2));
-                const { qualityColor, stars } = getPositionalDopQuality(positionalDop);
-                gpsInfo.positionalDopDisplay = `${stars} <span class="px-1.5 py-0.5 rounded text-xs ${qualityColor}">${positionalDop}</span>`;
-                gpsInfo.magDeclination = hasMag.value ? (compassConfig?.mag_declination || 0).toFixed(1) : null;
-            } else {
-                gpsInfo.positionalDopDisplay = "";
-                gpsInfo.magDeclination = null;
-            }
+            updatePositionalDop(gpsData?.positionalDop, compassConfig?.mag_declination);
 
             updateSignalStrengths();
 
@@ -762,36 +826,7 @@ export default defineComponent({
             if (ispConnected()) {
                 isOnline.value = true;
                 gpsFoundPosition = !!(longitude && latitude);
-
-                if (gpsFoundPosition) {
-                    initializeMap();
-                    const mapObj = mapInstance.value?.map;
-                    const view = mapInstance.value?.mapView;
-                    const geometry = mapInstance.value?.iconGeometry;
-                    const feature = mapInstance.value?.iconFeature;
-                    const iconStyle = hasMag.value ? mapInstance.value.iconStyleMag : mapInstance.value.iconStyleGPS;
-
-                    const rerender = () => {
-                        if (!mapObj || !mapObj.getTargetElement || !mapObj.getTargetElement()) return;
-                        mapObj.updateSize();
-                        const renderer = mapObj.getRenderer && mapObj.getRenderer();
-                        if (renderer) {
-                            mapObj.renderSync();
-                        }
-                    };
-
-                    if (iconStyle && feature && geometry && view && mapObj) {
-                        iconStyle.getImage().setRotation(imuHeadingRadians);
-                        feature.setStyle(iconStyle);
-                        const center = fromLonLat([longitude, latitude]);
-                        view.setCenter(center);
-                        geometry.setCoordinates(center);
-                        requestAnimationFrame(rerender);
-                        setTimeout(rerender, 50);
-                    }
-                } else if (mapInstance.value) {
-                    mapInstance.value.iconFeature.setStyle(mapInstance.value.iconStyleNoFix);
-                }
+                placeOnMap(gpsFoundPosition, longitude, latitude, imuHeadingRadians);
             } else {
                 isOnline.value = false;
             }
@@ -802,35 +837,8 @@ export default defineComponent({
             requestAnimationFrame(() => mapInstance.value?.map?.updateSize());
         };
 
-        const getMagData = () => {
-            if (hasMag.value) {
-                MSP.send_message(MSPCodes.MSP_COMPASS_CONFIG, false, false, updateUi);
-            } else {
-                updateUi();
-            }
-        };
-
-        const getImuData = () => {
-            MSP.send_message(MSPCodes.MSP_RAW_IMU, false, false, getMagData);
-        };
-
-        const getAttitudeData = () => {
-            MSP.send_message(MSPCodes.MSP_ATTITUDE, false, false, getImuData);
-        };
-
-        const getGpsSvInfo = () => {
-            MSP.send_message(MSPCodes.MSP_GPS_SV_INFO, false, false, getAttitudeData);
-        };
-
-        const getCompGpsData = () => {
-            MSP.send_message(MSPCodes.MSP_COMP_GPS, false, false, getGpsSvInfo);
-        };
-
-        const getRawGpsData = () => {
-            MSP.send_message(MSPCodes.MSP_RAW_GPS, false, false, getCompGpsData);
-        };
-
-        const { addInterval, removeAllIntervals, pauseInterval, resumeInterval } = useInterval();
+        const { fetchGpsConfig, startPolling, pausePolling, resumePolling, stopPolling } = useGpsData();
+        const { sendGpsConfig } = useGpsSave();
 
         const checkConnectivity = () => {
             isOnline.value = ispConnected();
@@ -845,12 +853,10 @@ export default defineComponent({
         const loadGpsConfig = async () => {
             try {
                 if (!connectionStore.connectionValid) {
-                    GUI.content_ready();
                     return;
                 }
 
-                await MSP.promise(MSPCodes.MSP_FEATURE_CONFIG);
-                await MSP.promise(MSPCodes.MSP_GPS_CONFIG);
+                await fetchGpsConfig();
 
                 Object.assign(gpsConfig, fcStore.gpsConfig || {});
 
@@ -866,17 +872,15 @@ export default defineComponent({
                 isWaiting.value = true;
                 showMap.value = false;
 
-                addInterval("gps_pull", getRawGpsData, 100, true);
+                startPolling(hasMag, updateUi);
             } catch (error) {
                 console.error("Failed to load GPS configuration", error);
                 isOnline.value = ispConnected();
                 isWaiting.value = false;
-            } finally {
-                GUI.content_ready();
             }
         };
 
-        const saveConfig = () => {
+        const saveConfig = async () => {
             // The firmware answers MSP_SET_GPS_CONFIG with an error when it was
             // built without USE_GPS, and MSP_SET_FEATURE_CONFIG has been written
             // by then. Do not start the sequence at all.
@@ -884,26 +888,23 @@ export default defineComponent({
                 return undefined;
             }
 
-            return runSave(async () => {
-                // Warn before a pick that would take a port from another feature; a cancel here
-                // leaves the save untouched, before anything has been written to the FC.
-                if (!(await confirmPortConflicts())) {
-                    return;
-                }
+            // Warn before a pick that would take a port from another feature; a cancel here
+            // leaves the save untouched, before anything has been written to the FC, and counts
+            // as not saved.
+            if (!(await confirmPortConflicts())) {
+                return false;
+            }
 
+            return runSave(async () => {
                 const savedSnapshot = takeSnapshot();
 
                 Object.assign(fcStore.gpsConfig, gpsConfig);
 
                 // The CLI has its own queue, so the telemetry poll's MSP chain has to stop for
                 // the port write below rather than run alongside it.
-                pauseInterval("gps_pull");
+                pausePolling();
                 try {
-                    await MSP.promise(
-                        MSPCodes.MSP_SET_FEATURE_CONFIG,
-                        mspHelper.crunch(MSPCodes.MSP_SET_FEATURE_CONFIG),
-                    );
-                    await MSP.promise(MSPCodes.MSP_SET_GPS_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_GPS_CONFIG));
+                    await sendGpsConfig();
 
                     // gps_uart and gps_baud share the parameter group MSP_SET_GPS_CONFIG just
                     // wrote, and the persist below serialises that group, so this has to sit
@@ -921,14 +922,19 @@ export default defineComponent({
                         throw withSaveFailureMessage(error, i18n.getMessage("dronecanSaveFailed"));
                     }
 
-                    await saveAndReboot();
+                    // Error-aware persist: a timeout rejects here instead of leaving the save pending.
+                    await saveToEeprom();
+                    tabSwitchCleanup(() => {
+                        reboot();
+                    });
                 } finally {
-                    resumeInterval("gps_pull");
+                    resumePolling();
                 }
 
                 markClean(savedSnapshot);
             });
         };
+        registerTabSave(() => saveConfig());
 
         const initializeMap = () => {
             if (mapInstance.value || !mapRef.value) return;
@@ -954,7 +960,7 @@ export default defineComponent({
         });
 
         const teardown = () => {
-            removeAllIntervals();
+            stopPolling();
             teardownMapViewport();
             if (mapInstance.value?.destroy) {
                 mapInstance.value.destroy();
@@ -963,7 +969,7 @@ export default defineComponent({
         };
 
         onUnmounted(() => {
-            navigationStore.cleanup(teardown);
+            tabSwitchCleanup(teardown);
         });
 
         watch(showLoadMap, (visible) => {
@@ -992,6 +998,8 @@ export default defineComponent({
             gpsSbasItems,
             gpsConfig,
             gpsInfo,
+            formatShortDistance,
+            formatGroundSpeed,
             signalRows,
             hasGpsSensor,
             hasGpsBuildOption,
@@ -1060,6 +1068,11 @@ export default defineComponent({
     }
 
     .map-container {
+        /* Stay in normal flow so UiBox grows with the map (global .map-container
+           from other tabs must not pull this out via position:absolute). */
+        position: relative;
+        overflow: hidden;
+
         &:fullscreen {
             .fullscreen-map-styles();
         }

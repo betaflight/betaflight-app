@@ -73,23 +73,8 @@
 
                     <!-- Preferences -->
                     <UiBox title="Preferences">
-                        <SettingRow label="Speed units">
-                            <USelect
-                                v-model="local.speedUnits"
-                                :items="speedOptions"
-                                :ui="{ content: 'z-[3002]' }"
-                                size="sm"
-                                class="min-w-24"
-                            />
-                        </SettingRow>
-                        <SettingRow label="Altitude units">
-                            <USelect
-                                v-model="local.altitudeUnits"
-                                :items="altitudeOptions"
-                                :ui="{ content: 'z-[3002]' }"
-                                size="sm"
-                                class="min-w-24"
-                            />
+                        <SettingRow label="Speed in m/s" help="Show GPS speed in m/s instead of km/h or mph">
+                            <USwitch v-model="local.speedInMetersPerSecond" size="sm" />
                         </SettingRow>
                     </UiBox>
                 </div>
@@ -220,22 +205,22 @@
     </UModal>
 </template>
 
-<script setup>
+<script setup lang="ts">
 import { ref, watch, computed, toRaw } from "vue";
 import UiBox from "./UiBox.vue";
 import SettingRow from "./SettingRow.vue";
 import PercentInput from "./PercentInput.vue";
-import { mixerList } from "../user_settings_data.js";
-import { useSettingsStore } from "../stores/settings.js";
+import { mixerList, type CustomMix, type OverlayPosition, type UserSettings } from "../user_settings_data";
+import { useSettingsStore } from "../stores/settings";
 
 const open = defineModel("open", { type: Boolean, default: false });
 
 const settingsStore = useSettingsStore();
 
-const emit = defineEmits(["save"]);
+const emit = defineEmits<{ save: [settings: UserSettings] }>();
 
 // Deep-clone store settings into local state for editing
-function cloneSettings() {
+function cloneSettings(): UserSettings {
     return JSON.parse(JSON.stringify(toRaw(settingsStore.userSettings))); // NOSONAR
 }
 
@@ -248,11 +233,17 @@ watch(open, (val) => {
     }
 });
 
-// customMix is truthy object or null — expose as boolean for USwitch
+/** The chosen mixer's own motor order, which the craft is drawn with while Custom is on. */
+function mixFor(mixerConfiguration: number): CustomMix {
+    const mixer = mixerList[(mixerConfiguration || 3) - 1] ?? mixerList[2];
+    return { motorOrder: [...mixer.defaultMotorOrder], yawOffset: mixer.defaultYawOffset };
+}
+
+// customMix is a mix or null — expose as boolean for USwitch
 const customMixBool = computed({
     get: () => !!local.value.customMix,
-    set: (val) => {
-        local.value.customMix = val ? {} : null;
+    set: (val: boolean) => {
+        local.value.customMix = val ? mixFor(local.value.mixerConfiguration) : null;
     },
 });
 
@@ -277,20 +268,19 @@ const stickModeOptions = [
     { label: "Mode 4", value: 4 },
 ];
 
-const speedOptions = [
-    { label: "m/s", value: 1 },
-    { label: "kph", value: 2 },
-    { label: "mph", value: 3 },
-];
-
-const altitudeOptions = [
-    { label: "meters", value: 1 },
-    { label: "feet", value: 2 },
-];
-
 // Overlay position rows — driven by local state so grid columns align
+interface PositionRow {
+    label: string;
+    /** Positions are stored as percentage strings ("50%"); pv() parses, writes re-append %. */
+    obj: OverlayPosition & { size?: string; width?: string };
+    topKey: "top";
+    leftKey: "left";
+    sizeKey?: "size" | "width";
+    sizeLabel?: string;
+}
+
 const positionRows = computed(() => {
-    const rows = [
+    const rows: PositionRow[] = [
         { label: "Sticks", obj: local.value.sticks, topKey: "top", leftKey: "left", sizeKey: "size" },
         { label: "Craft", obj: local.value.craft, topKey: "top", leftKey: "left", sizeKey: "size" },
         { label: "Analyser", obj: local.value.analyser, topKey: "top", leftKey: "left", sizeKey: "size" },
@@ -313,23 +303,29 @@ const positionRows = computed(() => {
     return rows;
 });
 
-function pv(v) {
-    return Number.parseInt(v) || 0;
+// A missing value parses as NaN either way, so it reads as 0.
+function pv(v: string | undefined) {
+    return Number.parseInt(v ?? "") || 0;
 }
 
-function onLogoChange(e) {
-    const file = e.target.files?.[0];
+function onLogoChange(e: Event) {
+    const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) {
         return;
     }
     const reader = new FileReader();
-    reader.onload = (ev) => {
-        local.value.watermark.logo = ev.target.result;
+    reader.onload = () => {
+        // readAsDataURL() always gives a string once loaded
+        local.value.watermark.logo = typeof reader.result === "string" ? reader.result : null;
     };
     reader.readAsDataURL(file);
 }
 
 function onSave() {
+    // The mixer can change after Custom was switched on; save the mix of the one chosen.
+    if (local.value.customMix) {
+        local.value.customMix = mixFor(local.value.mixerConfiguration);
+    }
     const raw = JSON.parse(JSON.stringify(toRaw(local.value))); // NOSONAR
     emit("save", raw);
     open.value = false;
