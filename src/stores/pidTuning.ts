@@ -64,6 +64,23 @@ export const usePidTuningStore = defineStore("pidTuning", () => {
         return positions;
     };
 
+    /**
+     * The profiles the tab is actually showing. Names are read against these, not against
+     * fcStore.config.*Profile, which the status poller can change out from under the UI before
+     * the tab has synchronised. Reading by the live config key would make an external profile
+     * switch look like a name edit, blocking the very sync that would have adopted it.
+     */
+    const displayedProfiles = ref({
+        profile: fcStore.config.profile,
+        rateProfile: fcStore.config.rateProfile,
+        psasProfile: fcStore.config.psasProfile,
+    });
+
+    /** Adopt the profiles the FC is now running, once the tab has loaded their data. */
+    function setDisplayedProfiles(next: Partial<typeof displayedProfiles.value>) {
+        displayedProfiles.value = { ...displayedProfiles.value, ...next };
+    }
+
     /** The editable set: the same six objects the tab writes back over MSP, plus the profile names. */
     const serializeEdits = () =>
         JSON.stringify({
@@ -73,10 +90,14 @@ export const usePidTuningStore = defineStore("pidTuning", () => {
             filterConfig: fcStore.filterConfig,
             tuningSliders: sliderPositions(),
             wingConfig: fcStore.wingConfig,
+            psasConfig: fcStore.psasConfig,
             // Read the names off FC rather than taking them as arguments: the tab mirrors its
             // lifted refs into fcStore.config, and a second source would be free to drift (#5385).
-            pidProfileName: fcStore.config.pidProfileNames?.[fcStore.config.profile] ?? "",
-            rateProfileName: fcStore.config.rateProfileNames?.[fcStore.config.rateProfile] ?? "",
+            // Index by displayedProfiles, not fcStore.config.*Profile: the status poller can move
+            // the live config key before the tab syncs, and that must not read as a name edit.
+            pidProfileName: fcStore.config.pidProfileNames?.[displayedProfiles.value.profile] ?? "",
+            rateProfileName: fcStore.config.rateProfileNames?.[displayedProfiles.value.rateProfile] ?? "",
+            psasProfileName: fcStore.config.psasProfileNames?.[displayedProfiles.value.psasProfile] ?? "",
         });
 
     const {
@@ -117,10 +138,43 @@ export const usePidTuningStore = defineStore("pidTuning", () => {
         manualFilterCutoffs.dterm = null;
     }
 
-    const { dirty: profileChanged, markClean: markProfileSelectionClean } = useDirtyState(
-        () => `${fcStore.config.profile}:${fcStore.config.rateProfile}`,
+    // Per-axis baselines for the profile selection. The FC can switch one axis (e.g. PSAS)
+    // on its own; accepting that switch must not mark an unsaved selection on another axis
+    // (e.g. a rate profile the user picked but did not save) as clean.
+    const { dirty: profileAxisDirty, markClean: markProfileAxisClean } = useDirtyState(
+        () => String(fcStore.config.profile),
         { promptOnLeave: false },
     );
+    const { dirty: rateProfileAxisDirty, markClean: markRateProfileAxisClean } = useDirtyState(
+        () => String(fcStore.config.rateProfile),
+        { promptOnLeave: false },
+    );
+    const { dirty: psasProfileAxisDirty, markClean: markPsasProfileAxisClean } = useDirtyState(
+        () => String(fcStore.config.psasProfile),
+        { promptOnLeave: false },
+    );
+
+    const profileChanged = computed(
+        () => profileAxisDirty.value || rateProfileAxisDirty.value || psasProfileAxisDirty.value,
+    );
+
+    /**
+     * Adopt the FC's current profile selection as clean. Pass the axes the FC actually changed
+     * (or omit to mark all three). Per-axis so accepting a PSAS switch does not clear an unsaved
+     * rate/PID selection.
+     */
+    function markProfileSelectionClean(axes?: { profile?: boolean; rateProfile?: boolean; psasProfile?: boolean }) {
+        const all = !axes;
+        if (all || axes.profile) {
+            markProfileAxisClean();
+        }
+        if (all || axes.rateProfile) {
+            markRateProfileAxisClean();
+        }
+        if (all || axes.psasProfile) {
+            markPsasProfileAxisClean();
+        }
+    }
 
     // Rewriting profile data (MSP_SET_RESET_CURR_PID, MSP_COPY_PROFILE) needs a flag rather than a
     // baseline: switching back to the original profile really does undo a switch, but a reset or a
@@ -147,6 +201,8 @@ export const usePidTuningStore = defineStore("pidTuning", () => {
     return {
         hasChanges,
         hasEdits,
+        displayedProfiles,
+        setDisplayedProfiles,
         takeEditsSnapshot,
         markEditsClean,
         rememberManualFilterCutoffs,

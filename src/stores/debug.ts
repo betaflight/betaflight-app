@@ -23,7 +23,7 @@ import { defineStore } from "pinia";
 import { computed } from "vue";
 import { useFlightControllerStore } from "./fc";
 import semver from "semver";
-import { API_VERSION_1_47, API_VERSION_1_49 } from "../js/data_storage";
+import { API_VERSION_1_47, API_VERSION_1_49, API_VERSION_1_50 } from "../js/data_storage";
 import { addArrayElement, addArrayElementAfter } from "../js/utils/array";
 import { getDebugModes, getDebugFieldNames } from "../js/utils/debugModes";
 
@@ -66,6 +66,13 @@ export const useDebugStore = defineStore("debug", () => {
 
         if (semver.gte(apiVersion, API_VERSION_1_49)) {
             addArrayElement(result, "Pitot");
+        }
+
+        if (
+            semver.gte(fcStore.config.apiVersion, API_VERSION_1_50) &&
+            fcStore.config.buildOptions.includes("USE_PSAS")
+        ) {
+            addArrayElement(result, "PSAS");
         }
 
         return result;
