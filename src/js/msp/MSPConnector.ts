@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import MspHelper from "./MSPHelper";
+import { mspHelper } from "./MSPHelper";
 import { i18n } from "../localization";
 import MSP from "../msp";
 import { useFlightControllerStore } from "../../stores/fc";
@@ -109,7 +109,6 @@ class MSPConnectorImpl {
             serial.removeEventListener("receive", readSerialAdapter);
             serial.addEventListener("receive", readSerialAdapter);
 
-            const mspHelper = new MspHelper();
             MSP.listen(mspHelper.process_data.bind(mspHelper));
 
             MSP.send_message(MSPCodes.MSP_API_VERSION, false, false, () => {

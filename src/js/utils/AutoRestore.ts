@@ -21,7 +21,7 @@
 
 import { gui_log } from "../gui_log";
 import { i18n } from "../localization";
-import MspHelper from "../msp/MSPHelper";
+import { mspHelper } from "../msp/MSPHelper";
 import MSP from "../msp";
 import MSPCodes from "../msp/MSPCodes";
 import { serial } from "../serial";
@@ -61,7 +61,6 @@ class AutoRestore {
     private _callback: AutoRestoreCallback | null = null;
     /** The lease of the restore. The restore opens and closes the link through it. */
     private _lease: Lease | null = null;
-    private _mspHelper: MspHelper | null = null;
     private _cliLines: string[] | null = null;
     // Count of CLI lines that returned an error (rejected/###ERROR) during restore.
     private _skipped = 0;
@@ -126,8 +125,7 @@ class AutoRestore {
         serial.addEventListener("receive", this.boundHandleSerialReceive);
 
         // Create MSP helper and listen for incoming data
-        this._mspHelper = new MspHelper();
-        MSP.listen(this._mspHelper.process_data.bind(this._mspHelper));
+        MSP.listen(mspHelper.process_data.bind(mspHelper));
 
         // Set connect timeout — if API version not received within CONNECT_TIMEOUT_MS, abort
         addTimeout(

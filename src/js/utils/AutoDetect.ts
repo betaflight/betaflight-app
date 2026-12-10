@@ -21,7 +21,7 @@
 
 import { gui_log } from "../gui_log";
 import { i18n } from "../localization";
-import MspHelper from "../msp/MSPHelper";
+import { mspHelper } from "../msp/MSPHelper";
 import MSP from "../msp";
 import MSPCodes, { MSP2TextType } from "../msp/MSPCodes";
 import semver from "semver";
@@ -47,8 +47,6 @@ interface BoardTarget {
 
 /** Resolves truthy when the detected board is one the caller can build for. */
 type BoardDetectedCallback = (boardName: string) => boolean | Promise<boolean>;
-
-let mspHelper: MspHelper | null = null;
 
 /**
  * The longest time from the connect to the board information. The probe holds the operation
@@ -277,10 +275,10 @@ class AutoDetect {
             semver.gte(fcStore.config.apiVersion, API_VERSION_1_45) &&
             fcStore.config.flightControllerIdentifier === "BTFL"
         ) {
-            await MSP.promise(MSPCodes.MSP2_GET_TEXT, mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.BUILDKEY));
+            await MSP.promise(MSPCodes.MSP2_GET_TEXT, mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.BUILDKEY));
             await MSP.promise(
                 MSPCodes.MSP2_GET_TEXT,
-                mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.CRAFT_NAME),
+                mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.CRAFT_NAME),
             );
             await MSP.promise(MSPCodes.MSP_BUILD_INFO);
 
@@ -309,7 +307,6 @@ class AutoDetect {
             serial.removeEventListener("receive", this.boundHandleSerialReceive);
             serial.addEventListener("receive", this.boundHandleSerialReceive);
 
-            mspHelper = new MspHelper();
             MSP.listen(mspHelper.process_data.bind(mspHelper));
             // An MSP request that times out or is cancelled ends the probe: close the port and end
             // the lease. Before, the rejection was not handled and the port stayed open. A

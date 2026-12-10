@@ -31,13 +31,12 @@
 import { i18n } from "./localization";
 import MSP from "./msp";
 import MSPCodes from "./msp/MSPCodes";
+import { mspHelper } from "./msp/MSPHelper";
 import PortUsage from "./port_usage";
 import Discovery from "./discovery";
 import { isPersistentUsbBridge } from "./protocols/devices";
-import { API_VERSION_1_46 } from "./data_storage";
 import { gui_log } from "./gui_log";
 import { parseConnectDeeplink } from "./utils/connectDeeplink";
-import semver from "semver";
 import { serial } from "./serial";
 import {
     addressMatchesPath,
@@ -55,7 +54,6 @@ import { EventBus } from "../components/eventBus";
 import { useConnectionStore } from "../stores/connection";
 import { DEFAULT_BAUDS, useDevicesStore } from "../stores/devices";
 import { useDialogStore } from "../stores/dialog";
-import { useFlightControllerStore } from "../stores/fc";
 import { tabSwitchCleanup } from "./tab_adapters";
 import { addTimeout, killAllIntervals, killAllTimeouts, removeTimeout } from "./timers";
 import { useNavigationStore } from "../stores/navigation";
@@ -65,7 +63,6 @@ import {
     onOpen,
     onOpenVirtual,
     registerCliHotkey,
-    releaseArming,
     resetApplication,
     teardownConnectionUi,
     type SessionHooks,
@@ -423,7 +420,9 @@ function beginDisconnect() {
     getConnectionState().concludeReboot(false);
     dropTabAfterReconnect();
 
-    releaseArming(finishClose);
+    // A cancelled request also calls back: the disconnect finishes after every end of the request,
+    // and the close sees the intentional mark, so it does not tear down the UI again.
+    mspHelper.enableArming(() => finishClose());
 }
 
 // Disconnect when the FC is rebooting: identical to beginDisconnect but WITHOUT the
@@ -614,22 +613,13 @@ export function connectDisconnect({ automatic = false } = {}) {
 
 function finishClose() {
     const connectionStore = useConnectionStore();
-    const fcStore = useFlightControllerStore();
     const wasConnected = connectionStore.connectionValid;
-
-    if (semver.lt(fcStore.config.apiVersion, API_VERSION_1_46)) {
-        // close reset to custom defaults dialog
-        (document.getElementById("dialogResetToCustomDefaults") as HTMLDialogElement | null)?.close();
-    }
 
     closeSessionLink();
 
     if (connectionStore.virtualMode) {
         onClosed(true);
     }
-
-    // close problems dialog
-    document.getElementById("dialogReportProblems-closebtn")?.click();
 
     // unlock the device picker
     useDevicesStore().setPickerDisabled(false);
@@ -651,8 +641,8 @@ function finishClose() {
 
 // Complete the teardown for an UNEXPECTED disconnect (cable unplug / FC reboot / BLE drop).
 // finishClose() is never reached on this path because the protocol only emits a "disconnect"
-// event (no "removedDevice") for BLE/Capacitor/WebSocket/TCP. Deliberately does NOT call
-// releaseArming — the link is already gone, so that MSP callback would never fire.
+// event (no "removedDevice") for BLE/Capacitor/WebSocket/TCP. Deliberately does NOT re-enable
+// arming — the link is already gone, so that MSP callback would never fire.
 function finishUnexpectedDisconnect() {
     // Clear this connection's handshake watchdogs. addTimeout does NOT de-duplicate
     // names, so a stale timer left armed here would fire into a healthy successor connection.
@@ -812,8 +802,6 @@ function abortConnection(messageKey?: string) {
  * A handshake that fails after the open (for example, an API version that cannot be parsed) leaves
  * the link open. Close it, or the port stays held and the next connect cannot open it. Call this
  * after resetConnection: it removes the disconnect listener, so onClosed does not tear down twice.
- * Do not use finishClose or connectDisconnect here: finishClose compares the API version with
- * semver, which throws on the unparseable versions that this path rejects.
  */
 function closeRejectedLink() {
     const connectionState = getConnectionState();

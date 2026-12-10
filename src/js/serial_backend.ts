@@ -29,7 +29,7 @@
 import { i18n } from "./localization";
 // NOTE: this is a circular dependency, needs investigating
 import Features from "./Features";
-import MspHelper from "./msp/MSPHelper";
+import { mspHelper } from "./msp/MSPHelper";
 import VirtualFC from "./VirtualFC";
 import Beepers from "./Beepers";
 import { type CONFIGURATION_PROBLEM_FLAGS, useFlightControllerStore } from "../stores/fc";
@@ -79,9 +79,6 @@ interface ReportedProblem {
 
 const logHead = "[SERIAL-BACKEND]";
 
-// Created per connection in onOpen/onOpenVirtual; everything after the first handshake
-// response (hence the non-null assertions below) runs with it set.
-let mspHelper: MspHelper | undefined;
 let connectionTimestamp: number | null = null;
 let liveDataRefreshTimerId: ReturnType<typeof setInterval> | false = false;
 
@@ -253,16 +250,6 @@ export function resetApplication() {
 }
 
 /**
- * Re-enables arming before an intentional disconnect, then calls back. Without a handshake (no
- * MSP helper) it does not call back. The disconnect finishes after every end of the request, also
- * after a cancel: the close sees the intentional mark and does not tear down the UI again.
- * @param done - called when the release ends
- */
-export function releaseArming(done: () => void) {
-    mspHelper?.enableArming(() => done());
-}
-
-/**
  * Sets the connection timestamp, and copies it to the global CONNECTION object for the Vue
  * components after a small delay, so that the Vue app is mounted.
  */
@@ -338,7 +325,6 @@ export function onOpen(openInfo: unknown, hooksOfSession: SessionHooks) {
 
         hooks().startHandshakeTimeout();
         fcStore.resetState();
-        mspHelper = new MspHelper();
         MSP.listen(mspHelper.process_data.bind(mspHelper));
         MSP.onTimeout = () => hooksOfSession.onLinkTimeout();
 
@@ -408,8 +394,6 @@ export function onOpenVirtual(hooksOfSession: SessionHooks) {
 
     setConnectionTimestamp(Date.now());
 
-    mspHelper = new MspHelper();
-
     VirtualFC.setVirtualConfig();
 
     processBoardInfo();
@@ -438,7 +422,7 @@ function processCustomDefaults() {
                     dialogStore.close();
 
                     const buffer = [];
-                    buffer.push(mspHelper!.RESET_TYPES.CUSTOM_DEFAULTS);
+                    buffer.push(mspHelper.RESET_TYPES.CUSTOM_DEFAULTS);
                     MSP.send_message(MSPCodes.MSP_RESET_CONF, buffer, false);
 
                     addTimeout(
@@ -522,7 +506,7 @@ async function processBuildConfiguration() {
     if (buildOptionsSupported) {
         // get build key from firmware
         try {
-            await MSP.promise(MSPCodes.MSP2_GET_TEXT, mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.BUILDKEY));
+            await MSP.promise(MSPCodes.MSP2_GET_TEXT, mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.BUILDKEY));
         } catch (error) {
             console.error("Failed to request build key:", error);
         }
@@ -573,7 +557,7 @@ async function processCraftName() {
         if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
             await MSP.promise(
                 MSPCodes.MSP2_GET_TEXT,
-                mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.CRAFT_NAME),
+                mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.CRAFT_NAME),
             );
         } else {
             await MSP.promise(MSPCodes.MSP_NAME);
@@ -595,16 +579,15 @@ async function processCraftName() {
         try {
             await MSP.promise(
                 MSPCodes.MSP2_GET_TEXT,
-                mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.PILOT_NAME),
+                mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.PILOT_NAME),
             );
         } catch (error) {
             console.error("Failed to request pilot name:", error);
         }
     }
 
-    fcStore.config.armingDisabled = false;
     // A cancelled request (the link closed, or a disconnect cleared the queue) ends the handshake.
-    mspHelper!.disableArming((cancelled) => {
+    mspHelper.disableArming((cancelled) => {
         if (!cancelled) {
             setRtc();
         }
@@ -612,7 +595,7 @@ async function processCraftName() {
 }
 
 function setRtc() {
-    MSP.send_message(MSPCodes.MSP_SET_RTC, mspHelper!.crunch(MSPCodes.MSP_SET_RTC), false, finishOpen);
+    MSP.send_message(MSPCodes.MSP_SET_RTC, mspHelper.crunch(MSPCodes.MSP_SET_RTC), false, finishOpen);
 }
 
 function finishOpen() {

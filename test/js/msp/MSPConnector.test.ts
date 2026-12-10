@@ -34,7 +34,7 @@ vi.mock("../../../src/js/serial", async () => {
     return (await import("../leaseLinkMock")).serialModule(serialMock);
 });
 // Listener bookkeeping only; stubbing these also keeps the flasher import cycle out of the test.
-vi.mock("../../../src/js/msp/MSPHelper", () => ({ default: vi.fn() }));
+vi.mock("../../../src/js/msp/MSPHelper", () => ({ mspHelper: { process_data: vi.fn() } }));
 vi.mock("../../../src/js/timers", () => ({ addTimeout: vi.fn(), removeTimeout: vi.fn() }));
 vi.mock("../../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 
