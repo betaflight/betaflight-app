@@ -2495,7 +2495,6 @@ const saveConfig = async () => {
 
         gui_log(i18n.getMessage("sensorConfigSaved"));
 
-        // Error-aware persist: a timeout rejects here instead of leaving the save pending.
         await saveAndReboot();
 
         markClean(savedSnapshot);

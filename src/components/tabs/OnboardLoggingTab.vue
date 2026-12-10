@@ -674,7 +674,6 @@ export default defineComponent({
                 // refused port throws before anything reaches EEPROM.
                 await writeBlackboxPort();
 
-                // Error-aware persist: a timeout rejects here instead of leaving the save pending.
                 await saveAndReboot();
 
                 markClean(savedSnapshot);

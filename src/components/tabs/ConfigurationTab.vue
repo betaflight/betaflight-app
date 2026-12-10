@@ -535,7 +535,6 @@ export default defineComponent({
 
                 gui_log(i18n.getMessage("configurationSaved"));
 
-                // Error-aware persist: a timeout rejects here instead of leaving the save pending.
                 await saveAndReboot();
 
                 markClean(savedSnapshot);

@@ -922,7 +922,6 @@ export default defineComponent({
                         throw withSaveFailureMessage(error, i18n.getMessage("dronecanSaveFailed"));
                     }
 
-                    // Error-aware persist: a timeout rejects here instead of leaving the save pending.
                     await saveAndReboot();
                 } finally {
                     resumePolling();

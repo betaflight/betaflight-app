@@ -1335,7 +1335,6 @@ const saveConfig = async (withReboot = false) => {
         await sendFeatureConfig();
 
         if (withReboot) {
-            // Error-aware persist: a timeout rejects here instead of leaving the save pending.
             await saveAndReboot();
         } else {
             await saveToEeprom();
