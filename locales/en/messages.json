@@ -4328,6 +4328,13 @@
     "ledStripHelp": {
         "message": "The flight controller can control colors and effects of individual LEDs on a strip.<br />Configure LEDs on the grid, configure wiring order then attach LEDs on your aircraft according to grid positions. LEDs without wire ordering number will not be saved.<br />Double-click on a color to edit the HSV values."
     },
+    "ledStripGridLabel": {
+        "message": "LED grid",
+        "description": "Accessible name of the scrollable LED strip grid"
+    },
+    "ledStripTouchHint": {
+        "message": "Swipe to scroll the grid. Tap LEDs to select or deselect them."
+    },
     "ledStripColorSetupTitle": {
         "message": "Color setup",
         "description": "Color setup title of the led strip"
