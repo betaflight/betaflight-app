@@ -26,15 +26,26 @@ import { createPinia, setActivePinia } from "pinia";
 const connectionState = reactive({ connectionValid: true });
 const buildOptionsState = reactive({ hasFlightPlan: true });
 const sendCliCommandMock = vi.fn();
+const scheduleRebootReconnectMock = vi.fn();
 
 vi.mock("@/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 vi.mock("@/js/msp", () => ({ default: { send_cli_command: sendCliCommandMock } }));
+vi.mock("@/js/serial_backend", () => ({
+    scheduleRebootReconnect: scheduleRebootReconnectMock,
+    cancelRebootReconnect: vi.fn(),
+}));
 vi.mock("@/stores/connection", () => ({ useConnectionStore: () => connectionState }));
 vi.mock("@/composables/useBuildOptions", () => ({
     useBuildOptions: () => ({
         hasBuildOption: (opt: string) => opt === "USE_FLIGHT_PLAN" && buildOptionsState.hasFlightPlan,
     }),
+}));
+vi.mock("@/components/tabs/FlightPlan/FlightPlanMap.vue", () => ({
+    default: { template: "<div />" },
+}));
+vi.mock("@/components/tabs/FlightPlan/ElevationProfile.vue", () => ({
+    default: { template: "<div />" },
 }));
 
 const DialogStub = defineComponent({
@@ -94,6 +105,7 @@ describe("FlightPlanTab clear flow", () => {
         connectionState.connectionValid = true;
         buildOptionsState.hasFlightPlan = true;
         sendCliCommandMock.mockReset();
+        scheduleRebootReconnectMock.mockReset();
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
     });
@@ -127,6 +139,7 @@ describe("FlightPlanTab clear flow", () => {
 
         expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
         expect(sendCliCommandMock).toHaveBeenCalledWith("save", expect.any(Function), { timeoutMs: 5000 });
+        expect(scheduleRebootReconnectMock).toHaveBeenCalledTimes(1);
         expect(plan.waypoints.value).toHaveLength(0);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(0);
@@ -182,6 +195,39 @@ describe("FlightPlanTab clear flow", () => {
 
         expect(sendCliCommandMock).not.toHaveBeenCalled();
         expect(plan.waypoints.value).toHaveLength(0);
+        wrapper.unmount();
+    });
+
+    it("renders localised none pattern label for a HOLD waypoint in WaypointList", async () => {
+        vi.resetModules();
+        setActivePinia(createPinia());
+        const { useFlightPlan } = await import("@/composables/useFlightPlan");
+        const { default: WaypointList } = await import("@/components/tabs/FlightPlan/WaypointList.vue");
+
+        const plan = useFlightPlan();
+        plan.addWaypoint({
+            latitude: 52.1,
+            longitude: 5.1,
+            altitude: 100,
+            speed: 10,
+            type: "hold",
+            duration: 1,
+            pattern: "none",
+        });
+
+        const wrapper = mount(WaypointList, {
+            global: {
+                mocks: { $t: (key: string) => key },
+                stubs: {
+                    UiBox: defineComponent({ template: "<div><slot /></div>" }),
+                    Dialog: DialogStub,
+                    UButton: ButtonStub,
+                },
+            },
+        });
+        await flushPromises();
+
+        expect(wrapper.find(".hold-details").text()).toContain("flightPlanPatternNone");
         wrapper.unmount();
     });
 });

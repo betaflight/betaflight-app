@@ -131,6 +131,7 @@ const {
     updateWaypoint,
     cancelEdit,
     isModifierWaypointType,
+    defaultPatternFor,
 } = useFlightPlan();
 const {
     unitSystem,
@@ -166,7 +167,7 @@ const form = reactive({
     speed: roundSpeed(DEFAULT_SPEED_KTS),
     type: "flyover",
     duration: 1,
-    pattern: "circle",
+    pattern: defaultPatternFor("hold"),
 });
 
 // The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
@@ -220,6 +221,7 @@ const typeItems = computed(() => [
 ]);
 
 const patternItems = computed(() => [
+    { label: t("flightPlanPatternNone"), value: "none" },
     { label: t("flightPlanPatternCircle"), value: "circle" },
     { label: t("flightPlanPatternFigure8"), value: "figure8" },
     { label: t("flightPlanPatternOrbit"), value: "orbit" },
@@ -251,7 +253,7 @@ watch(editingWaypoint, (waypoint) => {
         form.speed = waypoint.type === "yaw_rate" ? waypoint.speed : roundSpeed(waypoint.speed);
         form.type = waypoint.type;
         form.duration = waypoint.duration;
-        form.pattern = waypoint.pattern === "none" ? "circle" : waypoint.pattern;
+        form.pattern = waypoint.pattern;
     }
 });
 
@@ -339,7 +341,15 @@ const speedForSave = () => {
 // Build a save payload, zeroing slots that aren't meaningful for the type so
 // modifier waypoints don't leak stale form values into CLI/FC round-trips.
 const buildPayload = () => {
-    const base = { type: form.type, latitude: 0, longitude: 0, altitude: 0, speed: 0, duration: 0, pattern: "none" };
+    const base = {
+        type: form.type,
+        latitude: 0,
+        longitude: 0,
+        altitude: 0,
+        speed: 0,
+        duration: 0,
+        pattern: defaultPatternFor(form.type),
+    };
     switch (form.type) {
         case "alt_change":
             return { ...base, altitude: altitudeForSave() };
@@ -355,7 +365,7 @@ const buildPayload = () => {
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
                 duration: form.duration,
-                pattern: form.pattern === "none" ? "circle" : form.pattern,
+                pattern: form.pattern,
             };
         default:
             return {
@@ -379,7 +389,7 @@ const resetForm = () => {
     form.speed = roundSpeed(DEFAULT_SPEED_KTS);
     form.type = "flyover";
     form.duration = 1;
-    form.pattern = "circle";
+    form.pattern = defaultPatternFor("hold");
 };
 
 // Handle save

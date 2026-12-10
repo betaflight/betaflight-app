@@ -23,15 +23,14 @@ import { reactive, computed } from "vue";
 import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
-import MSP from "../js/msp";
-import { isConnectionClosedError } from "./useMspCliSession";
+import { send, findCliError, saveAndReconnect } from "./useMspCliSession";
+import { withSaveFailureMessage } from "./useSaving";
 
 const STORAGE_KEY = "flightPlans";
 const DEFAULT_ALTITUDE = 400;
 const DEFAULT_TYPE = "flyover";
 const DEFAULT_SPEED = 10; // knots
-const CLI_COMMAND_TIMEOUT_MS = 2000;
-const CLI_SAVE_TIMEOUT_MS = 5000;
+const MAX_VERT_RATE_CMS = 0xffff; // firmware uint16_t vertRate
 
 // Unit conversion constants (configurator ↔ firmware)
 const FEET_TO_CM = 30.48;
@@ -67,6 +66,8 @@ const CLI_TO_TYPE: Record<string, string | undefined> = {
 const MODIFIER_TYPES = new Set(["alt_change", "delay", "yaw_rate"]);
 
 export const isModifierWaypointType = (type: string | undefined) => type !== undefined && MODIFIER_TYPES.has(type);
+
+export const defaultPatternFor = (type: string | undefined): string => (type === "hold" ? "circle" : "none");
 
 // Pattern mapping (configurator → firmware)
 const PATTERN_TO_CLI: Record<string, string | undefined> = {
@@ -258,7 +259,7 @@ export function useFlightPlan() {
             speed: waypointData.speed ?? DEFAULT_SPEED,
             type,
             duration: waypointData.duration ?? 0,
-            pattern: waypointData.pattern ?? (type === "hold" ? "circle" : "none"),
+            pattern: waypointData.pattern ?? defaultPatternFor(type),
             ...(waypointData.vertRate !== undefined ? { vertRate: waypointData.vertRate } : {}),
             ...(waypointData.yawBehaviour !== undefined ? { yawBehaviour: waypointData.yawBehaviour } : {}),
             order: state.waypoints.length,
@@ -408,30 +409,17 @@ export function useFlightPlan() {
         console.log("Cancelled editing");
     };
 
-    // Send a CLI command and return the response lines as a Promise
-    const sendCliCommand = (cmd: string, timeoutMs = CLI_COMMAND_TIMEOUT_MS) => {
-        return new Promise<string[]>((resolve, reject) => {
-            MSP.send_cli_command(
-                cmd,
-                (data, error) => {
-                    if (error) {
-                        reject(error);
-                        return;
-                    }
-                    if (!Array.isArray(data) || data.length === 0) {
-                        reject(new Error(`Empty response for: ${cmd}`));
-                        return;
-                    }
-                    const errorLine = data.find((line) => line.trimStart().startsWith("###ERROR"));
-                    if (errorLine) {
-                        reject(new Error(`CLI error for "${cmd}": ${errorLine.trim()}`));
-                        return;
-                    }
-                    resolve([...data]);
-                },
-                { timeoutMs },
-            );
-        });
+    // Send a CLI command with a finite timeout. Reject an empty reply or a command that the FC refused.
+    const sendCliCommand = async (cmd: string) => {
+        const lines = await send(cmd);
+        if (lines.length === 0) {
+            throw new Error(`Empty response for: ${cmd}`);
+        }
+        const cliError = findCliError(lines);
+        if (cliError) {
+            throw new Error(`CLI error for "${cmd}": ${cliError}`);
+        }
+        return lines;
     };
 
     // Parse a "waypoint insert ..." CLI line into a waypoint object
@@ -463,17 +451,17 @@ export function useFlightPlan() {
             speed: type === "yaw_rate" ? speedRaw : Math.round((speedRaw / KNOTS_TO_CMS) * 10) / 10,
             type,
             duration: Math.round((durationDs / MINUTES_TO_DECISECONDS) * 10) / 10,
-            pattern: CLI_TO_PATTERN[patternName] ?? "none",
+            pattern: CLI_TO_PATTERN[patternName] ?? defaultPatternFor(type),
             order: Number.parseInt(parts[2], 10),
         };
 
         if (parts.length >= 12) {
-            const vertRate = Number.parseInt(parts[10], 10);
+            const vertRate = /^\d+$/.test(parts[10]) ? Number(parts[10]) : Number.NaN;
             const yawBehaviour = parts[11].toUpperCase();
             if (
                 Number.isInteger(vertRate) &&
                 vertRate >= 0 &&
-                vertRate <= 65535 &&
+                vertRate <= MAX_VERT_RATE_CMS &&
                 VALID_YAW_BEHAVIOURS.has(yawBehaviour)
             ) {
                 waypoint.vertRate = vertRate;
@@ -492,16 +480,17 @@ export function useFlightPlan() {
         const speedRaw = wp.type === "yaw_rate" ? Math.round(wp.speed) : Math.round(wp.speed * KNOTS_TO_CMS);
         const typeCli = TYPE_TO_CLI[wp.type] ?? "FLYOVER";
         const durationDs = Math.round(wp.duration * MINUTES_TO_DECISECONDS);
-        const patternCli = PATTERN_TO_CLI[wp.pattern] ?? "NONE";
+        const patternCli = PATTERN_TO_CLI[wp.pattern] ?? PATTERN_TO_CLI[defaultPatternFor(wp.type)] ?? "NONE";
 
         const base = `waypoint insert ${index} ${lat} ${lon} ${altCm} ${speedRaw} ${typeCli} ${durationDs} ${patternCli}`;
-        if (wp.vertRate !== undefined || wp.yawBehaviour !== undefined) {
-            const vertRate =
-                wp.vertRate !== undefined && Number.isFinite(wp.vertRate)
-                    ? Math.min(65535, Math.max(0, Math.round(wp.vertRate)))
-                    : 0;
-            const yawUpper = wp.yawBehaviour?.toUpperCase();
-            const yawCli = yawUpper && VALID_YAW_BEHAVIOURS.has(yawUpper) ? yawUpper : "DEFAULT";
+        const vertRate =
+            wp.vertRate !== undefined && Number.isFinite(wp.vertRate)
+                ? Math.min(MAX_VERT_RATE_CMS, Math.max(0, Math.round(wp.vertRate)))
+                : 0;
+        const yawUpper = wp.yawBehaviour?.toUpperCase();
+        const yawCli = yawUpper && VALID_YAW_BEHAVIOURS.has(yawUpper) ? yawUpper : "DEFAULT";
+        // Omit the trailing pair when it matches firmware defaults so older firmware (2026.6.x) accepts the command.
+        if (vertRate !== 0 || yawCli !== "DEFAULT") {
             return `${base} ${vertRate} ${yawCli}`;
         }
         return base;
@@ -543,7 +532,7 @@ export function useFlightPlan() {
     };
 
     // Save waypoints to flight controller via CLI
-    const saveToFC = async () => {
+    const saveToFC = async (): Promise<void> => {
         try {
             const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
 
@@ -555,8 +544,11 @@ export function useFlightPlan() {
                 await sendCliCommand(waypointToCliCommand(sorted[i], i));
             }
 
-            // Persist to EEPROM
-            await sendCliCommand("save");
+            // Persist to EEPROM and schedule reconnect after FC reboot
+            const { ok, error } = await saveAndReconnect();
+            if (!ok) {
+                throw error ?? new Error("save failed");
+            }
 
             gui_log(i18n.getMessage("flightPlanSavedToFC"));
 
@@ -564,29 +556,21 @@ export function useFlightPlan() {
             savePlan();
             console.log(`Saved ${sorted.length} waypoints to FC`);
         } catch (error) {
-            console.error("Failed to save flight plan to FC:", error);
-            gui_log(i18n.getMessage("flightPlanFCSaveError"));
+            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
         }
     };
 
     // Clear waypoints on the flight controller
-    const clearOnFC = async (): Promise<boolean> => {
+    const clearOnFC = async (): Promise<void> => {
         try {
             await sendCliCommand("waypoint clear");
-            try {
-                await sendCliCommand("save", CLI_SAVE_TIMEOUT_MS);
-            } catch (error) {
-                // `save` reboots the FC, so the port can close before the reply arrives.
-                if (!isConnectionClosedError(error)) {
-                    throw error;
-                }
+            const { ok, error } = await saveAndReconnect();
+            if (!ok) {
+                throw error ?? new Error("save failed");
             }
             gui_log(i18n.getMessage("flightPlanClearedFC"));
-            return true;
         } catch (error) {
-            console.error("Failed to clear flight plan on FC:", error);
-            gui_log(i18n.getMessage("flightPlanFCSaveError"));
-            return false;
+            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
         }
     };
 
@@ -639,5 +623,6 @@ export function useFlightPlan() {
         cancelEdit,
         getWaypointTypeLabel,
         isModifierWaypointType,
+        defaultPatternFor,
     };
 }
