@@ -23,21 +23,30 @@ import semver from "semver";
 import MSP from "@/js/msp";
 import MSPCodes, { MSP2TextType } from "@/js/msp/MSPCodes";
 import { mspHelper } from "@/js/msp/MSPHelper";
-import { API_VERSION_1_45, API_VERSION_1_47, API_VERSION_1_49 } from "@/js/data_storage";
+import { API_VERSION_1_45, API_VERSION_1_47, API_VERSION_1_49, API_VERSION_1_50 } from "@/js/data_storage";
 import { useFlightControllerStore } from "@/stores/fc";
 
 /** `fcStore.copyProfile.type`: which kind of profile MSP_COPY_PROFILE copies. */
 export enum CopyProfileType {
     PID = 0,
     RATE = 1,
+    PSAS = 2,
 }
 
 /** Rate profiles share MSP_SELECT_SETTING with PID profiles; the high bit marks a rate profile. */
 const RATE_PROFILE_SELECT_FLAG = 128;
 
+/** PSAS profiles share MSP_SELECT_SETTING with PID profiles; bit 5 (32) marks a PSAS profile. */
+const PSAS_PROFILE_SELECT_FLAG = 32;
+
 const hasWing = () => {
     const fcStore = useFlightControllerStore();
     return semver.gte(fcStore.config.apiVersion, API_VERSION_1_49) && fcStore.config.buildOptions.includes("USE_WING");
+};
+
+const hasPSAS = () => {
+    const fcStore = useFlightControllerStore();
+    return semver.gte(fcStore.config.apiVersion, API_VERSION_1_50) && fcStore.config.buildOptions.includes("USE_PSAS");
 };
 
 /**
@@ -83,13 +92,62 @@ export function usePidTuningMsp() {
         if (hasWing()) {
             await MSP.promise(MSPCodes.MSP_WING);
         }
+
+        // Plane SAS
+        if (hasPSAS()) {
+            await MSP.promise(
+                MSPCodes.MSP2_GET_TEXT,
+                mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.PSAS_PROFILE_NAME),
+            );
+            await MSP.promise(MSPCodes.MSP_PSAS_CONFIG);
+        }
     };
+
+    async function savePsasConfig(psasProfile?: number) {
+        // A TX-driven profile switch while edits are pending leaves the tab showing the
+        // old profile (syncProfileFromFc bails on hasEdits). Writing now would land the
+        // displayed data in the newly active profile. Refuse unless the caller proves the
+        // displayed profile still matches the FC's live one.
+        if (psasProfile !== undefined && fcStore.config.psasProfile !== psasProfile) {
+            throw new Error(
+                `PSAS profile mismatch: FC is on ${fcStore.config.psasProfile}, ` +
+                    `UI shows ${psasProfile}. Save refused to avoid writing to the wrong profile.`,
+            );
+        }
+        await MSP.promise(MSPCodes.MSP_SET_PSAS_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_PSAS_CONFIG));
+        if (fcStore.config.psasProfileNames) {
+            // Re-check after the config write: the FC can switch profiles during that round
+            // trip too. If it did, do not copy or send the name — it would overwrite the new
+            // profile's name and then be persisted to EEPROM. Report the mismatch instead.
+            if (psasProfile !== undefined && fcStore.config.psasProfile !== psasProfile) {
+                throw new Error(
+                    `PSAS profile changed during save: FC is on ${fcStore.config.psasProfile}, ` +
+                        `UI shows ${psasProfile}. The PSAS name was not written to avoid ` +
+                        `overwriting the new profile's name.`,
+                );
+            }
+            // The text encoder reads the live key, so make sure it holds the displayed
+            // profile's name. The check above guarantees live === displayed here, making
+            // this a no-op in the normal path.
+            const nameKey = psasProfile ?? fcStore.config.psasProfile;
+            fcStore.config.psasProfileNames[fcStore.config.psasProfile] =
+                fcStore.config.psasProfileNames[nameKey] ?? "";
+            await MSP.promise(
+                MSPCodes.MSP2_SET_TEXT,
+                mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.PSAS_PROFILE_NAME),
+            );
+        }
+    }
 
     /**
      * Write the tab's config to the FC (RAM only; the caller persists to EEPROM). Profile names are
      * sent from fcStore.config, so the caller mirrors its inputs there first.
      */
-    const writePidTuningConfig = async () => {
+    const writePidTuningConfig = async (displayed?: {
+        profile?: number;
+        rateProfile?: number;
+        psasProfile?: number;
+    }) => {
         // Save PIDs
         await MSP.promise(MSPCodes.MSP_SET_PID, mspHelper.crunch(MSPCodes.MSP_SET_PID));
 
@@ -107,13 +165,41 @@ export function usePidTuningMsp() {
 
         // Save profile names to firmware (API 1.45+)
         if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
+            // Same guard as PSAS: if the FC's live profile diverged from the one the tab
+            // displays (e.g. a TX switch while edits are pending), refuse rather than write the
+            // displayed name into the newly active profile. The text encoder reads the live key,
+            // so copy the displayed name there only after the check passes.
+            if (displayed?.profile !== undefined && fcStore.config.profile !== displayed.profile) {
+                throw new Error(
+                    `PID profile mismatch: FC is on ${fcStore.config.profile}, ` +
+                        `UI shows ${displayed.profile}. Save refused to avoid writing to the wrong profile.`,
+                );
+            }
+            if (displayed?.rateProfile !== undefined && fcStore.config.rateProfile !== displayed.rateProfile) {
+                throw new Error(
+                    `Rate profile mismatch: FC is on ${fcStore.config.rateProfile}, ` +
+                        `UI shows ${displayed.rateProfile}. Save refused to avoid writing to the wrong profile.`,
+                );
+            }
             if (fcStore.config.pidProfileNames) {
+                const pidKey = displayed?.profile ?? fcStore.config.profile;
+                fcStore.config.pidProfileNames[fcStore.config.profile] = fcStore.config.pidProfileNames[pidKey] ?? "";
                 await MSP.promise(
                     MSPCodes.MSP2_SET_TEXT,
                     mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.PID_PROFILE_NAME),
                 );
             }
             if (fcStore.config.rateProfileNames) {
+                // The FC can switch rate profiles while the PID-name request above is pending.
+                if (displayed?.rateProfile !== undefined && fcStore.config.rateProfile !== displayed.rateProfile) {
+                    throw new Error(
+                        `Rate profile mismatch: FC is on ${fcStore.config.rateProfile}, ` +
+                            `UI shows ${displayed.rateProfile}. Save refused to avoid writing to the wrong profile.`,
+                    );
+                }
+                const rateKey = displayed?.rateProfile ?? fcStore.config.rateProfile;
+                fcStore.config.rateProfileNames[fcStore.config.rateProfile] =
+                    fcStore.config.rateProfileNames[rateKey] ?? "";
                 await MSP.promise(
                     MSPCodes.MSP2_SET_TEXT,
                     mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.RATE_PROFILE_NAME),
@@ -124,6 +210,11 @@ export function usePidTuningMsp() {
         // Save Wing config (API 1.49+, WING build)
         if (hasWing()) {
             await MSP.promise(MSPCodes.MSP_SET_WING, mspHelper.crunch(MSPCodes.MSP_SET_WING));
+        }
+
+        // Plane SAS
+        if (hasPSAS()) {
+            await savePsasConfig(displayed?.psasProfile);
         }
     };
 
@@ -147,6 +238,13 @@ export function usePidTuningMsp() {
     /** Reset the active PID profile to defaults, in the FC's RAM. */
     const resetPidProfile = () => MSP.promise(MSPCodes.MSP_SET_RESET_CURR_PID);
 
+    /** Switch the FC to another PSAS profile. */
+    const selectPsasProfile = (psasProfile: number) =>
+        MSP.promise(MSPCodes.MSP_SELECT_SETTING, [psasProfile | PSAS_PROFILE_SELECT_FLAG]);
+
+    /** Reset the active PSAS profile to defaults, in the FC's RAM. */
+    const resetPsasProfile = () => MSP.promise(MSPCodes.MSP_SET_RESET_CURR_PSAS);
+
     return {
         loadPidTuningData,
         writePidTuningConfig,
@@ -154,5 +252,7 @@ export function usePidTuningMsp() {
         selectRateProfile,
         copyProfile,
         resetPidProfile,
+        selectPsasProfile,
+        resetPsasProfile,
     };
 }
