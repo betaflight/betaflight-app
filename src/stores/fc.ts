@@ -728,6 +728,7 @@ export function createInitialState(): FcState {
             psas_trim_rate: 40,
             psas_trim_limit: 50,
             psas_trim_tau_reset: 350,
+            psas_trim_neutral: [0, 0, 0],
         },
         ledConfigValues: {},
         ledConfigValuesLoaded: false,
