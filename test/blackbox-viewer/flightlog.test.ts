@@ -21,8 +21,8 @@
 
 import { describe, expect, it } from "vitest";
 import { FlightLog } from "../../src/blackbox-viewer/flightlog";
-import { FIRMWARE_TYPE_BETAFLIGHT, FlightLogEvent } from "../../src/blackbox-viewer/flightlog_fielddefs";
-import { flightModeEvent, HEADER, headerBytes, mixedLog, signedVB } from "./syntheticLog";
+import { FIRMWARE_TYPE_BETAFLIGHT } from "../../src/blackbox-viewer/flightlog_fielddefs";
+import { adjustmentEvent, flightModeEvent, floatAdjustmentEvent, HEADER, headerBytes, mixedLog } from "./syntheticLog";
 
 function open(groups = 6, extraHeader: string[] = []) {
     const { bytes, frames } = mixedLog(groups, extraHeader);
@@ -131,49 +131,36 @@ describe("FlightLog", () => {
         expect(chunkZero.events.at(-1)).toMatchObject({ event: 30, time: chunkOneStart });
     });
 
+    it("decodes in-flight adjustments in tuning units", () => {
+        const { bytes } = mixedLog(5, [], {
+            0: [6, 9, 15, 18].flatMap((func) => adjustmentEvent(func, 45)),
+            1: [7, 10, 16, 19].flatMap((func) => adjustmentEvent(func, 80)),
+            2: [8, 11, 17, 20].flatMap((func) => adjustmentEvent(func, 60)),
+            3: [...adjustmentEvent(1, 45), ...floatAdjustmentEvent(19, 1)],
+        });
+        const flightLog = new FlightLog(new Uint8Array(bytes));
+        expect(flightLog.openLog(0)).toBe(true);
+
+        const decoded = flightLog
+            .getChunksInTimeRange(flightLog.getMinTime(), flightLog.getMaxTime())
+            .flatMap((chunk) => chunk.events.map((event) => event.data));
+        const axes = ["Pitch & Roll", "Yaw", "Pitch", "Roll"];
+
+        expect(decoded).toMatchObject([
+            ...axes.map((axis) => ({ name: `${axis} P`, value: 45 })),
+            ...axes.map((axis) => ({ name: `${axis} I`, value: 80 })),
+            ...axes.map((axis) => ({ name: `${axis} D`, value: 60 })),
+            { name: "RC Rate", value: 0.45 },
+            { name: "Roll I", value: 0.1 },
+        ]);
+    });
+
     it("compares the logged rate against the one the header asks for", () => {
         const { flightLog } = open(6, ["H looptime:1000", "H pid_process_denom:1"]);
 
         // 1 kHz loop, every iteration logged; the frames are 1 ms apart, so they agree.
         expect(flightLog.getBlackboxRate()).toBe(1000);
         expect(flightLog.isWrongLogRate()).toBe(false);
-    });
-});
-
-describe("FlightLog in-flight adjustments", () => {
-    function adjustments(...payloads: number[][]) {
-        const events = payloads.flatMap((payload) => [
-            "E".codePointAt(0)!,
-            FlightLogEvent.INFLIGHT_ADJUSTMENT,
-            ...payload,
-        ]);
-        const { bytes } = mixedLog(2, [], { 0: events });
-        const flightLog = new FlightLog(new Uint8Array(bytes));
-        expect(flightLog.openLog(0)).toBe(true);
-        const [chunk] = flightLog.getChunksInTimeRange(flightLog.getMinTime(), flightLog.getMaxTime());
-        return chunk.events.map((event) => event.data);
-    }
-
-    it.each([
-        ["Pitch & Roll", 6],
-        ["Yaw", 9],
-        ["Pitch", 15],
-        ["Roll", 18],
-    ] as const)("keeps integer %s gains in PID tuning units", (axis, p) => {
-        const gains = adjustments([p, ...signedVB(45)], [p + 1, ...signedVB(80)], [p + 2, ...signedVB(60)]);
-        expect(gains).toMatchObject([
-            { name: `${axis} P`, value: 45 },
-            { name: `${axis} I`, value: 80 },
-            { name: `${axis} D`, value: 60 },
-        ]);
-    });
-
-    it("preserves RC rate and legacy floating-point PID scaling", () => {
-        // The high bit selects a little-endian float (1.0) instead of a signed variable-byte integer.
-        expect(adjustments([1, ...signedVB(45)], [0x80 | 19, 0, 0, 0x80, 0x3f])).toMatchObject([
-            { name: "RC Rate", value: 0.45 },
-            { name: "Roll I", value: 0.1 },
-        ]);
     });
 });
 
