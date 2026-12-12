@@ -22,10 +22,10 @@ function calmWeather(overrides: Partial<CurrentWeather> = {}): CurrentWeather {
         windGusts: 3,
         cloudCover: 10,
         visibility: 20000,
-        weatherCode: 0,
+        condition: "clearSky",
         weatherDescription: "preflightWmoClearSky",
         pressure: 1013.25,
-        isDay: 1,
+        isDay: true,
         ...overrides,
     };
 }
@@ -662,36 +662,146 @@ describe("IP geolocation consent", () => {
     });
 });
 
-describe("usePreflight flight-window weather", () => {
-    it("keeps zero values and the selected location's timezone", async () => {
-        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue({
-            ok: true,
-            json: async () => ({
-                timezone: "Pacific/Kiritimati",
-                current: {},
-                daily: {
-                    time: [],
-                    daylight_duration: [0],
-                    uv_index_max: [0],
-                    temperature_2m_max: [0],
-                    temperature_2m_min: [0],
-                },
-                hourly: { time: [] },
+function serviceReply(body: unknown): Response {
+    return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+}
+
+describe("usePreflight weather", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("keeps zero values, the location's timezone and the credit", async () => {
+        const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            serviceReply({
+                location: { lat: 1.86, lon: -157.4, timezone: "Pacific/Kiritimati", utcOffsetSeconds: 50400 },
+                current: { time: "2026-12-12T00:00:00Z", condition: "unknown" },
+                daily: [
+                    {
+                        date: "2026-12-12",
+                        condition: "unknown",
+                        daylightDuration: 0,
+                        uvIndexMax: 0,
+                        temperatureMax: 0,
+                        temperatureMin: 0,
+                    },
+                ],
+                hourly: [],
+                attribution: "Weather data by Open-Meteo.com (CC BY 4.0)",
             }),
-        } as Response);
-        try {
-            await preflight.fetchWeather(1.87, -157.4);
-            expect(preflight.weather.timezone).toBe("Pacific/Kiritimati");
-            expect(preflight.weather.daily).toMatchObject({
-                daylightDuration: 0,
-                uvIndexMax: 0,
-                temperatureMax: 0,
-                temperatureMin: 0,
-            });
-            expect(String(fetch.mock.calls[0][0])).toContain("timezone=auto");
-        } finally {
-            fetch.mockRestore();
-        }
+        );
+
+        await preflight.fetchWeather(1.87, -157.4);
+
+        expect(preflight.weather.timezone).toBe("Pacific/Kiritimati");
+        expect(preflight.weather.daily).toMatchObject({
+            daylightDuration: 0,
+            uvIndexMax: 0,
+            temperatureMax: 0,
+            temperatureMin: 0,
+        });
+        expect(preflight.weather.attribution).toBe("Weather data by Open-Meteo.com (CC BY 4.0)");
+        expect(String(fetch.mock.calls[0][0])).toBe(
+            "https://preflight.betaflight.com/v1/weather?lat=1.87000&lon=-157.40000",
+        );
+    });
+
+    it("shows times local to the location, across a daylight saving change", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            serviceReply({
+                location: { lat: -33.86, lon: 151.2, timezone: "Australia/Sydney", utcOffsetSeconds: 36000 },
+                current: { time: "2026-04-04T08:00:00Z", condition: "partlyCloudy", isDay: true, pressureMsl: 1013 },
+                hourly: [{ time: "2026-04-04T08:00:00Z", windSpeed10m: 4 }],
+                daily: [
+                    { date: "2026-04-04", condition: "slightRainShowers", sunrise: "2026-04-03T20:10:00Z" },
+                    { date: "2026-04-05", condition: "thunderstormHeavyHail", sunrise: "2026-04-04T20:11:00Z" },
+                ],
+                attribution: "Weather",
+            }),
+        );
+
+        await preflight.fetchWeather(-33.86, 151.2);
+
+        expect(preflight.weather.hourly?.[0]).toMatchObject({
+            time: "2026-04-04T19:00",
+            windSpeed10m: 4,
+            windGusts: null,
+        });
+        expect(preflight.weather.daily?.sunrise).toBe("2026-04-04T07:10");
+        expect(preflight.weather.forecast?.[1].sunrise).toBe("2026-04-05T06:11");
+        expect(preflight.weather.current).toMatchObject({
+            condition: "partlyCloudy",
+            weatherDescription: "preflightWmoPartlyCloudy",
+            pressure: 1013,
+            isDay: true,
+            temperature: null,
+        });
+        expect(preflight.weather.forecast?.map((day) => day.weatherDescription)).toEqual([
+            "preflightWmoSlightRainShowers",
+            "preflightWmoThunderstormHeavyHail",
+        ]);
+    });
+
+    it("falls back to the UTC offset without a usable time zone", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            serviceReply({
+                location: { lat: 0, lon: 0, timezone: "Not/AZone", utcOffsetSeconds: -3600 },
+                hourly: [{ time: "2026-12-12T00:30:00Z" }],
+                daily: [],
+                attribution: "Weather",
+            }),
+        );
+
+        await preflight.fetchWeather(0, 0);
+
+        expect(preflight.weather.hourly?.[0].time).toBe("2026-12-11T23:30");
+        expect(preflight.weather.current).toBeNull();
+    });
+
+    it("keeps the service's error", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            new Response(JSON.stringify({ error: "Weather unavailable." }), { status: 503 }),
+        );
+
+        await preflight.fetchWeather(0, 0);
+
+        expect(preflight.weather.error).toBe("Weather unavailable.");
+        expect(preflight.weather.loading).toBe(false);
+    });
+});
+
+describe("usePreflight space weather", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("reads the current Kp and today's storm scales", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            serviceReply({
+                kp: 3.67,
+                kpTime: "2026-12-12T03:00:00Z",
+                scales: { geomagnetic: 1, solarRadiation: 0, radioBlackout: 2 },
+                attribution: "NOAA Space Weather Prediction Center",
+            }),
+        );
+
+        await preflight.fetchSolarActivity();
+
+        expect(preflight.solar.kpIndex).toBe(3.67);
+        expect(preflight.solar.kpTimestamp).toBe("2026-12-12 03:00 UTC");
+        expect(preflight.solar.stormLevel).toEqual({ geoStorm: "1", solarRadiation: "0", radioBlackout: "2" });
+        expect(preflight.solar.attribution).toBe("NOAA Space Weather Prediction Center");
+    });
+
+    it("leaves Kp unknown when the service has none", async () => {
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(serviceReply({ attribution: "NOAA" }));
+
+        await preflight.fetchSolarActivity();
+
+        expect(preflight.solar.kpIndex).toBeNull();
+        expect(preflight.solar.kpTimestamp).toBeNull();
+        expect(preflight.solar.stormLevel).toBeNull();
+        expect(preflight.solar.error).toBeNull();
     });
 });
 
