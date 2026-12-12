@@ -28,13 +28,7 @@ import { sortNotams, kmToNm, type NotamItem } from "../js/notam/index";
 import { fetchFromFaa } from "../js/notam/faa";
 import { fetchFromOpenAip } from "../js/notam/openaip";
 import { parseCountryCodes } from "../js/notam/countries";
-import {
-    OBSTACLE_RADIUS_M,
-    fetchObstacleElements,
-    parseObstacles,
-    type Obstacle,
-    type OverpassElement,
-} from "../js/obstacles/overpass";
+import type { Obstacle } from "../js/obstacles/obstacles";
 import { analyseTerrain, fetchTerrain, type TerrainAnalysis, type TerrainProfile } from "../js/terrain/terrain";
 import { METERS_TO_FEET } from "../js/utils/common";
 import { preflightApi, type WeatherCondition } from "../js/PreflightApi";
@@ -570,11 +564,11 @@ const obstacles = reactive({
     loading: false,
     error: null as string | null,
     items: [] as Obstacle[],
+    /** When the OpenStreetMap data behind the items was taken. */
+    dataDate: null as string | null,
+    attribution: null as string | null,
     lastFetched: null as Date | null,
 });
-
-// Obstacles rarely change, so each location is fetched once per session, keyed to ~10 m.
-const obstacleCache = new Map<string, CachedObstacles>();
 
 const terrain = reactive({
     loading: false,
@@ -1174,83 +1168,30 @@ async function fetchNotams(lat: number, lon: number): Promise<void> {
     }
 }
 
-/** Raw OpenStreetMap elements, so distances are measured from each caller's own launch point. */
-type CachedObstacles = { elements: OverpassElement[]; fetchedAt: Date };
-
 /**
- * Lookups are keyed, and queried, at the launch point rounded to 4 decimals, so any point with the
- * same key is at most ~8 m from where the query was centred. The query reaches this much further,
- * so it covers the full radius around every such point.
- */
-const OBSTACLE_LOOKUP_MARGIN_M = 15;
-
-/** The Overpass request in flight, if any. */
-let pendingObstacleLookup: { key: string; promise: Promise<CachedObstacles> } | null = null;
-
-/**
- * Run at most one Overpass request at a time, as its usage policy asks. A lookup for the location
- * already being fetched joins that request; one for another location waits for it to finish, and
- * is dropped if a newer lookup started meanwhile.
- * @returns null when the lookup was superseded.
- */
-async function lookupObstacles(
-    keyLat: number,
-    keyLon: number,
-    key: string,
-    requestId: number,
-): Promise<CachedObstacles | null> {
-    while (pendingObstacleLookup) {
-        if (pendingObstacleLookup.key === key) {
-            return pendingObstacleLookup.promise;
-        }
-        await pendingObstacleLookup.promise.catch(() => undefined);
-        if (requestId !== obstacleRequestId) {
-            return null;
-        }
-    }
-    const pending = {
-        key,
-        promise: fetchObstacleElements(keyLat, keyLon, OBSTACLE_RADIUS_M + OBSTACLE_LOOKUP_MARGIN_M)
-            .then((elements) => {
-                const entry = { elements, fetchedAt: new Date() };
-                obstacleCache.set(key, entry);
-                return entry;
-            })
-            .finally(() => {
-                if (pendingObstacleLookup === pending) {
-                    pendingObstacleLookup = null;
-                }
-            }),
-    };
-    pendingObstacleLookup = pending;
-    return pending.promise;
-}
-
-/**
- * Fetch ground obstacles around a location from OpenStreetMap.
- * @param force  query again even when the location is cached, e.g. for a retry.
+ * Fetch ground obstacles around a location. Repeat lookups come from the HTTP cache.
+ * @param force  bypass the cache, e.g. for a retry.
  */
 async function fetchObstacles(lat: number, lon: number, force = false): Promise<void> {
     const requestId = ++obstacleRequestId;
-    const keyLat = Number(lat.toFixed(4));
-    const keyLon = Number(lon.toFixed(4));
-    const key = `${keyLat},${keyLon}`;
     obstacles.error = null;
-    const cached = force ? undefined : obstacleCache.get(key);
-    if (cached) {
-        obstacles.items = parseObstacles(cached.elements, lat, lon, OBSTACLE_RADIUS_M);
-        obstacles.lastFetched = cached.fetchedAt;
-        obstacles.loading = false;
-        return;
-    }
     obstacles.items = [];
     obstacles.lastFetched = null;
     obstacles.loading = true;
     try {
-        const result = await lookupObstacles(keyLat, keyLon, key, requestId);
-        if (result && requestId === obstacleRequestId) {
-            obstacles.items = parseObstacles(result.elements, lat, lon, OBSTACLE_RADIUS_M);
-            obstacles.lastFetched = result.fetchedAt;
+        const report = await preflightApi.obstacles(lat, lon, force);
+        if (requestId === obstacleRequestId) {
+            obstacles.items = report.items.map((item) => ({
+                id: item.id,
+                kind: item.kind,
+                name: item.name ?? null,
+                distance: item.distance,
+                height: item.height ?? null,
+                voltage: item.voltage ?? null,
+            }));
+            obstacles.dataDate = report.dataDate ?? null;
+            obstacles.attribution = report.attribution ?? null;
+            obstacles.lastFetched = new Date();
         }
     } catch (err) {
         if (requestId === obstacleRequestId) {

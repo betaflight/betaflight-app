@@ -4,7 +4,7 @@ import { set as setConfig } from "../../src/js/ConfigStorage";
 import { IP_GEOLOCATION_CONSENT_KEY } from "../../src/js/utils/ipGeolocation";
 import type { NotamItem } from "../../src/js/notam/index";
 import * as faa from "../../src/js/notam/faa";
-import type { Obstacle } from "../../src/js/obstacles/overpass";
+import type { Obstacle } from "../../src/js/obstacles/obstacles";
 import { TERRAIN_BEARINGS, TERRAIN_RINGS, sampleDistances } from "../../src/js/terrain/terrain";
 
 const preflight = usePreflight();
@@ -307,8 +307,18 @@ describe("usePreflight obstacles", () => {
         return { id, kind: "mast", name: null, distance, height: null, voltage: null };
     }
 
-    function stubOverpass(elements: unknown[]) {
-        const fetchMock = vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => ({ elements }) });
+    const obstacleReply = (items: unknown[]) =>
+        new Response(
+            JSON.stringify({
+                radius: 500,
+                items,
+                dataDate: "2026-12-07T01:00:02Z",
+                attribution: "© OpenStreetMap contributors (ODbL)",
+            }),
+        );
+
+    function stubObstacles(items: unknown[]) {
+        const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => obstacleReply(items));
         vi.stubGlobal("fetch", fetchMock);
         return fetchMock;
     }
@@ -414,11 +424,11 @@ describe("usePreflight obstacles", () => {
     });
 
     it("does not wait for the obstacle lookup in refreshAll", async () => {
-        let answerOverpass: (value: unknown) => void = () => {};
-        const fetchMock = vi.fn((url: string) => {
-            if (url.includes("overpass")) {
-                return new Promise((resolve) => {
-                    answerOverpass = resolve;
+        let answerObstacles: (value: Response) => void = () => {};
+        const fetchMock = vi.fn((url: RequestInfo | URL) => {
+            if (String(url).includes("/v1/obstacles")) {
+                return new Promise<Response>((resolve) => {
+                    answerObstacles = resolve;
                 });
             }
             return Promise.reject(new TypeError("offline"));
@@ -433,12 +443,12 @@ describe("usePreflight obstacles", () => {
                 expect.objectContaining({ nameKey: "preflightCheckObstacles", label: "preflightObstaclesPending" }),
             );
 
-            answerOverpass({ ok: true, status: 200, json: async () => ({ elements: [] }) });
+            answerObstacles(obstacleReply([]));
             await vi.waitFor(() => expect(preflight.obstacles.loading).toBe(false));
             expect(preflight.obstacles.items).toEqual([]);
         } finally {
-            // Settle the Overpass request also when an assertion fails, so later lookups do not wait on it.
-            answerOverpass({ ok: false, status: 503, json: async () => ({}) });
+            // Settle the obstacle request also when an assertion fails.
+            answerObstacles(new Response("", { status: 503 }));
             // refreshAll also fetched weather, NOTAMs and terrain, which failed offline. Clear that state.
             await vi.waitFor(() => expect(preflight.terrain.loading).toBe(false));
             await vi.waitFor(() => expect(preflight.obstacles.loading).toBe(false));
@@ -450,99 +460,62 @@ describe("usePreflight obstacles", () => {
         }
     });
 
-    it("fetches each location once and refetches when forced", async () => {
-        const fetchMock = stubOverpass([{ type: "node", id: 7, lat: 10.0001, lon: 20, tags: { man_made: "mast" } }]);
-
-        await preflight.fetchObstacles(10, 20);
-        expect(preflight.obstacles.items.map((o) => o.id)).toEqual(["node/7"]);
-        const fetchedAt = preflight.obstacles.lastFetched;
-        expect(fetchedAt).toBeInstanceOf(Date);
-
-        preflight.obstacles.items = [];
-        preflight.obstacles.lastFetched = null;
-        await preflight.fetchObstacles(10, 20);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(preflight.obstacles.items.map((o) => o.id)).toEqual(["node/7"]);
-        expect(preflight.obstacles.lastFetched).toBe(fetchedAt);
-
-        await preflight.fetchObstacles(10, 20, true);
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-    });
-
-    it("measures distances from each launch point, even when they share a lookup", async () => {
-        // Both points round to (14.0000, 24.0000) and are ~9 m apart. One mast 100 m north of the
-        // first point, another 495 m south of the second (~504 m from the first).
-        const mPerDegLat = 111_320;
-        const first = { lat: 14.00004, lon: 24 };
-        const second = { lat: 13.99996, lon: 24 };
-        const fetchMock = stubOverpass([
-            { type: "node", id: 1, lat: first.lat + 100 / mPerDegLat, lon: 24, tags: { man_made: "mast" } },
-            { type: "node", id: 2, lat: second.lat - 495 / mPerDegLat, lon: 24, tags: { man_made: "mast" } },
+    it("asks for the launch point and bypasses the cache when forced", async () => {
+        const fetchMock = stubObstacles([
+            { id: "way/7", kind: "powerLine", distance: 120, voltage: 132000, name: "Feeder" },
+            { id: "node/8", kind: "mast", distance: 300, height: 45 },
         ]);
 
-        await preflight.fetchObstacles(first.lat, first.lon);
-        const query = (fetchMock.mock.calls[0][1].body as URLSearchParams).get("data");
-        expect(query).toContain("(around:515,14.00000,24.00000)");
-        // node/2 is beyond 500 m from this point, so it's left out here but not below.
-        expect(preflight.obstacles.items.map((o) => [o.id, Math.round(o.distance)])).toEqual([["node/1", 100]]);
+        await preflight.fetchObstacles(14.00004, 24);
 
-        await preflight.fetchObstacles(second.lat, second.lon);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
-        expect(preflight.obstacles.items.map((o) => [o.id, Math.round(o.distance)])).toEqual([
-            ["node/1", 109],
-            ["node/2", 495],
-        ]);
-    });
-
-    /** A fetch whose responses resolve only when released, in call order. */
-    function stubDeferredOverpass() {
-        const releases: (() => void)[] = [];
-        const fetchMock = vi.fn(
-            (_url: string, _init: RequestInit) =>
-                new Promise((resolve) => {
-                    releases.push(() => resolve({ ok: true, status: 200, json: async () => ({ elements: [] }) }));
-                }),
+        expect(String(fetchMock.mock.calls[0][0])).toBe(
+            "https://preflight.betaflight.com/v1/obstacles?lat=14.00004&lon=24.00000",
         );
-        vi.stubGlobal("fetch", fetchMock);
-        return { fetchMock, release: (i: number) => releases[i]() };
-    }
-
-    it("joins a pending lookup for the same location", async () => {
-        const { fetchMock, release } = stubDeferredOverpass();
-        const first = preflight.fetchObstacles(30, 40);
-        const second = preflight.fetchObstacles(30, 40);
-        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
-        release(0);
-        await Promise.all([first, second]);
-        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(fetchMock.mock.calls[0][1]?.cache).toBe("default");
+        expect(preflight.obstacles.items).toEqual([
+            { id: "way/7", kind: "powerLine", name: "Feeder", distance: 120, height: null, voltage: 132000 },
+            { id: "node/8", kind: "mast", name: null, distance: 300, height: 45, voltage: null },
+        ]);
+        expect(preflight.obstacles.dataDate).toBe("2026-12-07T01:00:02Z");
+        expect(preflight.obstacles.attribution).toBe("© OpenStreetMap contributors (ODbL)");
         expect(preflight.obstacles.lastFetched).toBeInstanceOf(Date);
+
+        await preflight.fetchObstacles(14.00004, 24, true);
+        expect(fetchMock.mock.calls[1][1]?.cache).toBe("reload");
     });
 
-    it("never runs two Overpass requests at once, and drops a superseded queued lookup", async () => {
-        const { fetchMock, release } = stubDeferredOverpass();
+    it("drops a superseded lookup", async () => {
+        const releases: ((value: Response) => void)[] = [];
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(
+                () =>
+                    new Promise<Response>((resolve) => {
+                        releases.push(resolve);
+                    }),
+            ),
+        );
         const first = preflight.fetchObstacles(31, 41);
-        const superseded = preflight.fetchObstacles(32, 42);
         const latest = preflight.fetchObstacles(33, 43);
-        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() => expect(releases).toHaveLength(2));
 
-        release(0);
-        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-        const query = (fetchMock.mock.calls[1][1].body as URLSearchParams).get("data");
-        expect(query).toContain("33.00000,43.00000");
+        releases[1](obstacleReply([{ id: "node/2", kind: "mast", distance: 10 }]));
+        releases[0](obstacleReply([{ id: "node/1", kind: "mast", distance: 10 }]));
+        await Promise.all([first, latest]);
 
-        release(1);
-        await Promise.all([first, superseded, latest]);
-        expect(fetchMock).toHaveBeenCalledTimes(2);
+        expect(preflight.obstacles.items.map((o) => o.id)).toEqual(["node/2"]);
         expect(preflight.obstacles.loading).toBe(false);
-        expect(preflight.obstacles.lastFetched).toBeInstanceOf(Date);
     });
 
     it("keeps the error and no items when the request fails", async () => {
-        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 502 }));
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response(JSON.stringify({ error: "Obstacles unavailable." }), { status: 503 })),
+        );
 
         await preflight.fetchObstacles(11, 21);
 
-        expect(preflight.obstacles.error).toMatch(/busy/);
+        expect(preflight.obstacles.error).toBe("Obstacles unavailable.");
         expect(preflight.obstacles.items).toEqual([]);
         expect(preflight.obstacles.loading).toBe(false);
     });
