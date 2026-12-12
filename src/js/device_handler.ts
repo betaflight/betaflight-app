@@ -21,11 +21,12 @@
 
 import { get as getConfig } from "./ConfigStorage";
 import { EventBus } from "../components/eventBus";
-import { serial } from "./serial";
+import { serial, type SerialConnectionType } from "./serial";
 import { getConnectionState } from "./connection_state";
 import defaultDfu, { UsbDfuProtocol } from "./protocols/usbdfu";
 import CapacitorDfuTransport from "./protocols/CapacitorDfuTransport";
 import TauriDfuTransport from "./protocols/TauriDfuTransport";
+import { isFlightControllerUsbDevice } from "./protocols/devices";
 import { isExpertModeEnabled } from "./utils/isExpertModeEnabled";
 import { reactive } from "vue";
 import {
@@ -91,11 +92,26 @@ function deviceTypeForPath(path: string): DeviceType {
     return "serial";
 }
 
-// Names of the USB-serial bridges and MCUs a flight controller usually enumerates as.
+// Names a flight controller shows up under where the port carries no USB ids to check, such as
+// a Bluetooth module, which has its own name.
 const DEVICE_FILTER = ["AT32", "CP210", "SPR", "STM"];
 
+// Transports mark a port without USB ids differently: undefined (Tauri), "unknown" (Bluetooth)
+// or 0 (TCP, WebSocket, Capacitor BLE).
+function hasUsbIds(device: PortDevice): boolean {
+    return typeof device.vendorId === "number" && device.vendorId !== 0;
+}
+
+/** Whether a port is recognisably a flight controller: by its USB ids, or by name where it has none. */
+function isRecognisedDevice(device: PortDevice): boolean {
+    if (hasUsbIds(device)) {
+        return isFlightControllerUsbDevice(device.vendorId, device.productId);
+    }
+    return DEVICE_FILTER.some((filter) => device.displayName.includes(filter));
+}
+
 function firstRecognisedPath(ports: PortDevice[]): string | undefined {
-    return ports.find((device) => DEVICE_FILTER.some((filter) => device.displayName.includes(filter)))?.path;
+    return ports.find(isRecognisedDevice)?.path;
 }
 
 // The serial facade and the DFU protocol announce devices as CustomEvents carrying the device.
@@ -408,16 +424,18 @@ class DeviceHandler {
     private connectedDevice(): PortDevice | undefined {
         let device: PortDevice | undefined;
 
-        // Match on the stable connectionId (which every serial/BLE transport sets to the device
-        // path on connect) rather than object identity — getConnectedDevice() returns
-        // transport-specific values (raw handles, strings) that never equal the wrapper objects
-        // held in the device lists. Search both the serial and Bluetooth lists so a BLE-connected
-        // device is selected too (BLE paths live in currentBluetoothPorts).
-        if (serial.connected) {
-            device =
-                this.currentSerialPorts.find((port) => port.path === serial.connectionId) ||
-                this.currentBluetoothPorts.find((port) => port.path === serial.connectionId) ||
-                this.currentTcpPorts.find((port) => port.path === serial.connectionId);
+        // Match on the stable connectionId (which every transport sets to the device path on
+        // connect) rather than object identity — getConnectedDevice() returns transport-specific
+        // values (raw handles, strings) that never equal the wrapper objects held in the device
+        // lists. The connection type says which list the device is in.
+        const protocol = serial.protocol;
+        if (serial.connected && protocol) {
+            const lists: Partial<Record<SerialConnectionType, PortDevice[]>> = {
+                serial: this.currentSerialPorts,
+                bluetooth: this.currentBluetoothPorts,
+                tcp: this.currentTcpPorts,
+            };
+            device = lists[protocol]?.find((port) => port.path === serial.connectionId);
         }
 
         if (dfuProtocol.usbDevice) {
