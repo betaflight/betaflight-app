@@ -8931,7 +8931,7 @@
         "message": "No obstacles mapped nearby"
     },
     "preflightObstaclesPrivacyNote": {
-        "message": "Obstacle lookups send your coordinates to Betaflight's preflight service (preflight.betaflight.com). No other personal data is sent."
+        "message": "Pre-flight lookups send your coordinates to Betaflight's preflight service (preflight.betaflight.com). Requests are logged with your IP address and approximate location for 90 days to monitor for abuse."
     },
     "preflightObstaclesNotChecked": {
         "message": "Obstacles not checked: the lookup failed"
