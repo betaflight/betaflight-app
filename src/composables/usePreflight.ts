@@ -1092,14 +1092,9 @@ function updateMagneticDeclination() {
 async function fetchElevation(lat: number, lon: number): Promise<void> {
     const requestId = ++elevationRequestId;
     try {
-        const params = new URLSearchParams({ latitude: String(lat), longitude: String(lon) });
-        const response = await fetch(`https://api.open-meteo.com/v1/elevation?${params}`);
-        if (!response.ok) {
-            throw new Error(`Elevation API error: ${response.status}`);
-        }
-        const data = await response.json();
-        if (requestId === elevationRequestId && data.elevation && data.elevation.length > 0) {
-            location.elevation = data.elevation[0];
+        const data = await preflightApi.elevation(lat, lon);
+        if (requestId === elevationRequestId) {
+            location.elevation = Number.isFinite(data.elevation) ? data.elevation : null;
         }
     } catch (e) {
         if (requestId === elevationRequestId) {

@@ -889,50 +889,61 @@ describe("usePreflight terrain", () => {
         expect(preflight.launchStatus.value.checks[0]).toMatchObject({ level: "good" });
     });
 
+    const terrainReply = (launch: number) =>
+        new Response(
+            JSON.stringify({
+                launch,
+                distances: sampleDistances(),
+                rays: flatRays(),
+                attribution: "Copernicus DEM GLO-90",
+            }),
+        );
+
     it("fetches each location once, refetches when forced, and keeps errors", async () => {
-        const fetchMock = vi.fn(async (url: string) => {
-            const count = new URL(url).searchParams.get("latitude")!.split(",").length;
-            return { ok: true, status: 200, json: async () => ({ elevation: Array.from({ length: count }, () => 5) }) };
-        });
+        const fetchMock = vi.fn(async (_input: RequestInfo | URL) => terrainReply(5));
         vi.stubGlobal("fetch", fetchMock);
 
         // A function, so the null assignments below don't narrow the type.
         const launch = () => preflight.terrain.profile?.launch;
         await preflight.fetchTerrain(12, 22);
         expect(launch()).toBe(5);
-        const calls = fetchMock.mock.calls.length;
+        expect(preflight.terrain.profile?.attribution).toBe("Copernicus DEM GLO-90");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
 
         preflight.terrain.profile = null;
         await preflight.fetchTerrain(12, 22);
-        expect(fetchMock).toHaveBeenCalledTimes(calls);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
         expect(launch()).toBe(5);
 
         await preflight.fetchTerrain(12, 22, true);
-        expect(fetchMock).toHaveBeenCalledTimes(2 * calls);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
 
-        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 500 }));
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("", { status: 500 })),
+        );
         await preflight.fetchTerrain(13, 23);
-        expect(preflight.terrain.error).toBe("Terrain request failed: 500");
+        expect(preflight.terrain.error).toBe("Preflight service error: 500");
         expect(preflight.terrain.profile).toBeNull();
         expect(preflight.terrain.loading).toBe(false);
     });
 
     it("joins a lookup in flight for the same location, and retries after a failure", async () => {
-        const fetchMock = vi.fn(async (url: string) => {
-            const count = new URL(url).searchParams.get("latitude")!.split(",").length;
-            return { ok: true, status: 200, json: async () => ({ elevation: Array.from({ length: count }, () => 7) }) };
-        });
+        const fetchMock = vi.fn(async (_input: RequestInfo | URL) => terrainReply(7));
         vi.stubGlobal("fetch", fetchMock);
 
-        // ~9 m apart, same key: one lookup, sampled around the rounded point.
+        // ~9 m apart, same key: one lookup, around the rounded point.
         await Promise.all([preflight.fetchTerrain(15.00004, 25), preflight.fetchTerrain(14.99996, 25)]);
-        expect(fetchMock).toHaveBeenCalledTimes(2);
-        expect(new URL(fetchMock.mock.calls[0][0]).searchParams.get("latitude")!.split(",")[0]).toBe("15.00000");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(new URL(String(fetchMock.mock.calls[0][0])).searchParams.get("lat")).toBe("15.00000");
         expect(preflight.terrain.profile?.launch).toBe(7);
 
-        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response(JSON.stringify({ error: "Elevation unavailable." }), { status: 503 })),
+        );
         await preflight.fetchTerrain(16, 26);
-        expect(preflight.terrain.error).toBe("Terrain request failed: 503");
+        expect(preflight.terrain.error).toBe("Elevation unavailable.");
 
         vi.stubGlobal("fetch", fetchMock);
         await preflight.fetchTerrain(16, 26, true);
