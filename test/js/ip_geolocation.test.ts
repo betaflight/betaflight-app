@@ -7,7 +7,7 @@ vi.mock("../../src/js/utils/connection", () => ({
 }));
 
 vi.mock("../../src/js/localization", () => ({
-    i18n: { getMessage: (key: string) => key },
+    i18n: { getMessage: (key: string) => key, getCurrentLocale: () => "en" },
 }));
 
 import { get as getConfig, set as setConfig } from "../../src/js/ConfigStorage";
