@@ -22,10 +22,9 @@
 import { get as getConfig, set as setConfig } from "../ConfigStorage";
 import { i18n } from "../localization";
 import { ispConnected } from "./connection";
+import { preflightApi } from "../PreflightApi";
 
 export const IP_GEOLOCATION_CONSENT_KEY = "preflight_ip_geolocation_consent";
-const IP_GEOLOCATION_URL = "https://ipapi.co/json/";
-const IP_GEOLOCATION_TIMEOUT_MS = 10000;
 
 /** Consent is opt-in, so only a stored literal `true` counts; anything else reads as no. */
 export function hasIpGeolocationConsent(): boolean {
@@ -38,7 +37,7 @@ export interface IpCoordinates {
 }
 
 /**
- * Approximate coordinates from the device's IP address via a third-party service, or null.
+ * Approximate coordinates from the device's IP address via the preflight service, or null.
  * Nothing is sent without the user's consent: when none is stored, `promptConsent` decides
  * whether to ask, and a yes is remembered. Honours the metered/offline preference.
  */
@@ -57,23 +56,15 @@ export async function ipCoordinates(promptConsent: boolean): Promise<IpCoordinat
         setConfig({ [IP_GEOLOCATION_CONSENT_KEY]: true });
     }
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), IP_GEOLOCATION_TIMEOUT_MS);
     try {
-        const response = await fetch(IP_GEOLOCATION_URL, { signal: controller.signal });
-        if (!response.ok) {
-            return null;
-        }
-        const data = await response.json();
-        const lat = Number.parseFloat(data.latitude);
-        const lon = Number.parseFloat(data.longitude);
+        const report = await preflightApi.ipLocation();
+        const lat = report?.lat ?? Number.NaN;
+        const lon = report?.lon ?? Number.NaN;
         if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) {
             return null;
         }
         return { lat, lon };
     } catch {
         return null;
-    } finally {
-        clearTimeout(timer);
     }
 }

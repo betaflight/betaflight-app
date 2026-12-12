@@ -7,7 +7,7 @@ vi.mock("../../src/js/utils/connection", () => ({
 }));
 
 vi.mock("../../src/js/localization", () => ({
-    i18n: { getMessage: (key: string) => key },
+    i18n: { getMessage: (key: string) => key, getCurrentLocale: () => "en" },
 }));
 
 import { get as getConfig, set as setConfig } from "../../src/js/ConfigStorage";
@@ -22,7 +22,11 @@ describe("ipCoordinates", () => {
     beforeEach(() => {
         localStorage.clear();
         connection.online = true;
-        fetchMock = vi.fn().mockResolvedValue(okResponse({ latitude: "-27.47", longitude: "153.02" }));
+        fetchMock = vi
+            .fn()
+            .mockResolvedValue(
+                okResponse({ lat: -27.47, lon: 153.02, attribution: "IP Geolocation by DB-IP (CC BY 4.0)" }),
+            );
         confirmMock = vi.fn();
         vi.stubGlobal("fetch", fetchMock);
         vi.stubGlobal("confirm", confirmMock);
@@ -54,7 +58,7 @@ describe("ipCoordinates", () => {
         confirmMock.mockReturnValue(true);
 
         expect(await ipCoordinates(true)).toEqual({ lat: -27.47, lon: 153.02 });
-        expect(fetchMock).toHaveBeenCalledWith("https://ipapi.co/json/", expect.anything());
+        expect(String(fetchMock.mock.calls[0][0])).toBe("https://preflight.betaflight.com/v1/ip-location");
         expect(storedConsent()).toBe(true);
     });
 
@@ -87,10 +91,15 @@ describe("ipCoordinates", () => {
         fetchMock.mockResolvedValueOnce({ ok: false, json: async () => ({}) });
         expect(await ipCoordinates(false)).toBeNull();
 
-        fetchMock.mockResolvedValueOnce(okResponse({ latitude: "n/a" }));
+        fetchMock.mockResolvedValueOnce(
+            new Response(JSON.stringify({ error: "No location for this address." }), { status: 404 }),
+        );
         expect(await ipCoordinates(false)).toBeNull();
 
-        fetchMock.mockResolvedValueOnce(okResponse({ latitude: "200", longitude: "153.02" }));
+        fetchMock.mockResolvedValueOnce(okResponse({ lat: "n/a" }));
+        expect(await ipCoordinates(false)).toBeNull();
+
+        fetchMock.mockResolvedValueOnce(okResponse({ lat: 200, lon: 153.02 }));
         expect(await ipCoordinates(false)).toBeNull();
 
         fetchMock.mockRejectedValueOnce(new Error("network"));
