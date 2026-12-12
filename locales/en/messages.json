@@ -9284,7 +9284,7 @@
         "message": "Could not detect location. Please enter coordinates manually."
     },
     "preflightIpConsentMessage": {
-        "message": "Browser location failed. Your approximate location can be detected using your IP address via ipapi.co, a third-party service."
+        "message": "Browser location failed. Your approximate location can be detected from your IP address by Betaflight's preflight service (preflight.betaflight.com)."
     },
     "preflightIpConsentAllow": {
         "message": "Allow"

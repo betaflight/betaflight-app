@@ -613,7 +613,9 @@ describe("IP geolocation consent", () => {
         preflight.setIpGeolocationConsent(false);
         vi.stubGlobal(
             "fetch",
-            vi.fn().mockResolvedValue({ ok: true, json: async () => ({ latitude: "-27.47", longitude: "153.02" }) }),
+            vi.fn(async () =>
+                Response.json({ lat: -27.47, lon: 153.02, attribution: "IP Geolocation by DB-IP (CC BY 4.0)" }),
+            ),
         );
     });
 
@@ -632,6 +634,11 @@ describe("IP geolocation consent", () => {
 
         expect(preflight.ipGeolocationConsent.value).toBe(true);
         expect(preflight.location.source).toBe("ip");
+        expect(preflight.location.latitude).toBe(-27.47);
+        expect(preflight.location.attribution).toBe("IP Geolocation by DB-IP (CC BY 4.0)");
+
+        preflight.setManualLocation(1, 2);
+        expect(preflight.location.attribution).toBeNull();
     });
 });
 

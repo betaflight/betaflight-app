@@ -450,21 +450,16 @@ function isValidCoordinate(lat: number, lon: number): boolean {
     return Number.isFinite(lat) && Number.isFinite(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
 }
 
-async function ipGeolocation(): Promise<Coordinates> {
-    const response = await fetch("https://ipapi.co/json/");
-    if (!response.ok) {
-        throw new Error("IP geolocation request failed");
-    }
-    const data = await response.json();
-    if (data.latitude === undefined || data.longitude === undefined) {
+/** Approximate coordinates from the device's IP address, with the credit its source requires. */
+async function ipGeolocation(): Promise<Coordinates & { attribution: string | null }> {
+    const report = await preflightApi.ipLocation();
+    if (!report) {
         throw new Error("IP geolocation returned no coordinates");
     }
-    const lat = Number.parseFloat(data.latitude);
-    const lon = Number.parseFloat(data.longitude);
-    if (!isValidCoordinate(lat, lon)) {
+    if (!isValidCoordinate(report.lat, report.lon)) {
         throw new Error("IP geolocation returned invalid or out-of-range coordinates");
     }
-    return { latitude: lat, longitude: lon };
+    return { latitude: report.lat, longitude: report.lon, attribution: report.attribution ?? null };
 }
 
 function getDewPointRisk(temp: Reading, dewPoint: Reading): StatusResult {
@@ -516,6 +511,8 @@ const location = reactive({
     elevation: null as number | null,
     name: "",
     source: "" as LocationSource,
+    /** Credit for the location's source, when it requires one (IP geolocation). */
+    attribution: null as string | null,
 });
 
 const weather = reactive({
@@ -1020,7 +1017,7 @@ function refreshIpGeolocationConsent(): boolean {
 }
 
 async function useGeolocation() {
-    let coords;
+    let coords: Coordinates & { attribution?: string | null };
     let source: LocationSource = "geolocation";
     try {
         coords = await browserGeolocation();
@@ -1039,6 +1036,7 @@ async function useGeolocation() {
     location.longitude = coords.longitude;
     location.elevation = null;
     location.source = source;
+    location.attribution = coords.attribution ?? null;
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
 }
 
@@ -1054,6 +1052,7 @@ async function useIpGeolocationFallback() {
     location.longitude = coords.longitude;
     location.elevation = null;
     location.source = "ip";
+    location.attribution = coords.attribution;
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
 }
 
@@ -1064,6 +1063,7 @@ function setManualLocation(lat: number, lon: number): void {
     location.longitude = parsedLon;
     location.elevation = null;
     location.source = "manual";
+    location.attribution = null;
     location.name = `${parsedLat.toFixed(4)}, ${parsedLon.toFixed(4)}`;
 }
 

@@ -151,6 +151,9 @@
                         <span v-if="preflight.location.source" class="location-source"
                             >({{ preflight.location.source }})</span
                         >
+                        <span v-if="preflight.location.attribution" class="location-source">{{
+                            preflight.location.attribution
+                        }}</span>
                     </div>
                     <div class="location-error" v-if="locationError">
                         <UIcon name="i-lucide-triangle-alert" class="size-4" /> {{ locationError }}
