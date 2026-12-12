@@ -961,14 +961,8 @@
                                 <em class="fas fa-info-circle" aria-hidden="true"></em>
                                 {{ $t("preflightObstaclesPrivacyNote") }}
                             </p>
-                            <p class="obstacles-attribution">
-                                {{ $t("preflightObstaclesSource") }}
-                                <a
-                                    href="https://www.openstreetmap.org/copyright"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    >© OpenStreetMap contributors</a
-                                >
+                            <p v-if="preflight.obstacles.attribution" class="obstacles-attribution">
+                                {{ $t("preflightObstaclesSource") }} {{ preflight.obstacles.attribution }}
                             </p>
                         </div>
                     </UiBox>
@@ -1078,7 +1072,9 @@
                                     </li>
                                 </ul>
                             </div>
-                            <p class="obstacles-attribution">{{ $t("preflightTerrainSource") }}</p>
+                            <p v-if="preflight.terrain.profile?.attribution" class="obstacles-attribution">
+                                {{ $t("preflightObstaclesSource") }} {{ preflight.terrain.profile.attribution }}
+                            </p>
                         </div>
                     </UiBox>
 
@@ -1136,8 +1132,8 @@
             </div>
 
             <!-- Data Attribution -->
-            <div v-if="preflight.location.latitude !== null" class="preflight-attribution">
-                {{ $t("preflightAttribution") }}
+            <div v-if="preflight.location.latitude !== null && dataCredits" class="preflight-attribution">
+                {{ dataCredits }}
             </div>
         </div>
     </BaseTab>
@@ -1546,6 +1542,11 @@ export default defineComponent({
                 },
             ];
         });
+
+        /** The credits the weather and space weather sources require, as the service gives them. */
+        const dataCredits = computed(() =>
+            [preflight.weather.attribution, preflight.solar.attribution].filter(Boolean).join(" | "),
+        );
 
         const stormScalesColumns = computed(() => [
             { accessorKey: "label", header: "" },
@@ -2248,6 +2249,7 @@ export default defineComponent({
             zoomOut,
             toggleFullscreen,
             getWeatherEmoji,
+            dataCredits,
             getWindStatusClass,
             getVisStatusClass,
             getPrecipStatusClass,
