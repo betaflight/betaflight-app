@@ -125,9 +125,8 @@ export default class LoginApi {
 
             if (response.status === 401) {
                 console.warn("User login token invalid. Login required.");
-                // A login made while this refresh was in flight has its own token, which must survive.
-                if (this._userToken === userToken) {
-                    await this.signOut();
+                if (this.isCurrentLogin(userToken)) {
+                    void this.signOut();
                 }
                 throw new TokenFailure("Unable to obtain access token. Login required.");
             }
@@ -140,7 +139,7 @@ export default class LoginApi {
         } finally {
             clearTimeout(timer);
         }
-        if (this._userToken !== userToken) {
+        if (!this.isCurrentLogin(userToken)) {
             throw new Error("Signed in again while the access token was refreshing");
         }
         if (!result.token || !result.expiry) {
@@ -180,6 +179,23 @@ export default class LoginApi {
             this._checking = checking;
         }
         return this._checking;
+    }
+
+    /**
+     * Whether `userToken` is still the login in use. Every instance shares the stored login, so one
+     * replaced or cleared through another instance is forgotten here and the stored one used next time.
+     */
+    private isCurrentLogin(userToken: string | null): boolean {
+        if (this._userToken !== userToken) {
+            return false;
+        }
+        if (getConfig<string | undefined>("userToken").userToken === userToken) {
+            return true;
+        }
+        this._userToken = null;
+        this._accessToken = null;
+        this._accessExpiryMs = null;
+        return false;
     }
 
     /** Switch to the user token a login just issued, dropping any session cached for an earlier one. */

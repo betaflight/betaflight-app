@@ -28,7 +28,7 @@ vi.mock("@simplewebauthn/browser", () => ({
 }));
 
 import { startAuthentication } from "@simplewebauthn/browser";
-import { get as getConfig } from "../../src/js/ConfigStorage";
+import { get as getConfig, remove as removeConfig, set as setConfig } from "../../src/js/ConfigStorage";
 import LoginApi from "../../src/js/LoginApi";
 
 describe("LoginApi stored tokens", () => {
@@ -72,8 +72,19 @@ describe("LoginApi stored tokens", () => {
 describe("LoginApi.checkToken", () => {
     const tokenRequests = (fetchMock: ReturnType<typeof vi.fn>) =>
         fetchMock.mock.calls.filter((call) => String(call[0]).endsWith("/api/token"));
+    let stored: Record<string, unknown>;
+
+    beforeEach(() => {
+        stored = {};
+        vi.mocked(getConfig).mockImplementation((key: unknown) => ({ [key as string]: stored[key as string] }));
+        vi.mocked(setConfig).mockImplementation((values: Record<string, unknown>) => Object.assign(stored, values));
+        vi.mocked(removeConfig).mockImplementation((key: unknown) => delete stored[key as string]);
+    });
 
     afterEach(() => {
+        vi.mocked(getConfig).mockImplementation(() => ({}));
+        vi.mocked(setConfig).mockReset();
+        vi.mocked(removeConfig).mockReset();
         vi.unstubAllGlobals();
     });
 
@@ -82,7 +93,7 @@ describe("LoginApi.checkToken", () => {
         const fetchMock = vi.fn(async () => Response.json({ token: "access", expiry }));
         vi.stubGlobal("fetch", fetchMock);
         const api = new LoginApi();
-        api._userToken = "user";
+        stored.userToken = "user";
 
         const results = await Promise.all(Array.from({ length: 5 }, () => api.checkToken()));
 
@@ -97,7 +108,7 @@ describe("LoginApi.checkToken", () => {
         vi.stubGlobal("fetch", fetchMock);
         vi.spyOn(console, "error").mockImplementation(() => {});
         const api = new LoginApi();
-        api._userToken = "user";
+        stored.userToken = "user";
 
         await expect(api.checkToken()).resolves.toBe(false);
         expect(api._userToken).toBe("user");
@@ -111,7 +122,7 @@ describe("LoginApi.checkToken", () => {
         );
         vi.spyOn(console, "error").mockImplementation(() => {});
         const api = new LoginApi();
-        api._userToken = "user";
+        stored.userToken = "user";
 
         await expect(api.checkToken()).resolves.toBe(false);
         expect(api._userToken).toBe("user");
@@ -128,7 +139,7 @@ describe("LoginApi.checkToken", () => {
         vi.stubGlobal("fetch", fetchMock);
         vi.spyOn(console, "error").mockImplementation(() => {});
         const api = new LoginApi();
-        api._userToken = "user";
+        stored.userToken = "user";
 
         try {
             const first = api.checkToken();
@@ -160,7 +171,7 @@ describe("LoginApi.checkToken", () => {
         vi.stubGlobal("fetch", fetchMock);
         vi.spyOn(console, "warn").mockImplementation(() => {});
         const api = new LoginApi();
-        api._userToken = "old";
+        stored.userToken = "old";
 
         const oldRefresh = api.checkToken();
         await api.verifyLogin("pilot@example.com", "123456");
@@ -180,10 +191,49 @@ describe("LoginApi.checkToken", () => {
         );
         vi.spyOn(console, "warn").mockImplementation(() => {});
         const api = new LoginApi();
-        api._userToken = "user";
+        stored.userToken = "user";
 
         await expect(api.checkToken()).resolves.toBe(false);
         expect(api._userToken).toBeNull();
+    });
+
+    it("doesn't sign out a login made through another instance while refreshing", async () => {
+        let refuseOld: (response: Response) => void = () => {};
+        const fetchMock = vi.fn((input: RequestInfo | URL) =>
+            String(input).endsWith("/api/token")
+                ? new Promise<Response>((resolve) => (refuseOld = resolve))
+                : Promise.resolve(new Response("")),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        stored.userToken = "old";
+        const preflight = new LoginApi();
+
+        const refreshing = preflight.checkToken();
+        await vi.waitFor(() => expect(tokenRequests(fetchMock)).toHaveLength(1));
+        stored.userToken = "new";
+        refuseOld(new Response("", { status: 401 }));
+
+        await expect(refreshing).resolves.toBe(false);
+        expect(stored.userToken).toBe("new");
+        expect(preflight.userToken()).toBe(true);
+        expect(preflight._userToken).toBe("new");
+    });
+
+    it("doesn't wait for the token revocation after a refusal", async () => {
+        const fetchMock = vi.fn((input: RequestInfo | URL) =>
+            String(input).endsWith("/api/token")
+                ? Promise.resolve(new Response("", { status: 401 }))
+                : new Promise<Response>(() => {}),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        stored.userToken = "user";
+        const api = new LoginApi();
+
+        await expect(api.checkToken()).resolves.toBe(false);
+        expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/user/tokens/current"), expect.anything());
+        expect(stored.userToken).toBeUndefined();
     });
 });
 
