@@ -523,6 +523,19 @@ describe("usePreflight obstacles", () => {
         expect(preflight.obstacles.items.map((o) => o.id)).toEqual(["node/near", "node/far"]);
     });
 
+    it("ignores a credit link that isn't https and a data date that isn't text", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => Response.json({ items: [], dataDate: 20261207, attributionUrl: "javascript:alert(1)" })),
+        );
+
+        await preflight.fetchObstacles(11, 21);
+
+        expect(preflight.obstacles.error).toBeNull();
+        expect(preflight.obstacles.dataDate).toBeNull();
+        expect(preflight.obstacles.attributionUrl).toBeNull();
+    });
+
     it("drops a superseded lookup", async () => {
         const releases: ((value: Response) => void)[] = [];
         vi.stubGlobal(

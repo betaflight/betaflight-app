@@ -1196,9 +1196,10 @@ async function fetchObstacles(lat: number, lon: number, force = false): Promise<
                     voltage: item.voltage ?? null,
                 }))
                 .sort((a, b) => a.distance - b.distance);
-            obstacles.dataDate = report.dataDate ?? null;
+            obstacles.dataDate = typeof report.dataDate === "string" ? report.dataDate : null;
             obstacles.attribution = report.attribution ?? null;
-            obstacles.attributionUrl = report.attributionUrl ?? null;
+            const url = report.attributionUrl;
+            obstacles.attributionUrl = typeof url === "string" && url.startsWith("https://") ? url : null;
             obstacles.lastFetched = new Date();
         }
     } catch (err) {

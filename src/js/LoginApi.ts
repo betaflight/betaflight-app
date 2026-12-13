@@ -77,19 +77,16 @@ export default class LoginApi {
     _userToken: string | null = null;
     private _checking: Promise<boolean> | null = null;
 
+    /** Whether a login is stored, following any sign-in or sign-out made through another instance. */
     userToken(): boolean {
-        if (!this._userToken) {
-            // ConfigStorage.get() returns a `{ userToken: value }` record, never the bare value.
-            const storedToken = getConfig<string | undefined>("userToken").userToken;
-            if (!storedToken) {
-                return false;
-            }
-
-            this._userToken = storedToken;
-            console.info("Loaded user token from storage.");
-            return true;
+        // ConfigStorage.get() returns a `{ userToken: value }` record, never the bare value.
+        const stored = getConfig<string | undefined>("userToken").userToken ?? null;
+        if (stored !== this._userToken) {
+            this._userToken = stored;
+            this._accessToken = null;
+            this._accessExpiryMs = null;
         }
-        return true;
+        return this._userToken !== null;
     }
 
     async accessToken(): Promise<boolean> {
@@ -181,21 +178,9 @@ export default class LoginApi {
         return this._checking;
     }
 
-    /**
-     * Whether `userToken` is still the login in use. Every instance shares the stored login, so one
-     * replaced or cleared through another instance is forgotten here and the stored one used next time.
-     */
+    /** Whether `userToken` is still the stored login, which every instance shares. */
     private isCurrentLogin(userToken: string | null): boolean {
-        if (this._userToken !== userToken) {
-            return false;
-        }
-        if (getConfig<string | undefined>("userToken").userToken === userToken) {
-            return true;
-        }
-        this._userToken = null;
-        this._accessToken = null;
-        this._accessExpiryMs = null;
-        return false;
+        return this.userToken() && this._userToken === userToken;
     }
 
     /** Switch to the user token a login just issued, dropping any session cached for an earlier one. */

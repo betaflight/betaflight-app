@@ -31,10 +31,17 @@ import { startAuthentication } from "@simplewebauthn/browser";
 import { get as getConfig, remove as removeConfig, set as setConfig } from "../../src/js/ConfigStorage";
 import LoginApi from "../../src/js/LoginApi";
 
+let stored: Record<string, unknown>;
+
+beforeEach(() => {
+    stored = {};
+    vi.mocked(getConfig).mockImplementation((key: unknown) => ({ [key as string]: stored[key as string] }));
+    vi.mocked(setConfig).mockImplementation((values: Record<string, unknown>) => Object.assign(stored, values));
+    vi.mocked(removeConfig).mockImplementation((key: unknown) => delete stored[key as string]);
+});
+
 describe("LoginApi stored tokens", () => {
     afterEach(() => {
-        vi.mocked(getConfig).mockReset();
-        vi.mocked(getConfig).mockImplementation(() => ({}));
         vi.unstubAllGlobals();
     });
 
@@ -72,19 +79,8 @@ describe("LoginApi stored tokens", () => {
 describe("LoginApi.checkToken", () => {
     const tokenRequests = (fetchMock: ReturnType<typeof vi.fn>) =>
         fetchMock.mock.calls.filter((call) => String(call[0]).endsWith("/api/token"));
-    let stored: Record<string, unknown>;
-
-    beforeEach(() => {
-        stored = {};
-        vi.mocked(getConfig).mockImplementation((key: unknown) => ({ [key as string]: stored[key as string] }));
-        vi.mocked(setConfig).mockImplementation((values: Record<string, unknown>) => Object.assign(stored, values));
-        vi.mocked(removeConfig).mockImplementation((key: unknown) => delete stored[key as string]);
-    });
 
     afterEach(() => {
-        vi.mocked(getConfig).mockImplementation(() => ({}));
-        vi.mocked(setConfig).mockReset();
-        vi.mocked(removeConfig).mockReset();
         vi.unstubAllGlobals();
     });
 
@@ -235,6 +231,27 @@ describe("LoginApi.checkToken", () => {
         expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/user/tokens/current"), expect.anything());
         expect(stored.userToken).toBeUndefined();
     });
+
+    it("follows a sign-out or new login made through another instance", async () => {
+        const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+                const auth = (init?.headers as Record<string, string>).Authorization;
+                return Response.json({ token: `access-for-${auth.slice(7)}`, expiry });
+            }),
+        );
+        stored.userToken = "first";
+        const preflight = new LoginApi();
+        const manager = new LoginApi();
+        await expect(preflight.getAccessToken()).resolves.toBe("access-for-first");
+
+        await manager.signOut();
+        await expect(preflight.getAccessToken()).resolves.toBeNull();
+
+        stored.userToken = "second";
+        await expect(preflight.getAccessToken()).resolves.toBe("access-for-second");
+    });
 });
 
 describe("LoginApi.verifyAssertion", () => {
@@ -277,23 +294,25 @@ describe("LoginApi.signOut", () => {
     });
 
     it("clears the local session without waiting for the token revocation", async () => {
+        stored.userToken = "old-token";
         const api = new LoginApi();
-        api._userToken = "old-token";
 
         const signingOut = api.signOut();
 
         // A login made while the revocation is in flight must not be wiped when it lands.
-        expect(api._userToken).toBeNull();
-        api._userToken = "new-token";
+        expect(stored.userToken).toBeUndefined();
+        stored.userToken = "new-token";
         finishRevocation();
         await signingOut;
 
+        expect(stored.userToken).toBe("new-token");
+        expect(api.userToken()).toBe(true);
         expect(api._userToken).toBe("new-token");
     });
 
     it("revokes the token the session had, not whatever replaced it", () => {
+        stored.userToken = "old-token";
         const api = new LoginApi();
-        api._userToken = "old-token";
 
         void api.signOut();
 
