@@ -100,6 +100,12 @@ describe("fetchTerrain", () => {
         await expect(fetchTerrain(52, 5)).rejects.toThrow("Unexpected response");
     });
 
+    it("rejects a profile that stops short of the radius it is judged to", async () => {
+        const short = sampleDistances().map((distance) => distance / 2);
+        stubService({ launch: 1, distances: short, rays: rays(), attribution: "" });
+        await expect(fetchTerrain(52, 5)).rejects.toThrow("Unexpected response");
+    });
+
     it("reports the service's error", async () => {
         stubService({ error: "Elevation unavailable." }, 503);
         await expect(fetchTerrain(52, 5)).rejects.toThrow("Elevation unavailable.");

@@ -97,6 +97,7 @@ export async function fetchTerrain(lat: number, lon: number, reload = false): Pr
     if (
         !Number.isFinite(report?.launch) ||
         !valid(report.distances, TERRAIN_RINGS) ||
+        Math.abs(report.distances[TERRAIN_RINGS - 1] - TERRAIN_RADIUS_M) > 1 ||
         !Array.isArray(report.rays) ||
         report.rays.length !== TERRAIN_BEARINGS ||
         !report.rays.every((ray) => valid(ray, TERRAIN_RINGS))

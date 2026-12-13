@@ -50,7 +50,7 @@ export async function ipCoordinates(promptConsent: boolean): Promise<IpCoordinat
         if (!promptConsent) {
             return null;
         }
-        const allowed = confirm(i18n.getMessage("preflightIpConsentMessage"));
+        const allowed = confirm(i18n.getMessage("preflightIpConsentPrompt"));
         if (!allowed) {
             return null;
         }

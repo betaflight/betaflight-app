@@ -160,7 +160,7 @@
                     </div>
                     <div class="ip-consent-prompt" v-if="showIpConsent">
                         <UIcon name="i-lucide-shield" class="size-4" />
-                        <span>{{ $t("preflightIpConsentMessage") }}</span>
+                        <span>{{ $t("preflightIpConsentPrompt") }}</span>
                         <div class="ip-consent-actions">
                             <div class="default_btn">
                                 <a href="#" @click.prevent="allowIpGeolocation">

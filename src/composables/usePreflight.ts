@@ -1194,7 +1194,8 @@ async function fetchObstacles(lat: number, lon: number, force = false): Promise<
                     distance: item.distance,
                     height: item.height ?? null,
                     voltage: item.voltage ?? null,
-                }));
+                }))
+                .sort((a, b) => a.distance - b.distance);
             obstacles.dataDate = report.dataDate ?? null;
             obstacles.attribution = report.attribution ?? null;
             obstacles.attributionUrl = report.attributionUrl ?? null;

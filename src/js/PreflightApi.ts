@@ -165,7 +165,7 @@ export interface ElevationReport {
 export interface TerrainReport {
     /** ground at the launch point, m above mean sea level */
     launch: number;
-    /** m from the launch point, shared by every ray */
+    /** m from the launch point, shared by every ray, out to 2000 */
     distances: number[];
     /** ground height in m above mean sea level, one row per bearing, one value per distance */
     rays: number[][];
@@ -177,6 +177,7 @@ export type ObstacleKind = "powerLine" | "windTurbine" | "mast" | "aerialway";
 export interface ObstacleReport {
     /** m */
     radius: number;
+    /** nearest first */
     items: {
         id: string;
         kind: ObstacleKind;

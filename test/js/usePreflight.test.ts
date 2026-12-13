@@ -512,6 +512,17 @@ describe("usePreflight obstacles", () => {
         expect(fetchMock.mock.calls[1][1]?.cache).toBe("reload");
     });
 
+    it("lists obstacles nearest first, whatever order the service sends", async () => {
+        stubObstacles([
+            { id: "node/far", kind: "mast", distance: 250 },
+            { id: "node/near", kind: "mast", distance: 80 },
+        ]);
+
+        await preflight.fetchObstacles(11, 21);
+
+        expect(preflight.obstacles.items.map((o) => o.id)).toEqual(["node/near", "node/far"]);
+    });
+
     it("drops a superseded lookup", async () => {
         const releases: ((value: Response) => void)[] = [];
         vi.stubGlobal(

@@ -70,7 +70,7 @@ describe("ipCoordinates", () => {
         confirmMock.mockReturnValue(false);
 
         expect(await ipCoordinates(true)).toBeNull();
-        expect(confirmMock).toHaveBeenCalledWith("preflightIpConsentMessage");
+        expect(confirmMock).toHaveBeenCalledWith("preflightIpConsentPrompt");
         expect(fetchMock).not.toHaveBeenCalled();
         expect(storedConsent()).toBeFalsy();
     });
@@ -95,7 +95,7 @@ describe("ipCoordinates", () => {
         confirmMock.mockReturnValue(false);
 
         expect(await ipCoordinates(true)).toBeNull();
-        expect(confirmMock).toHaveBeenCalledWith("preflightIpConsentMessage");
+        expect(confirmMock).toHaveBeenCalledWith("preflightIpConsentPrompt");
         expect(fetchMock).not.toHaveBeenCalled();
     });
 

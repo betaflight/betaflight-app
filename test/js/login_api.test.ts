@@ -117,6 +117,62 @@ describe("LoginApi.checkToken", () => {
         expect(api._userToken).toBe("user");
     });
 
+    it("gives up on a stalled refresh, and tries again next time", async () => {
+        vi.useFakeTimers();
+        const fetchMock = vi.fn(
+            (_input: RequestInfo | URL, init?: RequestInit) =>
+                new Promise<Response>((_resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+                }),
+        );
+        vi.stubGlobal("fetch", fetchMock);
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const api = new LoginApi();
+        api._userToken = "user";
+
+        try {
+            const first = api.checkToken();
+            await vi.advanceTimersByTimeAsync(15_000);
+            await expect(first).resolves.toBe(false);
+            expect(api._userToken).toBe("user");
+
+            void api.checkToken();
+            expect(tokenRequests(fetchMock)).toHaveLength(2);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("uses the token a new login issues, and a late refusal of the old one doesn't sign it out", async () => {
+        let refuseOld: (response: Response) => void = () => {};
+        const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+        const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+            const url = String(input);
+            if (url.includes("/verify/")) {
+                return Response.json({ token: "new" });
+            }
+            const auth = (init?.headers as Record<string, string>).Authorization;
+            if (auth === "Bearer old") {
+                return new Promise<Response>((resolve) => (refuseOld = resolve));
+            }
+            return Response.json({ token: "access-new", expiry });
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const api = new LoginApi();
+        api._userToken = "old";
+
+        const oldRefresh = api.checkToken();
+        await api.verifyLogin("pilot@example.com", "123456");
+        refuseOld(new Response("", { status: 401 }));
+        await oldRefresh;
+
+        expect(api._userToken).toBe("new");
+        expect(api._accessToken).toBe("access-new");
+        const lastTokenRequest = tokenRequests(fetchMock).at(-1);
+        expect((lastTokenRequest?.[1] as RequestInit).headers).toMatchObject({ Authorization: "Bearer new" });
+    });
+
     it("signs out when the login is refused", async () => {
         vi.stubGlobal(
             "fetch",
