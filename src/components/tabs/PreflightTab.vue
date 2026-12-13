@@ -174,6 +174,10 @@
                             </div>
                         </div>
                     </div>
+                    <p class="location-privacy">
+                        <em class="fas fa-info-circle" aria-hidden="true"></em>
+                        {{ $t("preflightServicePrivacyNote") }}
+                    </p>
                 </div>
             </UiBox>
 
@@ -240,7 +244,7 @@
                             <div class="weather-main">
                                 <div class="weather-condition">
                                     <span class="weather-icon">{{
-                                        getWeatherEmoji(preflight.weather.current.condition)
+                                        conditionEmoji(preflight.weather.current.condition)
                                     }}</span>
                                     <span class="weather-desc">{{
                                         $t(preflight.weather.current.weatherDescription)
@@ -543,7 +547,7 @@
                                 {{ formatForecastDay(row.original.date) }}
                             </template>
                             <template #condition-cell="{ row }">
-                                {{ getWeatherEmoji(row.original.condition) }}
+                                {{ conditionEmoji(row.original.condition) }}
                                 {{ $t(row.original.weatherDescription) }}
                             </template>
                             <template #tempMin-cell="{ row }">
@@ -957,12 +961,19 @@
                                     </span>
                                 </li>
                             </ul>
-                            <p class="obstacles-privacy">
-                                <em class="fas fa-info-circle" aria-hidden="true"></em>
-                                {{ $t("preflightObstaclesPrivacyNote") }}
-                            </p>
                             <p v-if="preflight.obstacles.attribution" class="obstacles-attribution">
-                                {{ $t("preflightObstaclesSource") }} {{ preflight.obstacles.attribution }}
+                                {{ $t("preflightObstaclesSource") }}
+                                <a
+                                    v-if="preflight.obstacles.attributionUrl"
+                                    :href="preflight.obstacles.attributionUrl"
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    >{{ preflight.obstacles.attribution }}</a
+                                >
+                                <template v-else>{{ preflight.obstacles.attribution }}</template>
+                                <span v-if="preflight.obstacles.dataDate" class="ms-1">
+                                    {{ $t("preflightDataAsOf", { date: preflight.obstacles.dataDate.slice(0, 10) }) }}
+                                </span>
                             </p>
                         </div>
                     </UiBox>
@@ -1172,51 +1183,7 @@ import { OBSTACLE_RADIUS_M, formatVoltage, type Obstacle, type ObstacleKind } fr
 import { TERRAIN_BEARINGS, TERRAIN_RADIUS_M } from "@/js/terrain/terrain";
 import { initMap, type MapLayer } from "../../js/utils/map";
 import { fromLonLat } from "ol/proj";
-import type { WeatherCondition } from "@/js/PreflightApi";
-
-const SUN = "\u2600";
-const CLOUD = "\u26C5";
-const FOG = "\uD83C\uDF2B";
-const RAIN = "\uD83C\uDF27";
-const SNOW = "\u2744";
-const SHOWERS = "\uD83C\uDF26";
-const STORM = "\u26A1";
-
-const WEATHER_EMOJI: Record<WeatherCondition, string> = {
-    unknown: CLOUD,
-    clearSky: SUN,
-    mainlyClear: CLOUD,
-    partlyCloudy: CLOUD,
-    overcast: CLOUD,
-    fog: FOG,
-    rimeFog: FOG,
-    lightDrizzle: RAIN,
-    moderateDrizzle: RAIN,
-    denseDrizzle: RAIN,
-    lightFreezingDrizzle: RAIN,
-    denseFreezingDrizzle: RAIN,
-    slightRain: RAIN,
-    moderateRain: RAIN,
-    heavyRain: RAIN,
-    lightFreezingRain: RAIN,
-    heavyFreezingRain: RAIN,
-    slightSnow: SNOW,
-    moderateSnow: SNOW,
-    heavySnow: SNOW,
-    snowGrains: SNOW,
-    slightRainShowers: SHOWERS,
-    moderateRainShowers: SHOWERS,
-    violentRainShowers: SHOWERS,
-    slightSnowShowers: SNOW,
-    heavySnowShowers: SNOW,
-    thunderstorm: STORM,
-    thunderstormSlightHail: STORM,
-    thunderstormHeavyHail: STORM,
-};
-
-function getWeatherEmoji(condition: WeatherCondition): string {
-    return WEATHER_EMOJI[condition] ?? CLOUD;
-}
+import { conditionEmoji } from "@/js/weatherConditions";
 
 function getStormClass(level: string): string {
     const num = Number.parseInt(level, 10) || 0;
@@ -1545,7 +1512,15 @@ export default defineComponent({
 
         /** The credits the weather and space weather sources require, as the service gives them. */
         const dataCredits = computed(() =>
-            [preflight.weather.attribution, preflight.solar.attribution].filter(Boolean).join(" | "),
+            [
+                ...new Set(
+                    [
+                        preflight.weather.attribution,
+                        preflight.solar.attribution,
+                        preflight.location.elevationAttribution,
+                    ].filter(Boolean),
+                ),
+            ].join(" | "),
         );
 
         const stormScalesColumns = computed(() => [
@@ -2248,7 +2223,7 @@ export default defineComponent({
             zoomIn,
             zoomOut,
             toggleFullscreen,
-            getWeatherEmoji,
+            conditionEmoji,
             dataCredits,
             getWindStatusClass,
             getVisStatusClass,
@@ -2397,6 +2372,12 @@ export default defineComponent({
                 font-weight: normal;
                 font-size: 11px;
             }
+        }
+
+        .location-privacy {
+            margin-top: 8px;
+            font-size: 11px;
+            color: var(--surface-800);
         }
 
         .location-error {
@@ -3385,12 +3366,6 @@ export default defineComponent({
         }
 
         .obstacle-detail {
-            color: var(--surface-800);
-        }
-
-        .obstacles-privacy {
-            margin-top: 8px;
-            font-size: 11px;
             color: var(--surface-800);
         }
 

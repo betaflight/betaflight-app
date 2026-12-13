@@ -123,6 +123,43 @@ describe("PreflightApi", () => {
         await failed;
     });
 
+    it("reports a 401 that the anonymous retry also gets", async () => {
+        fetchMock.mockResolvedValue(reply(401, { error: "Invalid or expired token." }));
+        const api = new PreflightApi({ getAccessToken: async () => "stale" }, () => "en");
+
+        await expect(api.spaceWeather()).rejects.toMatchObject({ status: 401, message: "Invalid or expired token." });
+        expect(fetchMock).toHaveBeenCalledTimes(2);
+    });
+
+    it("reports the status when the error body isn't JSON", async () => {
+        fetchMock.mockResolvedValue(new Response("<html>Bad gateway</html>", { status: 502 }));
+        const api = new PreflightApi(null, () => "en");
+
+        await expect(api.spaceWeather()).rejects.toMatchObject({
+            status: 502,
+            message: "Preflight service error: 502",
+        });
+    });
+
+    it("gives up on the IP location sooner, counting the wait for a token", async () => {
+        vi.useFakeTimers();
+        fetchMock.mockImplementation(
+            (_input: RequestInfo | URL, init?: RequestInit) =>
+                new Promise<Response>((_resolve, reject) => {
+                    init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+                }),
+        );
+        const api = new PreflightApi({ getAccessToken: () => new Promise<string>(() => {}) }, () => "en");
+
+        const lookup = api.ipLocation();
+        const failed = expect(lookup).rejects.toThrow("Preflight service request timed out");
+        await vi.advanceTimersByTimeAsync(9_999);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        await vi.advanceTimersByTimeAsync(1);
+
+        await failed;
+    });
+
     it("reports the service's error message and status", async () => {
         fetchMock.mockResolvedValue(reply(503, { error: "Obstacles unavailable." }));
         const api = new PreflightApi(null);

@@ -41,6 +41,13 @@ export interface Obstacle {
     voltage: number | null;
 }
 
+const OBSTACLE_KINDS: readonly string[] = ["powerLine", "windTurbine", "mast", "aerialway"] satisfies ObstacleKind[];
+
+/** Whether a kind from the service is one this app knows how to show. */
+export function isObstacleKind(kind: unknown): kind is ObstacleKind {
+    return typeof kind === "string" && OBSTACLE_KINDS.includes(kind);
+}
+
 /** Search radius around the launch point, in metres. */
 export const OBSTACLE_RADIUS_M = 500;
 

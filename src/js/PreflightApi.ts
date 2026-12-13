@@ -26,10 +26,18 @@ import { i18n } from "./localization";
  * Client for Betaflight's preflight data service, which serves weather, space weather, elevation,
  * terrain, obstacles and IP location in its own format, so the app never depends on a data provider
  * directly. Each response carries the credit its source requires.
+ *
+ * Contract: every endpoint is a GET under /v1 returning camelCase JSON, with absent values omitted
+ * and times as UTC ISO 8601. Units are SI as noted on each field. Responses are cacheable for
+ * weather 10 min, space weather 5 min, obstacles 1 h, elevation and terrain 7 days; IP location
+ * and errors are never cached. Errors are `{ "error": string }` with 400 for bad coordinates,
+ * 401 for a refused access token, 404 for no IP location, 429 when rate limited and 503 when a
+ * source is unavailable.
  */
 
 export const PREFLIGHT_API_URL = "https://preflight.betaflight.com";
 const TIMEOUT_MS = 15_000;
+const IP_TIMEOUT_MS = 10_000;
 const TOKEN_WAIT_MS = 5_000;
 
 export type WeatherCondition =
@@ -68,43 +76,71 @@ export interface WeatherReport {
     location: { lat: number; lon: number; timezone?: string; utcOffsetSeconds?: number };
     current?: {
         time: string;
+        /** °C */
         temperature?: number;
+        /** % */
         humidity?: number;
+        /** °C */
         dewPoint?: number;
+        /** °C */
         apparentTemperature?: number;
+        /** mm */
         precipitation?: number;
+        /** mm */
         rain?: number;
+        /** m/s at 10 m */
         windSpeed?: number;
+        /** degrees the wind comes from */
         windDirection?: number;
+        /** m/s */
         windGusts?: number;
+        /** % */
         cloudCover?: number;
+        /** m */
         visibility?: number;
+        /** hPa */
         pressureMsl?: number;
         isDay?: boolean;
         condition: WeatherCondition;
     };
     hourly?: {
         time: string;
+        /** m/s */
         windSpeed10m?: number;
+        /** m/s */
         windSpeed80m?: number;
+        /** m/s */
         windSpeed120m?: number;
+        /** m/s */
         windGusts?: number;
+        /** % */
         precipitationProbability?: number;
+        /** m */
         visibility?: number;
+        /** % */
         cloudCover?: number;
+        /** °C */
         temperature?: number;
+        /** °C */
         dewPoint?: number;
     }[];
     daily?: {
+        /** local date at the location, YYYY-MM-DD */
         date: string;
         condition: WeatherCondition;
+        /** °C */
         temperatureMax?: number;
+        /** °C */
         temperatureMin?: number;
+        /** m/s */
         windSpeedMax?: number;
+        /** m/s */
         windGustsMax?: number;
+        /** % */
         precipitationProbabilityMax?: number;
         sunrise?: string;
         sunset?: string;
+        /** s */
         daylightDuration?: number;
         uvIndexMax?: number;
     }[];
@@ -112,20 +148,26 @@ export interface WeatherReport {
 }
 
 export interface SpaceWeatherReport {
+    /** planetary K index, 0 to 9 */
     kp?: number;
     kpTime?: string;
+    /** NOAA G, S and R scales for today, 0 to 5 */
     scales?: { geomagnetic?: number; solarRadiation?: number; radioBlackout?: number };
     attribution: string;
 }
 
 export interface ElevationReport {
+    /** m above mean sea level */
     elevation: number;
     attribution: string;
 }
 
 export interface TerrainReport {
+    /** ground at the launch point, m above mean sea level */
     launch: number;
+    /** m from the launch point, shared by every ray */
     distances: number[];
+    /** ground height in m above mean sea level, one row per bearing, one value per distance */
     rays: number[][];
     attribution: string;
 }
@@ -133,10 +175,23 @@ export interface TerrainReport {
 export type ObstacleKind = "powerLine" | "windTurbine" | "mast" | "aerialway";
 
 export interface ObstacleReport {
+    /** m */
     radius: number;
-    items: { id: string; kind: ObstacleKind; name?: string; distance: number; height?: number; voltage?: number }[];
+    items: {
+        id: string;
+        kind: ObstacleKind;
+        name?: string;
+        /** m */
+        distance: number;
+        /** m */
+        height?: number;
+        /** V */
+        voltage?: number;
+    }[];
+    /** when the source data was extracted */
     dataDate: string;
     attribution: string;
+    attributionUrl?: string;
 }
 
 export interface IpLocationReport {
@@ -182,8 +237,9 @@ export default class PreflightApi {
         return this.get("/v1/elevation", { lat, lon });
     }
 
-    terrain(lat: number, lon: number): Promise<TerrainReport> {
-        return this.get("/v1/terrain", { lat, lon });
+    /** @param reload  bypass the HTTP cache, e.g. for a retry. */
+    terrain(lat: number, lon: number, reload = false): Promise<TerrainReport> {
+        return this.get("/v1/terrain", { lat, lon }, reload);
     }
 
     /** @param reload  bypass the HTTP cache, e.g. for a retry. */
@@ -194,7 +250,7 @@ export default class PreflightApi {
     /** The caller's approximate location from its IP address, or null when there is none. */
     async ipLocation(): Promise<IpLocationReport | null> {
         try {
-            return await this.get<IpLocationReport>("/v1/ip-location");
+            return await this.get<IpLocationReport>("/v1/ip-location", undefined, false, IP_TIMEOUT_MS);
         } catch (err) {
             if (err instanceof PreflightApiError && err.status === 404) {
                 return null;
@@ -203,16 +259,22 @@ export default class PreflightApi {
         }
     }
 
-    private async get<T>(path: string, query?: Record<string, number>, reload = false): Promise<T> {
+    /** @param timeoutMs  the whole lookup's deadline, including the wait for a login token. */
+    private async get<T>(
+        path: string,
+        query?: Record<string, number>,
+        reload = false,
+        timeoutMs = TIMEOUT_MS,
+    ): Promise<T> {
         const url = new URL(path, PREFLIGHT_API_URL);
         for (const [name, value] of Object.entries(query ?? {})) {
             url.searchParams.set(name, value.toFixed(5));
         }
         const cache: RequestCache = reload ? "reload" : "default";
-        const token = await this.accessToken();
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+        const timer = setTimeout(() => controller.abort(), timeoutMs);
         try {
+            const token = await this.accessToken();
             let response = await this.send(url, cache, token, controller.signal);
             // A token the service refuses (expired or revoked) shouldn't cost the user their data.
             if (response.status === 401 && token) {

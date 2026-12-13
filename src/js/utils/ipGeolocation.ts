@@ -24,7 +24,8 @@ import { i18n } from "../localization";
 import { ispConnected } from "./connection";
 import { preflightApi } from "../PreflightApi";
 
-export const IP_GEOLOCATION_CONSENT_KEY = "preflight_ip_geolocation_consent";
+/** Versioned by recipient: consent given to an earlier service must not carry over. */
+export const IP_GEOLOCATION_CONSENT_KEY = "preflight_ip_geolocation_consent_v2";
 
 /** Consent is opt-in, so only a stored literal `true` counts; anything else reads as no. */
 export function hasIpGeolocationConsent(): boolean {

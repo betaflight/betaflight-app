@@ -28,10 +28,11 @@ import { sortNotams, kmToNm, type NotamItem } from "../js/notam/index";
 import { fetchFromFaa } from "../js/notam/faa";
 import { fetchFromOpenAip } from "../js/notam/openaip";
 import { parseCountryCodes } from "../js/notam/countries";
-import type { Obstacle } from "../js/obstacles/obstacles";
+import { isObstacleKind, type Obstacle } from "../js/obstacles/obstacles";
 import { analyseTerrain, fetchTerrain, type TerrainAnalysis, type TerrainProfile } from "../js/terrain/terrain";
 import { METERS_TO_FEET } from "../js/utils/common";
 import { preflightApi, type WeatherCondition } from "../js/PreflightApi";
+import { conditionMessage } from "../js/weatherConditions";
 
 export type StatusLevel = "unknown" | "good" | "moderate" | "warning" | "danger";
 type KnownLevel = Exclude<StatusLevel, "unknown">;
@@ -138,14 +139,6 @@ const OPENAIP_COUNTRIES_KEY = "preflight_openaip_countries";
 const DEFAULT_MAX_FLIGHT_HEIGHT = 120;
 const MAX_SAVED_LOCATIONS = 5;
 const MAX_LABEL_LENGTH = 20;
-
-/** The message key describing a weather condition. */
-function conditionMessage(condition: WeatherCondition | undefined): string {
-    if (!condition || condition === "unknown") {
-        return "preflightLevelUnknown";
-    }
-    return `preflightWmo${condition[0].toUpperCase()}${condition.slice(1)}`;
-}
 
 /**
  * A UTC time from the service as local wall-clock time at the location, "YYYY-MM-DDTHH:MM", the
@@ -513,6 +506,8 @@ const location = reactive({
     source: "" as LocationSource,
     /** Credit for the location's source, when it requires one (IP geolocation). */
     attribution: null as string | null,
+    /** Credit for the elevation data. */
+    elevationAttribution: null as string | null,
 });
 
 const weather = reactive({
@@ -561,9 +556,10 @@ const obstacles = reactive({
     loading: false,
     error: null as string | null,
     items: [] as Obstacle[],
-    /** When the OpenStreetMap data behind the items was taken. */
+    /** When the data behind the items was extracted. */
     dataDate: null as string | null,
     attribution: null as string | null,
+    attributionUrl: null as string | null,
     lastFetched: null as Date | null,
 });
 
@@ -572,11 +568,6 @@ const terrain = reactive({
     error: null as string | null,
     profile: null as TerrainProfile | null,
 });
-
-// Terrain never changes, so each location is fetched once per session, keyed to ~10 m.
-const terrainCache = new Map<string, TerrainProfile>();
-// Lookups in flight, so a refresh while loading joins them instead of fetching again.
-const pendingTerrain = new Map<string, Promise<TerrainProfile>>();
 
 const notams = reactive({
     loading: false,
@@ -741,6 +732,7 @@ async function fetchWeather(lat: number, lon: number): Promise<void> {
     weather.hourly = null;
     weather.daily = null;
     weather.forecast = null;
+    weather.attribution = null;
     try {
         const data = await preflightApi.weather(lat, lon);
         if (requestId !== weatherRequestId) {
@@ -832,12 +824,13 @@ async function fetchSolarActivity() {
     solar.kpIndex = null;
     solar.kpTimestamp = null;
     solar.stormLevel = null;
+    solar.attribution = null;
     try {
         const data = await preflightApi.spaceWeather();
         if (requestId !== solarRequestId) {
             return;
         }
-        solar.kpIndex = Number.isFinite(data.kp) ? (data.kp as number) : null;
+        solar.kpIndex = typeof data.kp === "number" && Number.isFinite(data.kp) ? data.kp : null;
         solar.kpTimestamp = data.kpTime ? `${data.kpTime.slice(0, 16).replace("T", " ")} UTC` : null;
         solar.stormLevel = data.scales
             ? {
@@ -1035,6 +1028,7 @@ async function useGeolocation() {
     location.latitude = coords.latitude;
     location.longitude = coords.longitude;
     location.elevation = null;
+    location.elevationAttribution = null;
     location.source = source;
     location.attribution = coords.attribution ?? null;
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
@@ -1051,6 +1045,7 @@ async function useIpGeolocationFallback() {
     location.latitude = coords.latitude;
     location.longitude = coords.longitude;
     location.elevation = null;
+    location.elevationAttribution = null;
     location.source = "ip";
     location.attribution = coords.attribution;
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
@@ -1062,6 +1057,7 @@ function setManualLocation(lat: number, lon: number): void {
     location.latitude = parsedLat;
     location.longitude = parsedLon;
     location.elevation = null;
+    location.elevationAttribution = null;
     location.source = "manual";
     location.attribution = null;
     location.name = `${parsedLat.toFixed(4)}, ${parsedLon.toFixed(4)}`;
@@ -1085,10 +1081,12 @@ function updateMagneticDeclination() {
 
 async function fetchElevation(lat: number, lon: number): Promise<void> {
     const requestId = ++elevationRequestId;
+    location.elevationAttribution = null;
     try {
         const data = await preflightApi.elevation(lat, lon);
         if (requestId === elevationRequestId) {
             location.elevation = Number.isFinite(data.elevation) ? data.elevation : null;
+            location.elevationAttribution = location.elevation === null ? null : (data.attribution ?? null);
         }
     } catch (e) {
         if (requestId === elevationRequestId) {
@@ -1177,20 +1175,29 @@ async function fetchObstacles(lat: number, lon: number, force = false): Promise<
     obstacles.error = null;
     obstacles.items = [];
     obstacles.lastFetched = null;
+    obstacles.dataDate = null;
+    obstacles.attribution = null;
+    obstacles.attributionUrl = null;
     obstacles.loading = true;
     try {
         const report = await preflightApi.obstacles(lat, lon, force);
+        if (!Array.isArray(report?.items)) {
+            throw new TypeError("Unexpected response from the preflight service");
+        }
         if (requestId === obstacleRequestId) {
-            obstacles.items = report.items.map((item) => ({
-                id: item.id,
-                kind: item.kind,
-                name: item.name ?? null,
-                distance: item.distance,
-                height: item.height ?? null,
-                voltage: item.voltage ?? null,
-            }));
+            obstacles.items = report.items
+                .filter((item) => Number.isFinite(item?.distance) && isObstacleKind(item.kind))
+                .map((item) => ({
+                    id: item.id,
+                    kind: item.kind,
+                    name: item.name ?? null,
+                    distance: item.distance,
+                    height: item.height ?? null,
+                    voltage: item.voltage ?? null,
+                }));
             obstacles.dataDate = report.dataDate ?? null;
             obstacles.attribution = report.attribution ?? null;
+            obstacles.attributionUrl = report.attributionUrl ?? null;
             obstacles.lastFetched = new Date();
         }
     } catch (err) {
@@ -1205,32 +1212,16 @@ async function fetchObstacles(lat: number, lon: number, force = false): Promise<
 }
 
 /**
- * Fetch the terrain around a location. A lookup already in flight for the same location is joined.
- * @param force  query again even when the location is cached, e.g. for a retry.
+ * Fetch the terrain around a location. Repeat lookups come from the HTTP cache.
+ * @param force  bypass the cache, e.g. for a retry.
  */
 async function fetchTerrainAround(lat: number, lon: number, force = false): Promise<void> {
     const requestId = ++terrainRequestId;
-    // Sampled around the rounded point, so the cached profile is the same whichever point asked first.
-    const keyLat = Number(lat.toFixed(4));
-    const keyLon = Number(lon.toFixed(4));
-    const key = `${keyLat},${keyLon}`;
     terrain.error = null;
-    const cached = force ? undefined : terrainCache.get(key);
-    if (cached) {
-        terrain.profile = cached;
-        terrain.loading = false;
-        return;
-    }
     terrain.profile = null;
     terrain.loading = true;
     try {
-        let pending = pendingTerrain.get(key);
-        if (!pending) {
-            pending = fetchTerrain(keyLat, keyLon).finally(() => pendingTerrain.delete(key));
-            pendingTerrain.set(key, pending);
-        }
-        const profile = await pending;
-        terrainCache.set(key, profile);
+        const profile = await fetchTerrain(lat, lon, force);
         if (requestId === terrainRequestId) {
             terrain.profile = profile;
         }
@@ -1295,6 +1286,7 @@ export function usePreflight() {
         isLoading,
         launchStatus,
         fetchWeather,
+        fetchElevation,
         fetchSolarActivity,
         fetchNotams,
         fetchObstacles,

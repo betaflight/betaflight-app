@@ -27,11 +27,15 @@ import {
     TERRAIN_RINGS,
     analyseTerrain,
     fetchTerrain,
-    sampleDistances,
     type TerrainProfile,
 } from "../../src/js/terrain/terrain";
 
 const LAUNCH = 100;
+
+/** Distance of each sample along a ray, in metres, as the service spaces them. */
+function sampleDistances(): number[] {
+    return Array.from({ length: TERRAIN_RINGS }, (_, i) => ((i + 1) * TERRAIN_RADIUS_M) / TERRAIN_RINGS);
+}
 
 /** A profile with every ray flat at the launch elevation, except the given overrides. */
 function profile(overrides: Record<number, number[]> = {}): TerrainProfile {
@@ -46,15 +50,6 @@ function profile(overrides: Record<number, number[]> = {}): TerrainProfile {
 function rayWith(index: number, rise: number): number[] {
     return Array.from({ length: TERRAIN_RINGS }, (_, i) => (i === index ? LAUNCH + rise : LAUNCH));
 }
-
-describe("sampling", () => {
-    it("spaces the samples evenly out to the radius", () => {
-        const distances = sampleDistances();
-        expect(distances).toHaveLength(TERRAIN_RINGS);
-        expect(distances.at(-1)).toBe(TERRAIN_RADIUS_M);
-        expect(distances[1] - distances[0]).toBeCloseTo(TERRAIN_RADIUS_M / TERRAIN_RINGS);
-    });
-});
 
 describe("fetchTerrain", () => {
     afterEach(() => {

@@ -72,6 +72,7 @@ export default class LoginApi {
     _accessToken: string | null = null;
     _accessExpiryMs: number | null = null;
     _userToken: string | null = null;
+    private _checking: Promise<boolean> | null = null;
 
     userToken(): boolean {
         if (!this._userToken) {
@@ -146,21 +147,30 @@ export default class LoginApi {
         return true;
     }
 
-    async checkToken(): Promise<boolean> {
-        if (this.userToken()) {
-            try {
-                if (await this.accessToken()) {
-                    return true;
-                }
-            } catch (err) {
-                console.error("Failed to obtain access token:", err);
-            }
+    /**
+     * Whether there is a usable access token, refreshing it when needed. Concurrent callers share one
+     * refresh. Only a refused login (401) signs the user out; a network or server failure just
+     * means no token for now.
+     */
+    checkToken(): Promise<boolean> {
+        this._checking ??= this.refreshToken().finally(() => {
+            this._checking = null;
+        });
+        return this._checking;
+    }
 
-            console.info("Unable to obtain valid access token, signing out user.");
-            await this.signOut();
+    private async refreshToken(): Promise<boolean> {
+        if (!this.userToken()) {
             return false;
         }
-        return false;
+        try {
+            return await this.accessToken();
+        } catch (err) {
+            if (!(err instanceof TokenFailure)) {
+                console.error("Failed to obtain access token:", err);
+            }
+            return false;
+        }
     }
 
     /* PASSKEY Functionality */

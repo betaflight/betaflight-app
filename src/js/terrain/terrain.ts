@@ -86,14 +86,12 @@ export function rayBearings(): number[] {
     return Array.from({ length: TERRAIN_BEARINGS }, (_, i) => (i * 360) / TERRAIN_BEARINGS);
 }
 
-/** Distance of each sample along a ray, in metres. */
-export function sampleDistances(): number[] {
-    return Array.from({ length: TERRAIN_RINGS }, (_, i) => ((i + 1) * TERRAIN_RADIUS_M) / TERRAIN_RINGS);
-}
-
-/** Fetch the terrain around a location from the preflight service. */
-export async function fetchTerrain(lat: number, lon: number): Promise<TerrainProfile> {
-    const report = await preflightApi.terrain(lat, lon);
+/**
+ * Fetch the terrain around a location from the preflight service.
+ * @param reload  bypass the HTTP cache, e.g. for a retry.
+ */
+export async function fetchTerrain(lat: number, lon: number, reload = false): Promise<TerrainProfile> {
+    const report = await preflightApi.terrain(lat, lon, reload);
     const valid = (values: unknown, length: number) =>
         Array.isArray(values) && values.length === length && values.every((value) => Number.isFinite(value));
     if (

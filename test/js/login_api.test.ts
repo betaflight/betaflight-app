@@ -69,6 +69,68 @@ describe("LoginApi stored tokens", () => {
     });
 });
 
+describe("LoginApi.checkToken", () => {
+    const tokenRequests = (fetchMock: ReturnType<typeof vi.fn>) =>
+        fetchMock.mock.calls.filter((call) => String(call[0]).endsWith("/api/token"));
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("shares one refresh between concurrent callers", async () => {
+        const expiry = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+        const fetchMock = vi.fn(async () => Response.json({ token: "access", expiry }));
+        vi.stubGlobal("fetch", fetchMock);
+        const api = new LoginApi();
+        api._userToken = "user";
+
+        const results = await Promise.all(Array.from({ length: 5 }, () => api.checkToken()));
+
+        expect(results).toEqual([true, true, true, true, true]);
+        expect(tokenRequests(fetchMock)).toHaveLength(1);
+    });
+
+    it("stays signed in when the login service can't be reached", async () => {
+        const fetchMock = vi.fn(async () => {
+            throw new TypeError("Failed to fetch");
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const api = new LoginApi();
+        api._userToken = "user";
+
+        await expect(api.checkToken()).resolves.toBe(false);
+        expect(api._userToken).toBe("user");
+        expect(tokenRequests(fetchMock)).toHaveLength(1);
+    });
+
+    it("stays signed in when the login service fails", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("unavailable", { status: 503 })),
+        );
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const api = new LoginApi();
+        api._userToken = "user";
+
+        await expect(api.checkToken()).resolves.toBe(false);
+        expect(api._userToken).toBe("user");
+    });
+
+    it("signs out when the login is refused", async () => {
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response("", { status: 401 })),
+        );
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const api = new LoginApi();
+        api._userToken = "user";
+
+        await expect(api.checkToken()).resolves.toBe(false);
+        expect(api._userToken).toBeNull();
+    });
+});
+
 describe("LoginApi.verifyAssertion", () => {
     const options = { challenge: "c" };
 
