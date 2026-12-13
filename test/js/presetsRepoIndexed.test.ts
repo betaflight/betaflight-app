@@ -24,7 +24,7 @@ import PresetsRepoIndexed, {
     hasLoadedIndex,
     type PresetsIndex,
 } from "../../src/components/tabs/presets/PresetsRepoIndexed/PresetsRepoIndexed";
-import type { ParsedPreset } from "../../src/components/tabs/presets/PresetsRepoIndexed/PresetParser";
+import PresetParser, { type ParsedPreset } from "../../src/components/tabs/presets/PresetsRepoIndexed/PresetParser";
 import { presetsIndexSettings } from "./presetsIndexSettings";
 
 const RAW = "https://raw.example.com/repo/master/";
@@ -135,6 +135,68 @@ describe("PresetsRepoIndexed", () => {
             "set b = 1",
             "set main = 1",
         ]);
+    });
+
+    it("keeps a SKIP_IF_MISSING block of an included file inside a checked option", async () => {
+        files[`${RAW}presets/main.txt`] = [
+            "#$ TITLE: Main",
+            "#$ OPTION BEGIN (CHECKED): OSD defaults",
+            "#$ INCLUDE: presets/inc/osd_defaults.txt",
+            "#$ OPTION END",
+            "set osd_typo = 1",
+        ].join("\n");
+        files[`${RAW}presets/inc/osd_defaults.txt`] = [
+            "#$ TITLE: OSD defaults",
+            "set osd_units = METRIC",
+            "#$ SKIP_IF_MISSING BEGIN",
+            "set osd_use_quick_menu = ON",
+            "#$ SKIP_IF_MISSING END",
+        ].join("\n");
+        const repo = await loadedRepo();
+        const preset: ParsedPreset = { fullPath: "presets/main.txt" };
+
+        await repo.loadPreset(preset);
+        const cli = repo.removeUncheckedOptions(preset.originalPresetCliStrings ?? [], ["OSD defaults"]);
+
+        expect(PresetParser.markSkipIfMissingBlocks(cli)).toEqual([
+            { command: "set osd_units = METRIC" },
+            { command: "#$ SKIP_IF_MISSING BEGIN" },
+            { command: "set osd_use_quick_menu = ON", skipIfMissing: true },
+            { command: "#$ SKIP_IF_MISSING END" },
+            { command: "set osd_typo = 1" },
+        ]);
+    });
+
+    it("flags every set line of a preset included inside a SKIP_IF_MISSING block", async () => {
+        files[`${RAW}presets/main.txt`] = [
+            "#$ TITLE: Main",
+            "#$ SKIP_IF_MISSING BEGIN",
+            "    #$ INCLUDE: presets/inc/race_pro.txt",
+            "#$ SKIP_IF_MISSING END",
+            "set osd_typo = 1",
+        ].join("\n");
+        files[`${RAW}presets/inc/race_pro.txt`] = [
+            "#$ TITLE: Race Pro extras",
+            "set osd_use_quick_menu = ON",
+            "#$ SKIP_IF_MISSING BEGIN",
+            "set osd_show_spec_prearm = ON",
+            "#$ SKIP_IF_MISSING END",
+            "set osd_core_temp_alarm = 70",
+        ].join("\n");
+        const repo = await loadedRepo();
+        const preset: ParsedPreset = { fullPath: "presets/main.txt" };
+
+        await repo.loadPreset(preset);
+        const marked = PresetParser.markSkipIfMissingBlocks(
+            repo.removeUncheckedOptions(preset.originalPresetCliStrings ?? [], []),
+        );
+
+        expect(marked.filter((entry) => entry.skipIfMissing).map((entry) => entry.command)).toEqual([
+            "set osd_use_quick_menu = ON",
+            "set osd_show_spec_prearm = ON",
+            "set osd_core_temp_alarm = 70",
+        ]);
+        expect(marked.at(-1)).toEqual({ command: "set osd_typo = 1" });
     });
 
     it("builds the complete warning from the warning, the disclaimer and the included files, in that order", async () => {

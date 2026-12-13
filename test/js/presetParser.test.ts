@@ -240,3 +240,102 @@ describe("PresetParser.isIncludeFound", () => {
         expect(PresetParser._sRegExpInclude.exec("#$ INCLUDE: presets/a.txt")?.groups?.filePath).toBe("presets/a.txt");
     });
 });
+
+describe("SKIP_IF_MISSING blocks", () => {
+    const lines = [
+        "#$ TITLE: t",
+        "set a = 1",
+        "#$ SKIP_IF_MISSING BEGIN",
+        "set osd_use_quick_menu = ON",
+        "#$ SKIP_IF_MISSING END",
+        "#$ OPTION BEGIN (UNCHECKED): Drop me",
+        "#$ SKIP_IF_MISSING BEGIN",
+        "set osd_core_temp_alarm = 70",
+        "#$ SKIP_IF_MISSING END",
+        "#$ OPTION END",
+        "#$ OPTION BEGIN (CHECKED): Keep me",
+        "  #$ skip_if_missing   begin",
+        "set osd_rssi_dbm_alarm = -60",
+        "#$ SKIP_IF_MISSING END",
+        "#$ OPTION END",
+        "set d = 4",
+    ];
+
+    it("keeps the markers through option selection, dropping those of unchecked options", () => {
+        expect(parser().removeUncheckedOptions(lines, ["Keep me"])).toEqual([
+            "set a = 1",
+            "#$ SKIP_IF_MISSING BEGIN",
+            "set osd_use_quick_menu = ON",
+            "#$ SKIP_IF_MISSING END",
+            "#$ skip_if_missing   begin",
+            "set osd_rssi_dbm_alarm = -60",
+            "#$ SKIP_IF_MISSING END",
+            "set d = 4",
+        ]);
+    });
+
+    it("flags only the set lines inside a block", () => {
+        expect(
+            PresetParser.markSkipIfMissingBlocks([
+                "set a = 1",
+                "#$ SKIP_IF_MISSING BEGIN",
+                "set osd_use_quick_menu = ON",
+                "SET osd_show_spec_prearm=ON",
+                "feature OSD",
+                "# a comment",
+                "#$ SKIP_IF_MISSING END",
+                "set d = 4",
+            ]),
+        ).toEqual([
+            { command: "set a = 1" },
+            { command: "#$ SKIP_IF_MISSING BEGIN" },
+            { command: "set osd_use_quick_menu = ON", skipIfMissing: true },
+            { command: "SET osd_show_spec_prearm=ON", skipIfMissing: true },
+            { command: "feature OSD" },
+            { command: "# a comment" },
+            { command: "#$ SKIP_IF_MISSING END" },
+            { command: "set d = 4" },
+        ]);
+    });
+
+    it("keeps flagging after an inner block closes, as when an included preset brings its own block", () => {
+        const marked = PresetParser.markSkipIfMissingBlocks([
+            "#$ SKIP_IF_MISSING BEGIN",
+            "set a = 1",
+            "#$ SKIP_IF_MISSING BEGIN",
+            "set b = 1",
+            "#$ SKIP_IF_MISSING END",
+            "set c = 1",
+            "#$ SKIP_IF_MISSING END",
+            "set d = 1",
+        ]);
+
+        expect(marked.filter((entry) => entry.skipIfMissing).map((entry) => entry.command)).toEqual([
+            "set a = 1",
+            "set b = 1",
+            "set c = 1",
+        ]);
+    });
+
+    it("ends a block left open with the lines it is given", () => {
+        const first = PresetParser.markSkipIfMissingBlocks(["#$ SKIP_IF_MISSING BEGIN", "set x = 1"]);
+        const second = PresetParser.markSkipIfMissingBlocks(["set y = 1"]);
+
+        expect(first[1].skipIfMissing).toBe(true);
+        expect(second).toEqual([{ command: "set y = 1" }]);
+    });
+
+    it("does not take other directives or comments for markers", () => {
+        expect(
+            PresetParser.markSkipIfMissingBlocks([
+                "# SKIP_IF_MISSING BEGIN",
+                "#$ SKIP_IF_MISSING BEGINNING",
+                "set x = 1",
+            ]),
+        ).toEqual([
+            { command: "# SKIP_IF_MISSING BEGIN" },
+            { command: "#$ SKIP_IF_MISSING BEGINNING" },
+            { command: "set x = 1" },
+        ]);
+    });
+});

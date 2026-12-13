@@ -20,6 +20,10 @@
  */
 
 import type { Preset, PresetOption } from "../../../../stores/presets";
+import type { BatchCommand } from "../../../../composables/useMspCliSession";
+
+const SKIP_IF_MISSING_BEGIN = "skip_if_missing begin";
+const SKIP_IF_MISSING_END = "skip_if_missing end";
 
 /** The `settings` block of a presets repository's index.json, as written by the firmware-presets indexer. */
 export interface PresetsIndexSettings {
@@ -315,6 +319,8 @@ export default class PresetParser {
                     }
                 } else if (this._isOptionEnd(line)) {
                     isCurrentOptionExcluded = false;
+                } else if (!isCurrentOptionExcluded && PresetParser._skipIfMissingMarker(str) !== null) {
+                    resultStrings.push(str.trim());
                 }
             } else if (!isCurrentOptionExcluded) {
                 resultStrings.push(str);
@@ -362,6 +368,42 @@ export default class PresetParser {
 
     _removeAttributeDirective(line: string): string {
         return line.trim().slice(this._settings.MetapropertyDirective.length).trim();
+    }
+
+    static _skipIfMissingMarker(line: string): "begin" | "end" | null {
+        const match = /^#\$(.*)$/.exec(line.trim());
+        if (!match) {
+            return null;
+        }
+
+        const directive = match[1].trim().toLowerCase().replaceAll(/\s+/g, " ");
+        if (directive === SKIP_IF_MISSING_BEGIN) {
+            return "begin";
+        }
+        if (directive === SKIP_IF_MISSING_END) {
+            return "end";
+        }
+        return null;
+    }
+
+    // Blocks can nest when an included preset with its own block is included inside a block.
+    static markSkipIfMissingBlocks(strings: readonly string[]): BatchCommand[] {
+        let openBlocks = 0;
+
+        return strings.map((command) => {
+            const marker = PresetParser._skipIfMissingMarker(command);
+            if (marker === "begin") {
+                openBlocks++;
+                return { command };
+            }
+            if (marker === "end") {
+                openBlocks--;
+                return { command };
+            }
+
+            const isSetCommand = /^set\s/i.test(command.trim());
+            return openBlocks > 0 && isSetCommand ? { command, skipIfMissing: true } : { command };
+        });
     }
 
     isIncludeFound(strings: string[]): boolean {
