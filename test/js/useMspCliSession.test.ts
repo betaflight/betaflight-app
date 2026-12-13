@@ -314,6 +314,24 @@ describe("useMspCliSession", () => {
                 expect(result.errors).toHaveLength(1);
             });
 
+            it("sends nothing more when cancelled during the setting lookup", async () => {
+                let answer: (value: string | null) => void = () => {};
+                getSetting.mockImplementation((setting) =>
+                    setting === "gyro_hardware_lpf"
+                        ? Promise.resolve("NORMAL")
+                        : new Promise((resolve) => (answer = resolve)),
+                );
+                const session = useMspCliSession();
+                const promise = session.runBatch([{ command: "set osd_rssi_alarm = 30", skipIfMissing: true }]);
+
+                await vi.advanceTimersByTimeAsync(0);
+                session.cancel();
+                answer("20");
+
+                await expect(promise).resolves.toMatchObject({ sent: 0, cancelled: true });
+                expect(sendCliCommandSpy).not.toHaveBeenCalled();
+            });
+
             it("sends the line when the probe itself fails", async () => {
                 vi.spyOn(console, "warn").mockImplementation(() => {});
                 getSetting.mockImplementation((setting) =>

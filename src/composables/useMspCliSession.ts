@@ -314,6 +314,9 @@ export function useMspCliSession(): MspCliSession {
 
                 const line = rawLine.trim();
                 const isSkipped = skipIfMissing && (await isMissingSetting(line)); // NOSONAR: in order, before the line is sent
+                if (cancelRequested) {
+                    break;
+                }
                 if (isSkipped) {
                     console.info(`CLI: skipped '${line}': this build has no such setting`);
                     onProgress?.({ index, total, sent, errorCount: errors.length });
