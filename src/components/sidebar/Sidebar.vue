@@ -41,19 +41,41 @@
         </UTooltip>
         <UserSession :is-compact="isCompact" />
     </div>
+    <Teleport defer to="#mobile_menu_target">
+        <UDropdownMenu
+            @update:open="updateMobileMenuHeight"
+            :items="mobileMenuItems"
+            :content="{
+                side: 'top',
+                align: 'start',
+                sideOffset: 8,
+                reference: mobileStatusBar ?? undefined,
+                avoidCollisions: false,
+            }"
+            :ui="{ content: 'z-3001 max-h-[var(--mobile-menu-available-height)] overflow-y-auto' }"
+        >
+            <UButton
+                icon="i-lucide-ellipsis"
+                variant="ghost"
+                color="neutral"
+                square
+                :aria-label="t('sidebarSettingsMenu')"
+            />
+        </UDropdownMenu>
+    </Teleport>
     <SettingsSearch v-model="settingsSearchOpen" :expert-mode="expertModeOn" @select="onSettingSelected" />
     <OptionsDialog v-model="optionsOpen" />
 </template>
 
 <script setup lang="ts">
-import { computed, inject, onMounted, onUnmounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, onUnmounted, ref, watch } from "vue";
 import { useTranslation } from "i18next-vue";
 import UserSession from "@/components/user-session/UserSession.vue";
 import type { DropdownMenuItem } from "@nuxt/ui";
 import { useVisibleTabs } from "./useVisibleTabs";
 import { useNavigationStore } from "@/stores/navigation";
 import { vueTabState } from "@/js/vue_tab_mounter.js";
-import { switchTab } from "@/js/tab_switch.js";
+import { navigateToTab } from "@/js/tab_switch.js";
 import { TABS } from "@/js/tab_adapters";
 import DarkTheme, { setDarkTheme } from "@/js/DarkTheme";
 import { get as getConfig, set as setConfig } from "@/js/ConfigStorage";
@@ -66,6 +88,15 @@ import type { SettingsSearchEntry } from "virtual:settings-search-index";
 
 const { t } = useTranslation();
 const settingsSearchOpen = ref(false);
+const mobileStatusBar = ref<HTMLElement | null>(null);
+let mobileBarObserver: ResizeObserver | undefined;
+function updateMobileMenuHeight() {
+    const scale = Number.parseFloat(getComputedStyle(document.body).getPropertyValue("--ui-scale")) || 1;
+    document.documentElement.style.setProperty(
+        "--mobile-menu-available-height",
+        `${Math.max(0, (mobileStatusBar.value?.getBoundingClientRect().top ?? 0) / scale - 16)}px`,
+    );
+}
 
 function onSettingsSearchShortcut(event: KeyboardEvent) {
     if ((event.ctrlKey || event.metaKey) && !event.altKey && event.code === "KeyK") {
@@ -92,7 +123,7 @@ const visibleItems = computed(() =>
         tooltip: { text: t(item.i18n) },
         onSelect: (event?: Event) => {
             event?.preventDefault?.();
-            switchTab(item.tab ?? item.key, { mode: item.mode, label: t(item.i18n) });
+            void navigateToTab(item.tab ?? item.key, { mode: item.mode, label: t(item.i18n) });
             closeMobileSidebar();
         },
     })),
@@ -140,6 +171,11 @@ const settingsMenuItems = computed<DropdownMenuItem[][]>(() => [
             },
         },
     ],
+]);
+
+const mobileMenuItems = computed<DropdownMenuItem[][]>(() => [
+    [{ label: t("settingsSearchTitle"), icon: "i-lucide-search", onSelect: () => (settingsSearchOpen.value = true) }],
+    ...settingsMenuItems.value,
 ]);
 
 // Re-sync isDark when the options dialog closes (user may have changed dark theme there).
@@ -231,13 +267,12 @@ function onSettingSelected(setting: SettingsSearchEntry) {
         return;
     }
 
-    switchTab(setting.tab, {
-        mode: item.mode,
-        label: t(item.i18n),
-    });
-
     closeMobileSidebar();
-    void focusSetting(setting);
+    void navigateToTab(setting.tab, { mode: item.mode, label: t(item.i18n) }).then((opened) => {
+        if (opened) {
+            void focusSetting(setting);
+        }
+    });
 }
 
 function toggleDarkMode() {
@@ -262,7 +297,15 @@ function toggleExpertMode() {
     applyExpertMode(!expertModeOn.value);
 }
 
-onMounted(() => {
+onMounted(async () => {
+    await nextTick();
+    mobileStatusBar.value = document.getElementById("status-bar");
+    if (mobileStatusBar.value) {
+        mobileBarObserver = new ResizeObserver(updateMobileMenuHeight);
+        mobileBarObserver.observe(mobileStatusBar.value);
+    }
+    window.addEventListener("resize", updateMobileMenuHeight);
+    updateMobileMenuHeight();
     expertModeOn.value = isExpertModeEnabled();
     isDark.value = DarkTheme.enabled;
     EventBus.$on("expert-mode-change", onExpertModeChange);
@@ -270,6 +313,9 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    mobileBarObserver?.disconnect();
+    document.documentElement.style.removeProperty("--mobile-menu-available-height");
+    window.removeEventListener("resize", updateMobileMenuHeight);
     EventBus.$off("expert-mode-change", onExpertModeChange);
     window.removeEventListener("keydown", onSettingsSearchShortcut);
 });

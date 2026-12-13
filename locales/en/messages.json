@@ -1,4 +1,7 @@
 {
+    "ledStripLoadFailed": {
+        "message": "LED configuration could not be loaded. Reconnect and reload this tab before saving."
+    },
     "yes": {
         "message": "Yes",
         "description": "General Yes message to be used across the application"
@@ -220,6 +223,24 @@
     },
     "save": {
         "message": "Save"
+    },
+    "saveAndReboot": {
+        "message": "Save and Reboot"
+    },
+    "refresh": {
+        "message": "Refresh"
+    },
+    "saveToFile": {
+        "message": "Save to File"
+    },
+    "loadFromFile": {
+        "message": "Load from File"
+    },
+    "loadFromClipboard": {
+        "message": "Load from Clipboard"
+    },
+    "copyToClipboard": {
+        "message": "Copy to Clipboard"
     },
     "autoConnectEnabled": {
         "message": "Auto-Connect: Enabled - App automatically tries to connect when new port is detected"
@@ -864,6 +885,21 @@
     "tabSwitchWaitForOperation": {
         "message": "You <span class=\"message-negative\">can't</span> do this right now, please wait for current operation to finish ..."
     },
+    "unsavedChangesTitle": {
+        "message": "Unsaved changes"
+    },
+    "unsavedChangesText": {
+        "message": "This tab has changes that have not been saved yet."
+    },
+    "unsavedChangesSave": {
+        "message": "Save changes"
+    },
+    "unsavedChangesLeave": {
+        "message": "Leave without saving"
+    },
+    "unsavedChangesStay": {
+        "message": "Stay on tab"
+    },
     "tabSwitchUpgradeRequired": {
         "message": "You need to <strong>upgrade</strong> your firmware to the latest version of Betaflight before you can use the $1 tab."
     },
@@ -945,6 +981,9 @@
     },
     "dfu_hex_address_errors": {
         "message": "Firmware image contains addresses not found on target device"
+    },
+    "dfu_hex_alt_switch_unsupported": {
+        "message": "Firmware image spans flash memories this app cannot switch between on this device"
     },
     "eeprom_saved_ok": {
         "message": "EEPROM <span class=\"message-positive\">saved</span>"
@@ -2001,9 +2040,6 @@
         "message": "$t(eeprom_saved_ok.message)",
         "description": "Don't translate!!!"
     },
-    "configurationButtonSave": {
-        "message": "Save and Reboot"
-    },
     "dialogClose": {
         "message": "Close"
     },
@@ -2472,6 +2508,46 @@
         "message": "An additional drive factor, derived purely from stick input, that helps push the aircraft quickly into fast stick moves.<br><br>FF cannot cause oscillation, allows a lower P for similar stick responses, and offsets the natural opposition of D to sick inputs.<br><br>Low or zero values will result in a smoother but more delayed response to stick inputs.",
         "description": "Feedforward Term helpicon message on PID table titlebar"
     },
+    "pidTuningPhysicalUnits": {
+        "message": "Physical units",
+        "description": "Section label above the PID gains expressed in physical units"
+    },
+    "pidTuningPhysicalUnitsHelp": {
+        "message": "These values show the gains above in physical units. You cannot edit them. In flight, TPA, battery sag compensation and motor mixing change the effective values.",
+        "description": "Help for the physical units section of the PID table"
+    },
+    "pidTuningPhysicalUnitP": {
+        "message": "% / 100°/s",
+        "description": "Unit label for P in physical units"
+    },
+    "pidTuningPhysicalUnitPHelp": {
+        "message": "The motor output from P for a rate error of 100 deg/s, in percent of the motor range.",
+        "description": "Help for P in physical units"
+    },
+    "pidTuningPhysicalUnitI": {
+        "message": "reset ms",
+        "description": "Unit label for I in physical units"
+    },
+    "pidTuningPhysicalUnitIHelp": {
+        "message": "Reset time. The time for I to make the same output as P when the rate error is constant. A shorter time gives a stronger I.",
+        "description": "Help for I in physical units"
+    },
+    "pidTuningPhysicalUnitD": {
+        "message": "lead ms",
+        "description": "Unit label for D and D Max in physical units"
+    },
+    "pidTuningPhysicalUnitDHelp": {
+        "message": "Lead time. The time that D looks ahead on the gyro rate to give damping. A longer time gives more damping.",
+        "description": "Help for D in physical units"
+    },
+    "pidTuningPhysicalUnitF": {
+        "message": "lead ms",
+        "description": "Unit label for Feedforward in physical units"
+    },
+    "pidTuningPhysicalUnitFHelp": {
+        "message": "Lead time. The time that feedforward moves the motors ahead of the stick. A longer time gives a faster stick response.",
+        "description": "Help for Feedforward in physical units"
+    },
     "pidTuningMaxRateWarning": {
         "message": "<span class=\"message-negative\"><b>Warning:</b></span> very high rates can result in desyncs from rapid decelerations."
     },
@@ -2540,12 +2616,6 @@
     },
     "throttle": {
         "message": "Throttle"
-    },
-    "pidTuningButtonSave": {
-        "message": "Save"
-    },
-    "pidTuningButtonRefresh": {
-        "message": "Refresh"
     },
     "pidTuningCopyProfile": {
         "message": "Copy profile"
@@ -2690,12 +2760,6 @@
         "message": "Throttle [T]:",
         "description": "Throttle label in signal graph"
     },
-    "receiverButtonSave": {
-        "message": "Save"
-    },
-    "receiverButtonRefresh": {
-        "message": "Refresh"
-    },
     "receiverButtonBind": {
         "message": "Bind Receiver"
     },
@@ -2749,9 +2813,6 @@
     },
     "auxiliaryAddLink": {
         "message": "Add Link"
-    },
-    "auxiliaryButtonSave": {
-        "message": "Save"
     },
     "auxiliaryAutoChannelSelect": {
         "message": "AUTO"
@@ -2965,10 +3026,6 @@
         "message": "Disable the control of VTX settings through the OSD",
         "description": "Help text to VTX CONTROL DISABLE mode"
     },
-    "auxiliaryHelpMode_VTXPOWER": {
-        "message": "Cycle through VTX power levels (if supported by VTX)",
-        "description": "Help text to VTX POWER mode"
-    },
     "auxiliaryHelpMode_VTXPITMODE": {
         "message": "Switch the VTX into pit mode (low output power, if supported)",
         "description": "Help text to VTX PIT MODE mode"
@@ -3125,9 +3182,6 @@
         "message": "Battery Profile Selection",
         "description": "Allows switching battery profiles via RC channel"
     },
-    "adjustmentsSave": {
-        "message": "Save"
-    },
     "adjustmentsShowAll": {
         "message": "Show all slots"
     },
@@ -3164,9 +3218,6 @@
     },
     "servosLiveMode": {
         "message": "Enable Live mode"
-    },
-    "servosButtonSave": {
-        "message": "Save"
     },
     "gpsHead": {
         "message": "General"
@@ -3324,11 +3375,11 @@
     },
     "flightPlanSpeedWithUnit": {
         "message": "Speed <span class=\"units\">{{unit}}</span>",
-        "description": "Waypoint editor label. {{unit}} is the selected speed unit: kts or km/h"
+        "description": "Waypoint editor label. {{unit}} is the selected speed unit: mph or km/h"
     },
     "flightPlanSpeedAria": {
         "message": "Speed in {{unit}}",
-        "description": "Plain-text aria-label variant of flightPlanSpeedWithUnit for screen readers. {{unit}} is kts or km/h"
+        "description": "Plain-text aria-label variant of flightPlanSpeedWithUnit for screen readers. {{unit}} is mph or km/h"
     },
     "flightPlanUnits": {
         "message": "Units",
@@ -3755,6 +3806,9 @@
     "sensorsMagTitle": {
         "message": "Magnetometer"
     },
+    "sensorsAltitudeDisplayTitle": { "message": "Altitude - {{unit}}" },
+    "sensorsSonarDisplayTitle": { "message": "Sonar - {{unit}}" },
+    "sensorsPitotDisplayTitle": { "message": "Airspeed - {{unit}}" },
     "sensorsAltitudeTitle": {
         "message": "Altitude - meters"
     },
@@ -3785,20 +3839,11 @@
     "cliReboot": {
         "message": "CLI reboot detected"
     },
-    "cliSaveToFileBtn": {
-        "message": "Save to File"
-    },
     "cliClearOutputHistoryBtn": {
         "message": "Clear output history"
     },
-    "cliCopyToClipboardBtn": {
-        "message": "Copy to clipboard"
-    },
     "cliCopySuccessful": {
         "message": "Copied!"
-    },
-    "cliLoadFromFileBtn": {
-        "message": "Load from file"
     },
     "cliSupportRequestBtn": {
         "message": "Submit Support Data"
@@ -3856,9 +3901,6 @@
     },
     "blackboxConfiguration": {
         "message": "Blackbox configuration"
-    },
-    "blackboxButtonSave": {
-        "message": "Save and reboot"
     },
     "blackboxLoggingNone": {
         "message": "No Logging"
@@ -4285,9 +4327,6 @@
     },
     "ledStripHelp": {
         "message": "The flight controller can control colors and effects of individual LEDs on a strip.<br />Configure LEDs on the grid, configure wiring order then attach LEDs on your aircraft according to grid positions. LEDs without wire ordering number will not be saved.<br />Double-click on a color to edit the HSV values."
-    },
-    "ledStripButtonSave": {
-        "message": "Save"
     },
     "ledStripColorSetupTitle": {
         "message": "Color setup",
@@ -5095,6 +5134,10 @@
     "failsafeChannelFallbackSettingsTitle": {
         "message": "Stage 1 - Channel Fallback Settings"
     },
+    "failsafeChannelServoBadge": {
+        "message": "Servo {{servo}} {{min}}–{{max}}",
+        "description": "Badge on a failsafe channel that a servo forwards, with the servo's output range in µs"
+    },
     "failsafeChannelFallbackSettingsValueAuto": {
         "message": "Auto",
         "description": "Text for Auto option"
@@ -5248,9 +5291,6 @@
     },
     "failsafeSwitchOptionKill": {
         "message": "Kill"
-    },
-    "powerButtonSave": {
-        "message": "Save"
     },
     "powerFirmwareUpgradeRequired": {
         "message": "Firmware upgrade <span class=\"message-negative\">required</span>. Battery/Amperage/Voltage configurations using API &lt; 1.33.0 (Betaflight release &lt;= 3.17) is not supported."
@@ -5774,14 +5814,9 @@
         "message": "The selected font is a small font for framebuffer OSDs, but this OSD uses standard size fonts. It will not display correctly. Upload anyway?",
         "description": "Confirmation shown before uploading a small font to an OSD that uses standard size fonts"
     },
-    "osdSetupSaveReboot": {
-        "message": "Save and Reboot"
-    },
-    "osdSetupSave": {
-        "message": "Save"
-    },
-    "osdSetupRefresh": {
-        "message": "Refresh"
+    "osdSetupSaveOptions": {
+        "message": "OSD save options",
+        "description": "Accessible label for the toolbar dropdown button"
     },
     "osdTextElementMainBattVoltage": {
         "message": "Battery voltage",
@@ -7006,23 +7041,31 @@
         "message": "Airspeed"
     },
     "vtxHelp": {
-        "message": "Here you can configure the values for your Video Transmitter (VTX). You can view and change the transmission values, including the VTX Tables, if the flight controller and the VTX support it.<br>To set up your VTX use the following steps:<br>1. Go to <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://betaflight.com/docs/wiki/guides/current/VTX#vtx-tables\">this</a> page;<br>2. Find the appropriate VTX configuration file for your country and your VTX model and download it;<br>3. Click '$t(vtxButtonLoadFile.message)' below, select the VTX configuration file, load it;<br>4. Verify that the settings are correct;<br>5. Click '$t(vtxButtonSave.message)' to store the VTX settings on the flight controller.<br>6. Optionally click '$t(vtxButtonSaveLua.message)' to save a lua configuration file you can use with the betaflight lua scripts (See more <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://github.com/betaflight/betaflight-tx-lua-scripts/\">here</a>.)",
+        "message": "Here you can configure the values for your Video Transmitter (VTX). You can view and change the transmission values, including the VTX Tables, if the flight controller and the VTX support it.<br>To set up your VTX use the following steps:<br>1. Go to <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://betaflight.com/docs/wiki/guides/current/VTX#vtx-tables\">this</a> page;<br>2. Find the appropriate VTX configuration file for your country and your VTX model and download it;<br>3. Click '$t(loadFromFile.message)' below, select the VTX configuration file, load it;<br>4. Verify that the settings are correct;<br>5. Click '$t(save.message)' to store the VTX settings on the flight controller.<br>6. Optionally click '$t(vtxButtonSaveLua.message)' to save a lua configuration file you can use with the betaflight lua scripts (See more <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://github.com/betaflight/betaflight-tx-lua-scripts/\">here</a>.)",
         "description": "Introduction message in the VTX tab"
     },
     "vtxMessageNotSupported": {
         "message": "<span class=\"message-negative\">Attention:</span> No VTX is answering yet. Pick the protocol the VTX speaks and the UART it is wired to below, then save; the remaining settings appear once the device responds.",
         "description": "Message to show when the VTX is not supported in the VTX tab"
     },
+    "vtxMessageNotSupportedPortsTab": {
+        "message": "<span class=\"message-negative\">Attention:</span> Your VTX is not configured or not supported. So you can't modify the VTX values from here. This will only be possible if the flight controller is attached to the VTX using some protocol like Tramp or SmartAudio and is correctly configured in the $t(tabPorts.message) tab if needed.",
+        "description": "Message to show when the VTX is not supported in the VTX tab and the firmware has no VTX protocol and port settings of its own, so they are set on the Ports tab"
+    },
+    "vtxMessageNotSupportedPortUnreadable": {
+        "message": "<span class=\"message-negative\">Attention:</span> No VTX is answering, and the flight controller did not report its VTX protocol and port settings. The firmware may have been built without VTX support; if it was not, reconnect and reopen this tab.",
+        "description": "Message to show when the VTX is not supported in the VTX tab and the vtx_uart setting could not be read on firmware that keeps the VTX port in its own setting"
+    },
     "vtxMessageTableNotConfigured": {
         "message": "<span class=\"message-negative\">Attention:</span> You need to configure and save FIRST the VTX Table at the bottom before you can make use of the $t(vtxSelectedMode.message) fields.",
         "description": "Message to show when the VTX is not supported in the VTX tab"
     },
     "vtxMessageFactoryBandsNotSupported": {
-        "message": "<span class=\"message-negative\">Attention:</span> The selected VTX type does not support the 'factory' setting for bands, but some of your bands have this setting. Click '$t(vtxButtonSave.message)' to fix this.",
+        "message": "<span class=\"message-negative\">Attention:</span> The selected VTX type does not support the 'factory' setting for bands, but some of your bands have this setting. Click '$t(save.message)' to fix this.",
         "description": "Message to show when the configured VTX type does not support factory bands, but one or more of the configured bands are of this type"
     },
     "vtxMessageVerifyTable": {
-        "message": "<span class=\"message-negative\">Attention:</span> The values of the VTX Table have been loaded, but not yet stored on the flight controller. You must verify and modify the values to be sure that they are valid and legal in your country and then press the $t(vtxButtonSave.message) button to store them on the flight controller.",
+        "message": "<span class=\"message-negative\">Attention:</span> The values of the VTX Table have been loaded, but not yet stored on the flight controller. You must verify and modify the values to be sure that they are valid and legal in your country and then press the $t(save.message) button to store them on the flight controller.",
         "description": "Message to show when the VTX Table has been loaded from a external source"
     },
     "vtxFrequencyChannel": {
@@ -7271,25 +7314,17 @@
         "message": "<span class=\"message-negative\">Error</span> while loading the VTX Config info from clipboard. Maybe the contents are not correct",
         "description": "Message in the GUI log when the VTX Config file is pasted from clipboard"
     },
-    "vtxButtonSaveFile": {
-        "message": "Save to file",
-        "description": "Save to file button in the VTX tab"
+    "vtxButtonSaveFileOptions": {
+        "message": "Export VTX table options",
+        "description": "Accessible label for the toolbar dropdown button"
     },
     "vtxButtonSaveLua": {
         "message": "Save Lua Script",
         "description": "Save Lua script button in the VTX tab"
     },
-    "vtxButtonLoadFile": {
-        "message": "Load from file",
-        "description": "Load to file button in the VTX tab"
-    },
-    "vtxButtonLoadClipboard": {
-        "message": "Load from clipboard",
-        "description": "Paste from clipboard button in the VTX tab"
-    },
-    "vtxButtonSave": {
-        "message": "Save",
-        "description": "Save button in the VTX tab"
+    "vtxButtonLoadOptions": {
+        "message": "Load VTX table options",
+        "description": "Accessible label for the toolbar dropdown button"
     },
     "buttonSaving": {
         "message": "Saving",
@@ -7894,13 +7929,9 @@
         "message": "Error loading presets from the internet",
         "description": "Error report when failed to load presets index or a specific preset"
     },
-    "presetsButtonSave": {
-        "message": "Save and Reboot",
-        "description": "A button that saves all applied presets - analogous to 'save' command in CLI"
-    },
-    "presetsButtonCancel": {
-        "message": "Cancel",
-        "description": "A button that restarts FC without saving applied presets - analogous to 'exit' command in CLI"
+    "presetsButtonClearSelection": {
+        "message": "Clear Selection",
+        "description": "Clear the picked presets without applying them to the flight controller"
     },
     "presetsApplyingPresets": {
         "message": "Applying configuration...",
@@ -7925,10 +7956,6 @@
     "presetsWarningDialogYesButton": {
         "message": "Agree",
         "description": "Agree button in the presets warning dialog"
-    },
-    "presetsWarningDialogNoButton": {
-        "message": "Cancel",
-        "description": "Cancel button in the presets warning dialog"
     },
     "presetsFavoriteAddAriaLabel": {
         "message": "Add favorite preset",
@@ -8583,6 +8610,9 @@
     "deleteAccountDescription": {
         "message": "Permanently delete your Betaflight account, including your profile, passkeys, sign-in tokens and cloud backups. This cannot be undone."
     },
+    "deleteAccountTypeEmail": {
+        "message": "Type your email address to confirm"
+    },
     "actionDeleteAccount": {
         "message": "Delete account"
     },
@@ -8641,6 +8671,14 @@
     },
     "preflightStatusNoData": {
         "message": "No Data"
+    },
+    "preflightStatusUnknown": {
+        "message": "Unknown",
+        "description": "Launch status when no check could reach a result, or when airspace, obstacles or terrain are not checked and nothing else is worse than go"
+    },
+    "preflightLaunchCheckDetails": {
+        "message": "Launch check results",
+        "description": "Expandable list under the launch checks, showing each check's result as text"
     },
     "preflightCheckWind": {
         "message": "Wind"
@@ -8840,6 +8878,141 @@
     "preflightCheckDensityAlt": {
         "message": "Density Alt"
     },
+    "preflightCheckAirspace": {
+        "message": "Airspace"
+    },
+    "preflightAirspaceClear": {
+        "message": "No listed airspace reaches your planned flight height"
+    },
+    "preflightAirspaceOverlap": {
+        "message": "Your planned flight height reaches into this airspace"
+    },
+    "preflightAirspaceMayOverlap": {
+        "message": "Your planned flight height may reach into this airspace (its floor height is uncertain)"
+    },
+    "preflightAirspaceAbove": {
+        "message": "You are under this airspace; its floor is above your max flight height"
+    },
+    "preflightAirspaceNotChecked": {
+        "message": "Could not check whether your location is inside this airspace"
+    },
+    "preflightAirspaceNoKey": {
+        "message": "Airspace not checked: add an OpenAIP API key"
+    },
+    "preflightAirspacePending": {
+        "message": "Airspace not checked yet"
+    },
+    "preflightAirspaceIncomplete": {
+        "message": "Some nearby airspace could not be checked"
+    },
+    "preflightCheckObstacles": {
+        "message": "Obstacles"
+    },
+    "preflightObstacles": {
+        "message": "Nearby Obstacles"
+    },
+    "preflightObstaclesHelp": {
+        "message": "Power lines, masts and towers, wind turbines and overhead lifts mapped in OpenStreetMap near your location. The map may be incomplete, so always check the area yourself."
+    },
+    "preflightObstaclesLoading": {
+        "message": "Looking up obstacles..."
+    },
+    "preflightObstaclesEmpty": {
+        "message": "No obstacles mapped within {{distance}}",
+        "description": "{{distance}} is the search radius, e.g. 500 m"
+    },
+    "preflightObstaclesRetry": {
+        "message": "Retry"
+    },
+    "preflightObstaclesSource": {
+        "message": "Data:"
+    },
+    "preflightObstaclesNone": {
+        "message": "No obstacles mapped nearby"
+    },
+    "preflightObstaclesPrivacyNote": {
+        "message": "Obstacle lookups send your coordinates to the OpenStreetMap Overpass server (overpass-api.de). No other personal data is sent."
+    },
+    "preflightObstaclesNotChecked": {
+        "message": "Obstacles not checked: the lookup failed"
+    },
+    "preflightObstaclesPending": {
+        "message": "Obstacles not checked yet"
+    },
+    "preflightObstaclesNearby": {
+        "message": "Obstacles mapped nearby"
+    },
+    "preflightObstaclesClose": {
+        "message": "Obstacle mapped very close to launch"
+    },
+    "preflightObstaclePowerLine": {
+        "message": "Power line"
+    },
+    "preflightObstacleWindTurbine": {
+        "message": "Wind turbine"
+    },
+    "preflightObstacleMast": {
+        "message": "Mast or tower"
+    },
+    "preflightObstacleAerialway": {
+        "message": "Cable car or lift"
+    },
+    "preflightCheckTerrain": {
+        "message": "Terrain"
+    },
+    "preflightTerrain": {
+        "message": "Terrain and Line of Sight"
+    },
+    "preflightTerrainHelp": {
+        "message": "Terrain within {{distance}} of your location, from the Copernicus GLO-90 elevation model (90 m grid). It partly includes forest and buildings, but not masts or wires. The chart shows, for each direction, how far an aircraft at your max flight height stays in line of sight from the launch point (green), and where hills block it (orange). The triangle marks the highest terrain.",
+        "description": "{{distance}} is the radius checked, e.g. 2000 m"
+    },
+    "preflightTerrainLoading": {
+        "message": "Loading terrain..."
+    },
+    "preflightTerrainChart": {
+        "message": "Line of sight around the launch point, north up"
+    },
+    "preflightTerrainHighest": {
+        "message": "Highest terrain: {{rise}} above launch, {{distance}} {{direction}}",
+        "description": "e.g. Highest terrain: 85 m above launch, 1333 m NE"
+    },
+    "preflightTerrainNoRise": {
+        "message": "No terrain within {{distance}} is higher than the launch point"
+    },
+    "preflightTerrainReturnAltitude": {
+        "message": "GPS Rescue return altitude: at least {{altitude}}",
+        "description": "Highest terrain above launch plus a 30 m margin, rounded up"
+    },
+    "preflightTerrainBlockedIn": {
+        "message": "Line of sight lost to the {{directions}}",
+        "description": "{{directions}} lists compass directions with the distance where sight is lost, e.g. NE (700 m), E (1000 m)"
+    },
+    "preflightTerrainVisible": {
+        "message": "In line of sight in every direction up to {{distance}}"
+    },
+    "preflightTerrainSource": {
+        "message": "Terrain: Copernicus GLO-90 via Open-Meteo.com"
+    },
+    "preflightTerrainClear": {
+        "message": "Terrain stays below your flight height and in line of sight"
+    },
+    "preflightTerrainNotChecked": {
+        "message": "Terrain not checked: the lookup failed"
+    },
+    "preflightTerrainPending": {
+        "message": "Terrain not checked yet"
+    },
+    "preflightTerrainBlocked": {
+        "message": "Hills block line of sight in some directions"
+    },
+    "preflightTerrainAboveFlight": {
+        "message": "Terrain nearby rises above your max flight height"
+    },
+    "preflightMaxFlightHeight": {
+        "message": "Max flight height above launch",
+        "description": "Planned maximum height above the launch point, compared with nearby airspace and terrain"
+    },
     "preflightFeelsLike": {
         "message": "Feels Like"
     },
@@ -8986,6 +9159,24 @@
     },
     "preflightRainProb": {
         "message": "Rain %"
+    },
+    "displayUnitsHelp": {
+        "message": "Controls app displays, Flight Plan and the blackbox viewer. Flight-controller settings and OSD units are configured separately."
+    },
+    "displayUnits": {
+        "message": "Display units"
+    },
+    "displayUnitsMetric": {
+        "message": "Metric"
+    },
+    "displayUnitsBritish": {
+        "message": "British"
+    },
+    "displayUnitsImperial": {
+        "message": "Imperial"
+    },
+    "preflightWindUnitDynamic": {
+        "message": "Wind speeds in {{unit}}. Altitudes above ground level (AGL)."
     },
     "preflightWindUnit": {
         "message": "Wind speeds in m/s. Altitudes above ground level (AGL)."
@@ -9170,6 +9361,20 @@
     "preflightNotamOpenAipApiKeyLabel": {
         "message": "OpenAIP API Key"
     },
+    "preflightOpenAipCountries": {
+        "message": "Extra countries"
+    },
+    "preflightOpenAipCountriesPlaceholder": {
+        "message": "e.g. CH, AT",
+        "description": "Placeholder of the OpenAIP extra countries field; two-letter country codes"
+    },
+    "preflightOpenAipCountriesHelp": {
+        "message": "Airspace is loaded for every country within the search radius. Add two-letter country codes here to load more, e.g. a neighbour whose airspace reaches across the border.",
+        "description": "Tooltip of the OpenAIP extra countries field"
+    },
+    "preflightNotamPrivacyNoteOpenAip": {
+        "message": "OpenAIP only receives country codes: those around your location and any you add. Airspace is matched to your location on this device."
+    },
     "preflightNotamRadius": {
         "message": "Search Radius"
     },
@@ -9293,6 +9498,9 @@
     "pidTuningWingTpaSpeedAdvanced": {
         "message": "Advanced"
     },
+    "pidTuningWingTpaSpeedPitot": {
+        "message": "Pitot sensor"
+    },
     "pidTuningWingTpaCurveType": {
         "message": "Curve type"
     },
@@ -9313,6 +9521,9 @@
     },
     "pidTuningWingTpaAdvancedSpeedSettings": {
         "message": "Advanced speed setup"
+    },
+    "pidTuningWingTpaPitotSpeedSettings": {
+        "message": "Pitot speed setup"
     },
     "pidTuningWingTpaBasicSpeedDelay": {
         "message": "Delay"
@@ -9367,6 +9578,12 @@
     },
     "pidTuningWingTpaAdvSpeedPitchOffsetHelp": {
         "message": "Pitch offset in degrees*10 for craft speed estimation"
+    },
+    "pidTuningWingTpaMaxPitotSpeed": {
+        "message": "Maximal pitot airspeed"
+    },
+    "pidTuningWingTpaMaxPitotSpeedHelp": {
+        "message": "Planes maximal airspeed by Pitot sensor"
     },
     "pidTuningWingTpaAdvSpeedCurveSettings": {
         "message": "Hyperbolic curve settings"
@@ -9445,5 +9662,515 @@
     },
     "speedCurvesCurveMaxHelp": {
         "message": "The hyperbolic curves max value limit, *0.01"
+    },
+    "tabMavlink": {
+        "message": "MAVLink"
+    },
+    "mavlinkIntro": {
+        "message": "A MAVLink connection of its own, next to the MSP connection: check telemetry from a MAVLink port or radio, and change the MAVLink and ground station settings."
+    },
+    "mavlinkLinkTitle": {
+        "message": "Link"
+    },
+    "mavlinkLinkHelp": {
+        "message": "Connect to a port that runs MAVLink telemetry (set one in the Ports tab), a telemetry radio, or SITL's UART2. The MSP connection stays as it is."
+    },
+    "mavlinkTarget": {
+        "message": "Port or address"
+    },
+    "mavlinkTargetHelp": {
+        "message": "A serial port, tcp://host:port (desktop and Android app only), or ws://host:port."
+    },
+    "mavlinkTargetPlaceholder": {
+        "message": "tcp://127.0.0.1:5762"
+    },
+    "mavlinkAddPort": {
+        "message": "Add a serial port"
+    },
+    "mavlinkBaudRate": {
+        "message": "Baud rate"
+    },
+    "mavlinkConnect": {
+        "message": "Connect"
+    },
+    "mavlinkConnecting": {
+        "message": "Connecting…"
+    },
+    "mavlinkDisconnect": {
+        "message": "Disconnect"
+    },
+    "mavlinkTcpUnsupported": {
+        "message": "A browser can't open a raw TCP connection. Use a ws:// bridge, or the desktop or Android app."
+    },
+    "mavlinkConnectFailed": {
+        "message": "Could not open {{target}}."
+    },
+    "mavlinkGcsFailsafeWarning": {
+        "message": "GCS-loss failsafe is on. If this link drops or you disconnect while flying, the flight controller runs its GCS-loss action."
+    },
+    "mavlinkDisconnectArmedTitle": {
+        "message": "Disconnect while armed?"
+    },
+    "mavlinkDisconnectArmedBody": {
+        "message": "The flight controller is armed and treats this link as its ground station. Disconnecting can start its GCS-loss failsafe."
+    },
+    "mavlinkStatusTitle": {
+        "message": "Vehicle"
+    },
+    "mavlinkNotConnected": {
+        "message": "Not connected."
+    },
+    "mavlinkNoVehicle": {
+        "message": "Connected. Waiting for a heartbeat from a flight controller…"
+    },
+    "mavlinkVehicleLost": {
+        "message": "No heartbeat for more than 3 seconds."
+    },
+    "mavlinkAutopilot": {
+        "message": "Autopilot"
+    },
+    "mavlinkAutopilotBetaflight": {
+        "message": "Betaflight"
+    },
+    "mavlinkAutopilotOther": {
+        "message": "Other ({{id}})"
+    },
+    "mavlinkFirmwareVersion": {
+        "message": "Firmware version"
+    },
+    "mavlinkSystemId": {
+        "message": "System / component ID"
+    },
+    "mavlinkSystemStatus": {
+        "message": "State"
+    },
+    "mavlinkArmState": {
+        "message": "Arming"
+    },
+    "mavlinkArmed": {
+        "message": "Armed"
+    },
+    "mavlinkDisarmed": {
+        "message": "Disarmed"
+    },
+    "mavlinkParamsProtocol": {
+        "message": "Parameter protocol"
+    },
+    "mavlinkYes": {
+        "message": "Yes"
+    },
+    "mavlinkNo": {
+        "message": "No"
+    },
+    "mavlinkLinkStats": {
+        "message": "{{frames}} frames, {{crcErrors}} checksum errors, {{bytesReceived}} bytes received"
+    },
+    "mavlinkNoData": {
+        "message": "—"
+    },
+    "mavlinkTelemetryTitle": {
+        "message": "Telemetry"
+    },
+    "mavlinkAttitude": {
+        "message": "Roll / pitch / yaw"
+    },
+    "mavlinkBattery": {
+        "message": "Battery"
+    },
+    "mavlinkBatteryValues": {
+        "message": "{{voltage}} V, {{current}} A, {{remaining}} %"
+    },
+    "mavlinkGps": {
+        "message": "GPS"
+    },
+    "mavlinkGpsFix": {
+        "message": "{{fix}}, {{sats}} satellites"
+    },
+    "mavlinkHud": {
+        "message": "Altitude / speed / heading / throttle"
+    },
+    "mavlinkHudValues": {
+        "message": "{{alt}} m, {{speed}} m/s, {{heading}}°, {{throttle}} %"
+    },
+    "mavlinkRatesTitle": {
+        "message": "Message rates"
+    },
+    "mavlinkRatesHelp": {
+        "message": "How often each message arrives from the flight controller, measured over the last second."
+    },
+    "mavlinkRateHz": {
+        "message": "{{rate}} Hz"
+    },
+    "mavlinkRatesMessage": {
+        "message": "Message"
+    },
+    "mavlinkRatesRate": {
+        "message": "Rate"
+    },
+    "mavlinkStatusTextTitle": {
+        "message": "Messages from the flight controller"
+    },
+    "mavlinkParamsTitle": {
+        "message": "Settings"
+    },
+    "mavlinkParamsHelp": {
+        "message": "The flight controller's MAVLink and ground station settings. A change applies at once, and is lost on reboot until you save."
+    },
+    "mavlinkParamsViaMavlink": {
+        "message": "over MAVLink"
+    },
+    "mavlinkParamsViaCli": {
+        "message": "over MSP"
+    },
+    "mavlinkParamsUnavailable": {
+        "message": "Connect the MAVLink link to a flight controller that offers the parameter protocol, or connect over MSP, to read the settings."
+    },
+    "mavlinkParamsBackendChanged": {
+        "message": "The connection changed since the settings were read. Reload them."
+    },
+    "mavlinkParamsIncomplete": {
+        "message": "Some settings did not arrive. Reload to try again."
+    },
+    "mavlinkParamsNone": {
+        "message": "This firmware has none of these settings."
+    },
+    "mavlinkParamsLoad": {
+        "message": "Read"
+    },
+    "mavlinkParamsReload": {
+        "message": "Reload"
+    },
+    "mavlinkParamsUnsaved": {
+        "message": "Unsaved changes"
+    },
+    "mavlinkParamsSaved": {
+        "message": "MAVLink settings saved."
+    },
+    "mavlinkParamsSaveFailed": {
+        "message": "The flight controller did not save the MAVLink settings. It refuses while armed."
+    },
+    "mavlinkParamRejected": {
+        "message": "The flight controller refused this value for {{id}}."
+    },
+    "mavlinkParamTimeout": {
+        "message": "No answer for {{id}}."
+    },
+    "mavlinkParamCliName": {
+        "message": "CLI setting: {{name}}"
+    },
+    "mavlinkParamGroupGcs": {
+        "message": "Ground station"
+    },
+    "mavlinkParamGroupAutopilot": {
+        "message": "Autopilot"
+    },
+    "mavlinkParamGroupWaypoint": {
+        "message": "Waypoints"
+    },
+    "mavlinkParamGroupStreamRate": {
+        "message": "Telemetry stream rates (Hz)"
+    },
+    "mavlinkParamGroupOther": {
+        "message": "Other"
+    },
+    "mavlinkParam_GCS_SYSID": {
+        "message": "Ground station system ID (0: the first one seen)"
+    },
+    "mavlinkParam_GCS_FS_TIMEOUT": {
+        "message": "GCS-loss timeout (s)"
+    },
+    "mavlinkParam_GCS_FS_ACTION": {
+        "message": "GCS-loss action"
+    },
+    "mavlinkParam_AP_MAX_VEL": {
+        "message": "Maximum velocity (cm/s)"
+    },
+    "mavlinkParam_AP_MAX_ANGLE": {
+        "message": "Maximum angle (°)"
+    },
+    "mavlinkParam_AP_HOVER_THR": {
+        "message": "Hover throttle"
+    },
+    "mavlinkParam_AP_LAND_ALT": {
+        "message": "Landing altitude (m)"
+    },
+    "mavlinkParam_AP_LAND_RATE": {
+        "message": "Landing descent rate (cm/s)"
+    },
+    "mavlinkParam_AP_MIN_NAV_ALT": {
+        "message": "Minimum navigation altitude (m)"
+    },
+    "mavlinkParam_AP_YAW_MODE": {
+        "message": "Yaw mode"
+    },
+    "mavlinkParam_AP_RX_LOSS": {
+        "message": "Receiver-loss policy"
+    },
+    "mavlinkParam_AP_MAX_DIST": {
+        "message": "Maximum distance from home (m)"
+    },
+    "mavlinkParam_AP_FENCE_ACTION": {
+        "message": "Geofence action"
+    },
+    "mavlinkParam_WP_RADIUS": {
+        "message": "Waypoint arrival radius (cm)"
+    },
+    "mavlinkParam_WP_HOLD_RADIUS": {
+        "message": "Waypoint hold radius (cm)"
+    },
+    "mavlinkParam_WP_ORBIT_RADIUS": {
+        "message": "Hold orbit radius (cm)"
+    },
+    "mavlinkParam_SR_EXT_STAT": {
+        "message": "Extended status"
+    },
+    "mavlinkParam_SR_RC_CHAN": {
+        "message": "RC channels"
+    },
+    "mavlinkParam_SR_POS": {
+        "message": "Position"
+    },
+    "mavlinkParam_SR_EXTRA1": {
+        "message": "Attitude"
+    },
+    "mavlinkParam_SR_EXTRA2": {
+        "message": "HUD"
+    },
+    "mavlinkParam_SR_EXTRA3": {
+        "message": "Battery and system"
+    },
+    "mavlinkControlTitle": {
+        "message": "Control"
+    },
+    "mavlinkControlHelp": {
+        "message": "Commands sent over the MAVLink link. The flight controller decides whether to act on them, and refuses what its arming and safety checks don't allow."
+    },
+    "mavlinkFlightMode": {
+        "message": "Flight mode"
+    },
+    "mavlinkModeUnknown": {
+        "message": "Unknown"
+    },
+    "mavlinkArm": {
+        "message": "Arm"
+    },
+    "mavlinkDisarm": {
+        "message": "Disarm"
+    },
+    "mavlinkReturnToLaunch": {
+        "message": "Return to launch"
+    },
+    "mavlinkArmConfirm": {
+        "message": "Arm the flight controller from here? Remove the propellers on the bench. The motors can spin once it is armed."
+    },
+    "mavlinkDisarmConfirm": {
+        "message": "Disarm now? The motors stop at once. In the air, the craft falls."
+    },
+    "mavlinkReturnToLaunchConfirm": {
+        "message": "Start GPS Rescue and fly back to the home point?"
+    },
+    "mavlinkResultAccepted": {
+        "message": "Done."
+    },
+    "mavlinkResultTemporarilyRejected": {
+        "message": "The flight controller refused this for now. Check its arming state and flight mode."
+    },
+    "mavlinkResultRefused": {
+        "message": "The flight controller refused this."
+    },
+    "mavlinkResultUnsupported": {
+        "message": "This firmware does not support this command."
+    },
+    "mavlinkArmUnsupported": {
+        "message": "This firmware was built without remote arming."
+    },
+    "mavlinkResultNoAnswer": {
+        "message": "No answer from the flight controller."
+    },
+    "mavlinkGuidedTitle": {
+        "message": "Guided flight"
+    },
+    "mavlinkGuidedHelp": {
+        "message": "Click the map to pick a target, then send the vehicle there. Altitudes are above the home point, so the flight controller needs a home fix. It refuses what its arming and navigation checks don't allow."
+    },
+    "mavlinkGuidedPickTarget": {
+        "message": "Click the map, or enter a latitude and longitude, to pick a target."
+    },
+    "mavlinkGuidedLatitude": {
+        "message": "Target latitude (°)"
+    },
+    "mavlinkGuidedLongitude": {
+        "message": "Target longitude (°)"
+    },
+    "mavlinkGuidedTarget": {
+        "message": "Target: {{lat}}, {{lon}}"
+    },
+    "mavlinkGuidedAltitude": {
+        "message": "Altitude (m above home)"
+    },
+    "mavlinkGuidedAltitudeHelp": {
+        "message": "For Takeoff, the height to climb to. For Go to and Orbit, leave it empty to keep the current altitude."
+    },
+    "mavlinkGuidedSpeed": {
+        "message": "Speed (m/s)"
+    },
+    "mavlinkGuidedSpeedHelp": {
+        "message": "Leave it empty for the flight controller's default speed."
+    },
+    "mavlinkGuidedOrbitRadius": {
+        "message": "Orbit radius (m)"
+    },
+    "mavlinkGuidedCurrentAltitude": {
+        "message": "the current altitude"
+    },
+    "mavlinkGuidedTakeoff": {
+        "message": "Take off"
+    },
+    "mavlinkGuidedLand": {
+        "message": "Land"
+    },
+    "mavlinkGuidedGoTo": {
+        "message": "Go to target"
+    },
+    "mavlinkGuidedOrbit": {
+        "message": "Orbit target"
+    },
+    "mavlinkGuidedPause": {
+        "message": "Pause"
+    },
+    "mavlinkGuidedResume": {
+        "message": "Continue mission"
+    },
+    "mavlinkGuidedStartMission": {
+        "message": "Start mission"
+    },
+    "mavlinkGuidedSetSpeed": {
+        "message": "Set speed"
+    },
+    "mavlinkGuidedResetSpeed": {
+        "message": "Default speed"
+    },
+    "mavlinkGuidedTakeoffConfirm": {
+        "message": "Arm, take off and hold at {{altitude}} m above home? The motors start."
+    },
+    "mavlinkGuidedLandConfirm": {
+        "message": "Land where the vehicle is now?"
+    },
+    "mavlinkGuidedGoToConfirm": {
+        "message": "Fly to the target at {{altitude}} m above home and hold there?"
+    },
+    "mavlinkGuidedOrbitConfirm": {
+        "message": "Fly to the target and circle it at {{altitude}} m above home?"
+    },
+    "mavlinkGuidedResumeConfirm": {
+        "message": "Continue the mission from where it was interrupted?"
+    },
+    "mavlinkGuidedStartMissionConfirm": {
+        "message": "Start the mission stored on the flight controller from its first waypoint?"
+    },
+    "mavlinkTakeoffUnsupported": {
+        "message": "This firmware was built without remote arming, so it can't take off on command."
+    },
+    "mavlinkMissionTitle": {
+        "message": "Mission"
+    },
+    "mavlinkMissionHelp": {
+        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission the Flight Plan tab reads and writes over MSP. Plan it in the Flight Plan tab; upload it here to send it over this link."
+    },
+    "mavlinkMissionNotRead": {
+        "message": "Not read yet."
+    },
+    "mavlinkMissionEmpty": {
+        "message": "The flight controller has no mission."
+    },
+    "mavlinkMissionStale": {
+        "message": "The mission on the flight controller changed since it was read here. Read it again."
+    },
+    "mavlinkMissionItem": {
+        "message": "Item"
+    },
+    "mavlinkMissionValue": {
+        "message": "Value"
+    },
+    "mavlinkMissionWaypoint": {
+        "message": "Waypoint"
+    },
+    "mavlinkMissionOrbit": {
+        "message": "Orbit"
+    },
+    "mavlinkMissionSpeed": {
+        "message": "Speed"
+    },
+    "mavlinkMissionSpeedValue": {
+        "message": "{{speed}} m/s"
+    },
+    "mavlinkMissionSeconds": {
+        "message": "{{seconds}} s"
+    },
+    "mavlinkMissionAltitude": {
+        "message": "{{altitude}} m AMSL"
+    },
+    "mavlinkMissionRead": {
+        "message": "Read mission"
+    },
+    "mavlinkMissionUpload": {
+        "message": "Upload Flight Plan ({{count}})"
+    },
+    "mavlinkMissionClear": {
+        "message": "Clear mission"
+    },
+    "mavlinkMissionUploadConfirm": {
+        "message": "Replace the mission on the flight controller with the Flight Plan tab's plan? It is saved on the flight controller."
+    },
+    "mavlinkMissionClearConfirm": {
+        "message": "Delete the mission stored on the flight controller?"
+    },
+    "mavlinkMissionUploaded": {
+        "message": "Mission uploaded."
+    },
+    "mavlinkMissionDenied": {
+        "message": "The flight controller refused: it doesn't change the mission while flying it."
+    },
+    "mavlinkMissionNoSpace": {
+        "message": "The flight controller has no room for this many waypoints."
+    },
+    "mavlinkMissionRefused": {
+        "message": "The flight controller refused the mission ({{reason}})."
+    },
+    "mavlinkGuidedNoMission": {
+        "message": "Not started: the flight controller no longer reports a mission."
+    },
+    "mavlinkMissionNothingToSend": {
+        "message": "Not uploaded: MAVLink can carry none of the plan's waypoints. The mission on the flight controller is unchanged."
+    },
+    "mavlinkMissionUnverified": {
+        "message": "The mission could not be read back, so what the flight controller kept is unknown."
+    },
+    "mavlinkMissionLossFigure8": {
+        "message": "Waypoint {{waypoint}}: MAVLink has no figure 8; it holds in place instead."
+    },
+    "mavlinkMissionLossYawRate": {
+        "message": "Waypoint {{waypoint}}: MAVLink has no yaw rate limit, so it is not sent."
+    },
+    "mavlinkMissionLossFlyover": {
+        "message": "Waypoint {{waypoint}}: this firmware flies every waypoint as fly-by."
+    },
+    "mavlinkMissionDiffSpeed": {
+        "message": "Waypoint {{waypoint}}: its speed was not kept; it flies at the default speed."
+    },
+    "mavlinkMissionDiffDuration": {
+        "message": "Waypoint {{waypoint}}: its duration was not kept exactly."
+    },
+    "mavlinkMissionDiffMissing": {
+        "message": "Waypoint {{waypoint}}: the flight controller did not keep it as sent."
+    },
+    "mavlinkMissionDiffPosition": {
+        "message": "Waypoint {{waypoint}}: its position was not kept."
+    },
+    "mavlinkMissionDiffAltitude": {
+        "message": "Waypoint {{waypoint}}: its altitude was not kept."
+    },
+    "mavlinkMissionDiffExtra": {
+        "message": "Item {{waypoint}}: the flight controller has an item that wasn't sent."
     }
 }

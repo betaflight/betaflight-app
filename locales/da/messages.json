@@ -1,4 +1,7 @@
 {
+    "ledStripLoadFailed": {
+        "message": "LED konfiguration kunne ikke indlæses. Genopret forbindelse og genindlæs denne fane før du gemmer."
+    },
     "yes": {
         "message": "Ja",
         "description": "General Yes message to be used across the application"
@@ -220,6 +223,24 @@
     },
     "save": {
         "message": "Gem"
+    },
+    "saveAndReboot": {
+        "message": "Gem og genstart"
+    },
+    "refresh": {
+        "message": "Opdater"
+    },
+    "saveToFile": {
+        "message": "Gem som fil"
+    },
+    "loadFromFile": {
+        "message": "Indlæs fra fil"
+    },
+    "loadFromClipboard": {
+        "message": "Sæt ind fra udklipsholder"
+    },
+    "copyToClipboard": {
+        "message": "Kopier til udklipsholder"
     },
     "autoConnectEnabled": {
         "message": "Autotilslut er aktiv - tilslutning forsøges automatisk, når ny port registreres"
@@ -836,6 +857,21 @@
     },
     "tabSwitchWaitForOperation": {
         "message": "Du <span class=\"message-negative\">kan ikke</span> gøre dette lige nu, afvent aktuel operations færdiggørelse..."
+    },
+    "unsavedChangesTitle": {
+        "message": "Ændringer som ikke er gemt"
+    },
+    "unsavedChangesText": {
+        "message": "Denne fane har ændringer, der ikke er gemt endnu."
+    },
+    "unsavedChangesSave": {
+        "message": "Gem ændringer"
+    },
+    "unsavedChangesLeave": {
+        "message": "Forlad uden at gemme"
+    },
+    "unsavedChangesStay": {
+        "message": "Bliv på fane"
     },
     "tabSwitchUpgradeRequired": {
         "message": "Du skal <strong>opgradere</strong> din firmware til seneste version af Betaflight, inden du kan benytte $1-fanen."
@@ -1971,9 +2007,6 @@
         "message": "$t(eeprom_saved_ok.message)",
         "description": "Don't translate!!!"
     },
-    "configurationButtonSave": {
-        "message": "Gem og genstart"
-    },
     "dialogClose": {
         "message": "Luk"
     },
@@ -2433,6 +2466,10 @@
         "message": "En ekstra faktor, der udelukkende styres af værdi fra pind flyt, som hjælper med at skubbe fartøjet hurtigt ind i hurtig pind skift.<br><br>FF kan ikke forårsage svingninger, tillader en lavere P for lignende pind flyt, og forskyder den naturlige modstand af D mod støj ved pind flyt.<br><br>Lav eller nul værdi vil resultere i en mere glat bevægelse, men også en mere forsinket reaktion på flyt af pind.",
         "description": "Feedforward Term helpicon message on PID table titlebar"
     },
+    "pidTuningPhysicalUnitP": {
+        "message": "% / 100°/s",
+        "description": "Unit label for P in physical units"
+    },
     "pidTuningMaxRateWarning": {
         "message": "<span class=\"message-negative\"><b>Advarsel:</b></span> meget høje hastigheder kan resultere i desynk ved hurtige deaccelerationer."
     },
@@ -2501,12 +2538,6 @@
     },
     "throttle": {
         "message": "Gas"
-    },
-    "pidTuningButtonSave": {
-        "message": "Gem"
-    },
-    "pidTuningButtonRefresh": {
-        "message": "Opfrisk"
     },
     "pidTuningCopyProfile": {
         "message": "Kopier PID profil"
@@ -2651,12 +2682,6 @@
         "message": "Gas [T]",
         "description": "Throttle label in signal graph"
     },
-    "receiverButtonSave": {
-        "message": "Gem"
-    },
-    "receiverButtonRefresh": {
-        "message": "Opfrisk"
-    },
     "receiverButtonBind": {
         "message": "Forbind modtager"
     },
@@ -2710,9 +2735,6 @@
     },
     "auxiliaryAddLink": {
         "message": "Tilknyt kanal"
-    },
-    "auxiliaryButtonSave": {
-        "message": "Gem"
     },
     "auxiliaryAutoChannelSelect": {
         "message": "AUTO"
@@ -2926,10 +2948,6 @@
         "message": "Deaktiver kontrol af VTX indstillinger via OSD",
         "description": "Help text to VTX CONTROL DISABLE mode"
     },
-    "auxiliaryHelpMode_VTXPOWER": {
-        "message": "Rul gennem niveauer for VTX effekt (hvis VTX har denne mulighed)",
-        "description": "Help text to VTX POWER mode"
-    },
     "auxiliaryHelpMode_VTXPITMODE": {
         "message": "Skift VTX til pit mode (lav udgangseffekt), skal være understøttet af VTX",
         "description": "Help text to VTX PIT MODE mode"
@@ -3086,9 +3104,6 @@
         "message": "Vælg batteri profil",
         "description": "Allows switching battery profiles via RC channel"
     },
-    "adjustmentsSave": {
-        "message": "Gem"
-    },
     "adjustmentsShowAll": {
         "message": "Vis alle PID profiler"
     },
@@ -3125,9 +3140,6 @@
     },
     "servosLiveMode": {
         "message": "Aktivér Live-tilstand"
-    },
-    "servosButtonSave": {
-        "message": "Gem"
     },
     "gpsHead": {
         "message": "Generelt"
@@ -3285,11 +3297,11 @@
     },
     "flightPlanSpeedWithUnit": {
         "message": "Hastighed <span class=\"units\">{{unit}}</span>",
-        "description": "Waypoint editor label. {{unit}} is the selected speed unit: kts or km/h"
+        "description": "Waypoint editor label. {{unit}} is the selected speed unit: mph or km/h"
     },
     "flightPlanSpeedAria": {
         "message": "Hastighed i {{unit}}",
-        "description": "Plain-text aria-label variant of flightPlanSpeedWithUnit for screen readers. {{unit}} is kts or km/h"
+        "description": "Plain-text aria-label variant of flightPlanSpeedWithUnit for screen readers. {{unit}} is mph or km/h"
     },
     "flightPlanUnits": {
         "message": "Enhed",
@@ -3716,6 +3728,15 @@
     "sensorsMagTitle": {
         "message": "Kompas"
     },
+    "sensorsAltitudeDisplayTitle": {
+        "message": "Højde - {{unit}}"
+    },
+    "sensorsSonarDisplayTitle": {
+        "message": "Sonar - {{unit}}"
+    },
+    "sensorsPitotDisplayTitle": {
+        "message": "Luftfart - {{unit}}"
+    },
     "sensorsAltitudeTitle": {
         "message": "Højde - meter"
     },
@@ -3746,20 +3767,11 @@
     "cliReboot": {
         "message": "CLI genstart registreret"
     },
-    "cliSaveToFileBtn": {
-        "message": "Gem som fil"
-    },
     "cliClearOutputHistoryBtn": {
         "message": "Ryd CLI vindue"
     },
-    "cliCopyToClipboardBtn": {
-        "message": "Kopier til udklipsholder"
-    },
     "cliCopySuccessful": {
         "message": "Kopieret"
-    },
-    "cliLoadFromFileBtn": {
-        "message": "Indlæs fra fil"
     },
     "cliSupportRequestBtn": {
         "message": "Indsend logoplysninger til Support"
@@ -3817,9 +3829,6 @@
     },
     "blackboxConfiguration": {
         "message": "Blackbox konfiguration"
-    },
-    "blackboxButtonSave": {
-        "message": "Gem og genstart"
     },
     "blackboxLoggingNone": {
         "message": "Ingen logning"
@@ -4243,9 +4252,6 @@
     },
     "ledStripHelp": {
         "message": "FC kan styre farver og effekter på individuelle LED'er på en strimmel.<br />Opsæt LED'er i gitteret, opsæt ledningsrækkefølge og forbnd så LED'erne på dit fartøj jf. gitterpositionerne. LED'er uden ledningsnummer vil ikke blive gemt.<br />Dobbeltklik på en farve for at redigere HSV-værdierne."
-    },
-    "ledStripButtonSave": {
-        "message": "Gem"
     },
     "ledStripColorSetupTitle": {
         "message": "Farve opsætning",
@@ -5053,6 +5059,10 @@
     "failsafeChannelFallbackSettingsTitle": {
         "message": "Indstilling - Trin 1 - fejlsikring via kanal"
     },
+    "failsafeChannelServoBadge": {
+        "message": "Servo {{servo}} {{min}}–{{max}}",
+        "description": "Badge on a failsafe channel that a servo forwards, with the servo's output range in µs"
+    },
     "failsafeChannelFallbackSettingsValueAuto": {
         "message": "Auto",
         "description": "Text for Auto option"
@@ -5206,9 +5216,6 @@
     },
     "failsafeSwitchOptionKill": {
         "message": "SLUK"
-    },
-    "powerButtonSave": {
-        "message": "Gem"
     },
     "powerFirmwareUpgradeRequired": {
         "message": "Firmware opgradering <span class=\"message-negative\">kræves</span>. Batteri/Amperage/Spænding konfigurationer ved hjælp af API &lt; 1.33.0 (Betaflight release &lt;= 3.17) understøttes ikke."
@@ -5728,14 +5735,9 @@
         "message": "Den valgte skrifttype er konfigureret til lille skrifttype for framebuffer OSDs, men denne OSD bruger standard størrelse skrifttyper. Den vil ikke vises korrekt. Hent alligevel?",
         "description": "Confirmation shown before uploading a small font to an OSD that uses standard size fonts"
     },
-    "osdSetupSaveReboot": {
-        "message": "Gem og genstart"
-    },
-    "osdSetupSave": {
-        "message": "Gem"
-    },
-    "osdSetupRefresh": {
-        "message": "Opdater"
+    "osdSetupSaveOptions": {
+        "message": "Indstillinger for OSD- gem",
+        "description": "Accessible label for the toolbar dropdown button"
     },
     "osdTextElementMainBattVoltage": {
         "message": "Batteri spænding i realtid",
@@ -6959,10 +6961,6 @@
     "osdPitotAirSpeed": {
         "message": "Lufthastighed"
     },
-    "vtxHelp": {
-        "message": "Her kan du konfigurere værdierne for din videosender (VTX). Du kan se og ændre transmissionsværdierne, herunder VTX-tabellerne, hvis FC og VTX sender understøtter det.<br>For at opsætte din VTX skal du bruge følgende trin:<br>1. Gå til <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://betaflight.com/docs/wiki/archive/VTX-Tables\">VTX-tabeller</a><br>2. Find den passende VTX-konfigurationsfil til dit land og din VTX-model og hent den<br>3. Klik på '$t(vtxButtonLoadFile.message)' nedenfor, vælg VTX konfigurationsfilen, indlæs<br>4. Kontroller, at indstillingerne er korrekte<br>5. Klik på '$t(vtxButtonSave.message)' for at gemme VTX-indstillingerne på FC.<br>6. Klik eventuelt på '$t(vtxButtonSaveLua.message)' for at gemme en lua konfigurationsfil, som du kan bruge med betaflight lua scripts (Se mere <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://github.com/betaflight/betaflight-tx-lua-scripts/\">her</a>.)",
-        "description": "Introduction message in the VTX tab"
-    },
     "vtxMessageNotSupported": {
         "message": "<span class=\"message-negative\">BEMÆRK:</span> VTX svarer ikke endnu. Vælg den rigtige VTX protokol og den UART som VTX er forbundet til, og tryk derefter gem; de resterende indstillinger vises, når enheden svarer.",
         "description": "Message to show when the VTX is not supported in the VTX tab"
@@ -6970,14 +6968,6 @@
     "vtxMessageTableNotConfigured": {
         "message": "<span class=\"message-negative\">Bemærk:</span> Du skal konfigurere og gemme den første VTX tabel i bunden, før du kan gøre brug af $t(vtxSelectedMode.message) felter.",
         "description": "Message to show when the VTX is not supported in the VTX tab"
-    },
-    "vtxMessageFactoryBandsNotSupported": {
-        "message": "<span class=\"message-negative\">Opmærksomhed:</span> Den valgte VTX-type understøtter ikke indstillingen 'fabrik' for bands, men nogle af dine bands har denne indstilling. Klik på '$t(vtxButtonSave.message)' for at løse dette.",
-        "description": "Message to show when the configured VTX type does not support factory bands, but one or more of the configured bands are of this type"
-    },
-    "vtxMessageVerifyTable": {
-        "message": "<span class=\"message-negative\">Bemærk:</span> Værdierne i VTX tabellen er blevet indlæst, men endnu ikke gemt i FC. Du skal bekræfte og ændre værdierne for at sikre, at de er lovlige i dit land, og tryk derefter på $t(vtxButtonSave.message) knappen for at gemme dem i FC.",
-        "description": "Message to show when the VTX Table has been loaded from a external source"
     },
     "vtxFrequencyChannel": {
         "message": "Indtast frekvens direkte",
@@ -7225,25 +7215,17 @@
         "message": "<span class=\"message-negative\">Fejl</span> under indlæsning af VTX konfiguration fra udklipsholder. Måske er indholdet ikke korrekt",
         "description": "Message in the GUI log when the VTX Config file is pasted from clipboard"
     },
-    "vtxButtonSaveFile": {
-        "message": "Gem i fil",
-        "description": "Save to file button in the VTX tab"
+    "vtxButtonSaveFileOptions": {
+        "message": "Eksport af indstillinger i VTX tabel",
+        "description": "Accessible label for the toolbar dropdown button"
     },
     "vtxButtonSaveLua": {
         "message": "Gem i Lua format",
         "description": "Save Lua script button in the VTX tab"
     },
-    "vtxButtonLoadFile": {
-        "message": "Indlæs fra fil",
-        "description": "Load to file button in the VTX tab"
-    },
-    "vtxButtonLoadClipboard": {
-        "message": "Sæt ind fra udklipsholder",
-        "description": "Paste from clipboard button in the VTX tab"
-    },
-    "vtxButtonSave": {
-        "message": "Gem",
-        "description": "Save button in the VTX tab"
+    "vtxButtonLoadOptions": {
+        "message": "Import af indstillinger i VTX tabel",
+        "description": "Accessible label for the toolbar dropdown button"
     },
     "buttonSaving": {
         "message": "Gemmer",
@@ -7848,13 +7830,9 @@
         "message": "Fejl ved hent af predefineret opsætning fra internettet",
         "description": "Error report when failed to load presets index or a specific preset"
     },
-    "presetsButtonSave": {
-        "message": "Gem og genstart",
-        "description": "A button that saves all applied presets - analogous to 'save' command in CLI"
-    },
-    "presetsButtonCancel": {
-        "message": "Fortryd",
-        "description": "A button that restarts FC without saving applied presets - analogous to 'exit' command in CLI"
+    "presetsButtonClearSelection": {
+        "message": "Slet valgte",
+        "description": "Clear the picked presets without applying them to the flight controller"
     },
     "presetsApplyingPresets": {
         "message": "Anvender opsætning...",
@@ -7879,10 +7857,6 @@
     "presetsWarningDialogYesButton": {
         "message": "Acceptér",
         "description": "Agree button in the presets warning dialog"
-    },
-    "presetsWarningDialogNoButton": {
-        "message": "Fortryd",
-        "description": "Cancel button in the presets warning dialog"
     },
     "presetsFavoriteAddAriaLabel": {
         "message": "Tilføj farvorit forudindstilling",
@@ -8926,6 +8900,21 @@
     "preflightRainProb": {
         "message": "Nedbør %"
     },
+    "displayUnits": {
+        "message": "Vis enheder"
+    },
+    "displayUnitsMetric": {
+        "message": "Metrisk"
+    },
+    "displayUnitsBritish": {
+        "message": "Britisk"
+    },
+    "displayUnitsImperial": {
+        "message": "Imperiel"
+    },
+    "preflightWindUnitDynamic": {
+        "message": "Vindhastighed i {{unit}}. Højde over jordoverflade (AGL)."
+    },
     "preflightWindUnit": {
         "message": "Vindhastighed i m/s. Højde over jordoverfladen (AGL)."
     },
@@ -9222,6 +9211,9 @@
     },
     "pidTuningWingTpaAdvancedSpeedSettings": {
         "message": "Avanceret hastigheds konfiguration"
+    },
+    "pidTuningWingTpaPitotSpeedSettings": {
+        "message": "Grundlæggende hastigheds konfiguration"
     },
     "pidTuningWingTpaBasicSpeedDelay": {
         "message": "Forsinkelse"

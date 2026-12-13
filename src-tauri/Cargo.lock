@@ -35,7 +35,7 @@ dependencies = [
 [[package]]
 name = "android-usb-serial"
 version = "0.1.1"
-source = "git+https://github.com/blckmn/tauri-plugin-serialplugin?rev=68a58a74fb5fa9cbf41b17c419f0136748d56a50#68a58a74fb5fa9cbf41b17c419f0136748d56a50"
+source = "git+https://github.com/blckmn/tauri-plugin-serialplugin?rev=5d9de0dd47b911bb3fa3071afb6693d75a6e49f7#5d9de0dd47b911bb3fa3071afb6693d75a6e49f7"
 dependencies = [
  "libc",
  "log",
@@ -118,10 +118,11 @@ checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
 name = "betaflight-app"
-version = "2026.12.0"
+version = "2027.6.0"
 dependencies = [
  "libc",
  "mdns-sd",
+ "nusb",
  "serde",
  "serde_json",
  "tauri",
@@ -448,9 +449,9 @@ checksum = "6245d59a3e82a7fc217c5828a6692dbc6dfb63a0c8c90495621f7b9d79704a0e"
 
 [[package]]
 name = "cookie"
-version = "0.18.1"
+version = "0.18.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4ddef33a339a91ea89fb53151bd0a4689cfce27055c291dfa69945475d22c747"
+checksum = "d55f2d6c30eeec7d5c6f98bd4395d4abb1895629eab97ee6522d340623615f8a"
 dependencies = [
  "time",
  "version_check",
@@ -4191,7 +4192,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-serialplugin"
 version = "3.0.2"
-source = "git+https://github.com/blckmn/tauri-plugin-serialplugin?rev=68a58a74fb5fa9cbf41b17c419f0136748d56a50#68a58a74fb5fa9cbf41b17c419f0136748d56a50"
+source = "git+https://github.com/blckmn/tauri-plugin-serialplugin?rev=5d9de0dd47b911bb3fa3071afb6693d75a6e49f7#5d9de0dd47b911bb3fa3071afb6693d75a6e49f7"
 dependencies = [
  "android-usb-serial",
  "jni 0.21.1",

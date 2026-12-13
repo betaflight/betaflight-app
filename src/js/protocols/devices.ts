@@ -68,8 +68,8 @@ const profile = (
 // Nordic UART is a vendor 128-bit service rather than a SIG identifier.
 const NORDIC_UART = [
     "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
-    "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
     "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
 ] as const;
 
 // Order matters: a board exposing more than one of these services matches the first
@@ -86,6 +86,32 @@ const defaultBluetoothDevices: BluetoothDeviceProfile[] = [
     profile("SpeedyBee V1", [bt16("1000"), bt16("1001"), bt16("1002")]),
     profile("DroneBridge", [bt16("db32"), bt16("db33"), bt16("db34")]),
 ];
+
+/** A characteristic of a profile's service, as far as choosing which way data flows through it. */
+export interface CharacteristicCapabilities {
+    uuid: string;
+    writable: boolean;
+    notifies: boolean;
+}
+
+/**
+ * Chooses the characteristics to write to and subscribe to. Modules disagree on which way round a
+ * profile's two characteristics go (Nordic UART clones in particular), so each direction takes the
+ * first of the two that can carry it, the profile's own choice first. Many CC2541 modules (HM-10
+ * firmware, MLT-BT05, T-Motor's TMFC) share the FFE0 service with the CC2541 profile but carry both
+ * directions on FFE1 and have no FFE2.
+ */
+export function pickCharacteristics(
+    profile: Pick<BluetoothDeviceProfile, "writeCharacteristic" | "readCharacteristic">,
+    characteristics: readonly CharacteristicCapabilities[],
+): { write: string; read: string } | null {
+    const find = (uuids: string[], can: (c: CharacteristicCapabilities) => boolean) =>
+        uuids.map((uuid) => characteristics.find((c) => c.uuid === uuid && can(c))).find(Boolean)?.uuid;
+    const { writeCharacteristic: write, readCharacteristic: read } = profile;
+    const writeUuid = find([write, read], (c) => c.writable);
+    const readUuid = find([read, write], (c) => c.notifies);
+    return writeUuid && readUuid ? { write: writeUuid, read: readUuid } : null;
+}
 
 const defaultSerialDevices: UsbDeviceId[] = [
     { vendorId: 1027, productId: 24577 }, // FT232R USB UART
@@ -113,6 +139,7 @@ const defaultSerialDevices: UsbDeviceId[] = [
     { vendorId: 4292, productId: 60017 }, // CP2108
     { vendorId: 6790, productId: 21971 }, // CH343 USB-to-Serial
     { vendorId: 6790, productId: 21972 }, // CH9102 USB-to-Serial
+    { vendorId: 6790, productId: 57861 }, // 1a86:e205 WCH VCP
     { vendorId: 1659, productId: 8963 }, // PL2303
     { vendorId: 1659, productId: 9123 }, // PL2303GC
     { vendorId: 1240, productId: 221 }, // MCP2221
@@ -121,7 +148,7 @@ const defaultSerialDevices: UsbDeviceId[] = [
 ];
 
 /** A USB device id; without a productId it matches every product of the vendor. */
-interface UsbBridgeId {
+interface UsbIdPattern {
     vendorId: number;
     productId?: number;
 }
@@ -130,11 +157,16 @@ interface UsbBridgeId {
 // re-enumerates the port. A vendor that also makes MCUs with native USB (which do
 // re-enumerate) is listed by product. ESP32-S3/C3 USB Serial/JTAG intentionally
 // omitted here, as it can be programmed to re-enumerate after normal or unexpected reboot
-const persistentUsbBridges: UsbBridgeId[] = [
+const persistentUsbBridges: UsbIdPattern[] = [
     { vendorId: 0x0403 }, // FTDI
     { vendorId: 0x067b }, // Prolific PL2303
     { vendorId: 0x10c4 }, // Silicon Labs CP210x
-    { vendorId: 0x1a86 }, // WCH CH34x / CH343 / CH9102
+    { vendorId: 0x1a86, productId: 0x7522 }, // WCH CH340 (variant)
+    { vendorId: 0x1a86, productId: 0x7523 }, // WCH CH340
+    { vendorId: 0x1a86, productId: 0x5523 }, // WCH CH341
+    { vendorId: 0x1a86, productId: 0x7584 }, // WCH CH340S
+    { vendorId: 0x1a86, productId: 0x55d3 }, // WCH CH343
+    { vendorId: 0x1a86, productId: 0x55d4 }, // WCH CH9102
     { vendorId: 0x04d8, productId: 0x00dd }, // Microchip MCP2221
     { vendorId: 0x04d8, productId: 0x00df }, // Microchip MCP2200
 ];
@@ -145,8 +177,40 @@ const persistentUsbBridges: UsbBridgeId[] = [
  * @param productId - USB product id from the port listing
  */
 export function isPersistentUsbBridge(vendorId: unknown, productId: unknown): boolean {
-    return persistentUsbBridges.some(
-        (bridge) => bridge.vendorId === vendorId && (bridge.productId === undefined || bridge.productId === productId),
+    return matchesUsbId(persistentUsbBridges, vendorId, productId);
+}
+
+// The USB ids a flight controller enumerates with, in its firmware (VCP) or its bootloader (DFU):
+// the MCU vendors Betaflight supports, and the CP210x bridge that older boards carry. Generic
+// USB-UART bridges (FTDI, CH340, PL2303) are left out: they are as often a GPS, a receiver or a
+// programmer as an FC, so a port behind one is only selected when it is the one just plugged in.
+const flightControllerUsbIds: UsbIdPattern[] = [
+    { vendorId: 0x0483 }, // STMicroelectronics STM32
+    { vendorId: 0x2e3c }, // Artery AT32
+    { vendorId: 0x314b }, // Geehy APM32
+    { vendorId: 0x28e9 }, // GigaDevice GD32
+    { vendorId: 0x2e8a }, // Raspberry Pi RP2350
+    { vendorId: 0x3997 }, // X-CORE X32
+    { vendorId: 0x396a }, // UnicMicro UM32
+    { vendorId: 0x1a86, productId: 0xe204 }, // WCH DFU bootloader
+    { vendorId: 0x1a86, productId: 0xe205 }, // WCH VCP
+    { vendorId: 0x10c4 }, // Silicon Labs CP210x
+];
+
+/**
+ * Whether a USB device is one a flight controller enumerates as, so it may be selected
+ * without the user picking it.
+ * @param vendorId - USB vendor id from the port listing (absent for non-USB ports)
+ * @param productId - USB product id from the port listing
+ */
+export function isFlightControllerUsbDevice(vendorId: unknown, productId: unknown): boolean {
+    return matchesUsbId(flightControllerUsbIds, vendorId, productId);
+}
+
+function matchesUsbId(patterns: UsbIdPattern[], vendorId: unknown, productId: unknown): boolean {
+    return patterns.some(
+        (pattern) =>
+            pattern.vendorId === vendorId && (pattern.productId === undefined || pattern.productId === productId),
     );
 }
 
@@ -158,6 +222,7 @@ const defaultUsbFilters: UsbDeviceId[] = [
     { vendorId: 11914, productId: 15 }, // Raspberry Pi Pico in Bootloader mode
     { vendorId: 14743, productId: 57105 }, // X32 DFU Bootloader
     { vendorId: 14698, productId: 57088 }, // UM32 DFU Bootloader
+    { vendorId: 6790, productId: 57860 }, // 1a86:e204 WCH DFU Bootloader
 ];
 
 const defaultVendorIdNames: Record<string, string> = {

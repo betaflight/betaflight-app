@@ -585,29 +585,32 @@
 
         <!-- Bottom Toolbar -->
         <div class="content_toolbar toolbar_fixed_bottom">
-            <div class="flex gap-2 items-center">
-                <UButton
-                    :disabled="!osdStore.state.isMax7456FontDeviceDetected"
-                    @click="openFontManager()"
-                    variant="soft"
-                    size="xs"
-                >
-                    {{ $t("osdSetupFontManagerTitle") }}
+            <UButton
+                :disabled="!osdStore.state.isMax7456FontDeviceDetected || isSaving"
+                @click="openFontManager()"
+                variant="soft"
+            >
+                {{ $t("osdSetupFontManagerTitle") }}
+            </UButton>
+            <UButton
+                :label="$t('refresh')"
+                :disabled="isSaving || (hasLoadedConfig && !portsOrConfigDirty)"
+                variant="soft"
+                @click="refreshConfig"
+            />
+            <UFieldGroup orientation="horizontal">
+                <UButton @click="savePrimaryAction()" :disabled="!portsOrConfigDirty" :loading="isSaving">
+                    {{ saveButtonText }}
                 </UButton>
-                <UFieldGroup size="xs" orientation="horizontal" class="flex!">
-                    <UButton @click="savePrimaryAction()" :disabled="!portsOrConfigDirty || isSaving" size="xs">
-                        {{ saveButtonText }}
-                    </UButton>
-                    <UDropdownMenu v-slot="{ open }" :items="saveMenuItems" :content="{ align: 'end', side: 'top' }">
-                        <UButton
-                            :disabled="!portsOrConfigDirty || isSaving"
-                            :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
-                            square
-                            size="xs"
-                        />
-                    </UDropdownMenu>
-                </UFieldGroup>
-            </div>
+                <UDropdownMenu v-slot="{ open }" :items="saveMenuItems" :content="{ align: 'end', side: 'top' }">
+                    <UButton
+                        :disabled="!portsOrConfigDirty || isSaving"
+                        :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                        :aria-label="$t('osdSetupSaveOptions')"
+                        square
+                    />
+                </UDropdownMenu>
+            </UFieldGroup>
         </div>
     </BaseTab>
 </template>
@@ -626,7 +629,6 @@ import {
 } from "@/composables/useOsdPreview";
 import { useOsdRuler } from "@/composables/useOsdRuler";
 import { useBuildOptions } from "@/composables/useBuildOptions";
-import { useTransientLabel } from "@/composables/useTransientLabel";
 import { useSaving } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { useOsdFontUpload } from "@/composables/osd/useOsdFontUpload";
@@ -634,6 +636,7 @@ import { useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
 import { PORT_NONE } from "@/composables/ports/portNames";
 import { runTabLoad } from "@/composables/useTabLoad";
+import { registerTabSave, registerUnsavedChangesForComponent } from "@/js/unsaved_changes";
 
 // From API 1.49 both live on the OSD parameter group. The bit osd_uart sets in the synthesised
 // mask follows the display port device, and on MSP DisplayPort it is the shared MSP bit, so the
@@ -704,6 +707,7 @@ import { API_VERSION_1_48 } from "@/js/data_storage";
 import { useConnectionStore } from "@/stores/connection";
 
 const osdStore = useOsdStore();
+registerUnsavedChangesForComponent(() => portsOrConfigDirty.value);
 const fcStore = useFlightControllerStore();
 const connectionStore = useConnectionStore();
 const { hasBuildOption } = useBuildOptions();
@@ -737,28 +741,20 @@ const logoImageSizeParams = {
     logoWidthPx: FONT.constants.SIZES.CHAR_WIDTH * 24,
     logoHeightPx: FONT.constants.SIZES.CHAR_HEIGHT * 4,
 };
-const { label: saveButtonText, flash: flashSaveButtonText } = useTransientLabel(() =>
-    i18n.getMessage(portSettingsChanged.value ? "osdSetupSaveReboot" : "osdSetupSave"),
-);
+const saveButtonText = computed(() => i18n.getMessage(portSettingsChanged.value ? "saveAndReboot" : "save"));
 const saveMenuItems = computed(() => [
     [
         {
-            label: i18n.getMessage("osdSetupSave"),
+            label: i18n.getMessage("save"),
             icon: "i-lucide-save",
             disabled: !portsOrConfigDirty.value || isSaving.value,
             onSelect: saveConfig,
         },
         {
-            label: i18n.getMessage("osdSetupSaveReboot"),
+            label: i18n.getMessage("saveAndReboot"),
             icon: "i-lucide-rotate-cw",
             disabled: !portsOrConfigDirty.value || isSaving.value,
             onSelect: saveAndRebootConfig,
-        },
-        {
-            label: i18n.getMessage("osdSetupRefresh"),
-            icon: "i-lucide-refresh-cw",
-            disabled: isSaving.value || (hasLoadedConfig.value && !portsOrConfigDirty.value),
-            onSelect: refreshConfig,
         },
     ],
 ]);
@@ -1490,15 +1486,16 @@ async function refreshConfig() {
     analyticsChanges.value = {};
 }
 
-// Save OSD configuration to FC
-const saveConfig = () =>
-    runSave(async () => {
-        // Warn before a pick that would take a port from another feature; a cancel here leaves the
-        // save untouched, before anything has been written to the FC.
-        if (!(await confirmPortConflicts())) {
-            return;
-        }
+// Save OSD configuration to FC. Resolves true once the save went through.
+const persistConfig = async (withReboot: boolean) => {
+    // Warn before a pick that would take a port from another feature; a cancel here leaves the
+    // save untouched, before anything has been written to the FC, and counts as not saved. The
+    // prompt is modal, so no second save can start while it is open.
+    if (!(await confirmPortConflicts())) {
+        return false;
+    }
 
+    return runSave(async () => {
         // Sync store state to the shared OSD.data bridge used by legacy helpers.
         osdStore.syncToLegacy();
 
@@ -1518,17 +1515,21 @@ const saveConfig = () =>
 
         // Show success
         gui_log(i18n.getMessage("osdSettingsSaved"));
-        flashSaveButtonText(i18n.getMessage("osdButtonSaved"), 2000);
+        if (withReboot) {
+            await reboot();
+        }
     });
+};
 
 // A UART assignment only takes effect at serial init, so the port rows need a reboot to bite.
-const saveAndRebootConfig = async () => {
-    await saveConfig();
-    await reboot();
-};
+// A cancelled or failed save does not reboot, so the tab stays open with the edits intact.
+// Resolves false then, so the unsaved-changes prompt keeps the user on the tab.
+const saveConfig = () => persistConfig(false);
+const saveAndRebootConfig = () => persistConfig(true);
 
 // The primary button does what its label says: with a port change pending it saves and reboots.
 const savePrimaryAction = () => (portSettingsChanged.value ? saveAndRebootConfig() : saveConfig());
+registerTabSave(() => savePrimaryAction());
 
 // Font Manager
 const fontCharacterUrls = computed(() => {

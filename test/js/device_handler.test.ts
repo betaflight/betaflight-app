@@ -34,30 +34,34 @@ import { computed, toRaw } from "vue";
 // getConnectionState().isReconnecting being false — see the tests below.
 // ---------------------------------------------------------------------------
 
-const { serial, dfuProtocol, isExpertModeEnabled, CapacitorDfuTransportMock } = vi.hoisted(() => {
-    return {
-        CapacitorDfuTransportMock: class {},
-        serial: {
-            connected: false,
-            connectionId: null as string | null,
-            // Transport-specific: a raw port, a native handle or a string.
-            getConnectedDevice: vi.fn((): unknown => null),
-            addEventListener: vi.fn(),
-            removeEventListener: vi.fn(),
-            getDevices: vi.fn(async (): Promise<Array<{ path: string; displayName: string }>> => []),
-            requestPermissionDevice: vi.fn(),
-        },
-        dfuProtocol: {
-            usbDevice: null,
-            getConnectedDevice: vi.fn(() => null),
-            getDevices: vi.fn(async () => []),
-            requestPermission: vi.fn(),
-            addEventListener: vi.fn(),
-            removeEventListener: vi.fn(),
-        },
-        isExpertModeEnabled: vi.fn(() => true),
-    };
-});
+const { serial, dfuProtocol, isExpertModeEnabled, isAndroid, CapacitorDfuTransportMock, TauriDfuTransportMock } =
+    vi.hoisted(() => {
+        return {
+            CapacitorDfuTransportMock: class {},
+            TauriDfuTransportMock: class {},
+            serial: {
+                connected: false,
+                connectionId: null as string | null,
+                protocol: null as "serial" | "bluetooth" | "tcp" | "virtual" | null,
+                // Transport-specific: a raw port, a native handle or a string.
+                getConnectedDevice: vi.fn((): unknown => null),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+                getDevices: vi.fn(async (): Promise<Array<{ path: string; displayName: string }>> => []),
+                requestPermissionDevice: vi.fn(),
+            },
+            dfuProtocol: {
+                usbDevice: null,
+                getConnectedDevice: vi.fn(() => null),
+                getDevices: vi.fn(async () => []),
+                requestPermission: vi.fn(),
+                addEventListener: vi.fn(),
+                removeEventListener: vi.fn(),
+            },
+            isExpertModeEnabled: vi.fn(() => true),
+            isAndroid: vi.fn(() => false),
+        };
+    });
 
 vi.mock("../../src/js/serial", () => ({
     __esModule: true,
@@ -90,6 +94,11 @@ vi.mock("../../src/js/protocols/CapacitorDfuTransport", () => ({
     default: CapacitorDfuTransportMock,
 }));
 
+vi.mock("../../src/js/protocols/TauriDfuTransport", () => ({
+    __esModule: true,
+    default: TauriDfuTransportMock,
+}));
+
 vi.mock("../../src/js/utils/isExpertModeEnabled", () => ({
     __esModule: true,
     isExpertModeEnabled,
@@ -111,9 +120,10 @@ vi.mock("../../src/js/utils/checkCompatibility", () => ({
     checkBluetoothSupport: () => true,
     checkSerialSupport: () => true,
     checkUsbSupport: () => true,
-    isAndroid: () => false,
+    isAndroid,
     isNetworkOnlyBrowser: () => false,
     isTauri: () => true,
+    usesNativeDfu: () => false,
 }));
 
 import DeviceHandler from "../../src/js/device_handler";
@@ -133,8 +143,10 @@ function resetPortHandler() {
     __resetConnectionStateForTests();
     serial.connected = false;
     serial.connectionId = null;
+    serial.protocol = null;
     dfuProtocol.usbDevice = null;
     isExpertModeEnabled.mockReturnValue(true);
+    isAndroid.mockReturnValue(false);
     DeviceHandler.currentSerialPorts = [];
     DeviceHandler.currentUsbPorts = [];
     DeviceHandler.currentBluetoothPorts = [];
@@ -213,6 +225,28 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
         expect(DeviceHandler.devicePicker.selectedDevice).toBe("noselection");
     });
 
+    // On Android, Connect asks for USB permission only while nothing is selected. A virtual or
+    // manual default would take that press, so a fresh install could never reach the FC.
+    it("leaves 'noselection' on Android so Connect requests USB permission (expert + virtual + manual on)", () => {
+        isAndroid.mockReturnValue(true);
+        isExpertModeEnabled.mockReturnValue(true);
+        DeviceHandler.showVirtualMode = true;
+        DeviceHandler.showManualMode = true;
+
+        const selected = DeviceHandler.selectActivePort();
+
+        expect(selected).toBeFalsy();
+        expect(DeviceHandler.devicePicker.selectedDevice).toBe("noselection");
+    });
+
+    it("still selects a permitted serial port on Android", () => {
+        isAndroid.mockReturnValue(true);
+        DeviceHandler.showVirtualMode = true;
+        DeviceHandler.currentSerialPorts = [{ path: "capacitor-1155:22336:2002", displayName: "Betaflight STM32" }];
+
+        expect(DeviceHandler.selectActivePort()).toBe("capacitor-1155:22336:2002");
+    });
+
     // Regression for the connected-device highlight: getConnectedDevice() returns
     // transport-specific values (raw Web Serial ports, native handles, strings) that never
     // equal the wrapper objects in currentSerialPorts, so the old object-identity match was
@@ -222,6 +256,7 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
         DeviceHandler.currentSerialPorts = [{ path: "/dev/ttyUSB9", displayName: "other" }, connected];
         serial.connected = true;
         serial.connectionId = "/dev/ttyACM0";
+        serial.protocol = "serial";
         // Transport returns something that is NOT the wrapper object held in the list.
         serial.getConnectedDevice.mockReturnValue({ rawHandle: true });
 
@@ -231,12 +266,13 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
     });
 
     // BLE-connected devices live in currentBluetoothPorts, not currentSerialPorts, but
-    // still carry connectionId == path. The connected lookup must search both lists.
+    // still carry connectionId == path. The connection type picks the list.
     it("selects the connected Bluetooth device by connectionId", () => {
         const connected = { path: "bluetooth_ab12", displayName: "Betaflight BLE" };
         DeviceHandler.currentBluetoothPorts = [connected];
         serial.connected = true;
         serial.connectionId = "bluetooth_ab12";
+        serial.protocol = "bluetooth";
         serial.getConnectedDevice.mockReturnValue({ rawBleHandle: true });
 
         const selected = DeviceHandler.selectActivePort();
@@ -250,6 +286,7 @@ describe("DeviceHandler.selectActivePort — preset/reboot -> virtual regression
         DeviceHandler.currentTcpPorts = [connected];
         serial.connected = true;
         serial.connectionId = "tcp://10.1.1.208:5761";
+        serial.protocol = "tcp";
         serial.getConnectedDevice.mockReturnValue({ rawSocket: true });
 
         const selected = DeviceHandler.selectActivePort();
@@ -289,8 +326,8 @@ describe("DeviceHandler.selectActivePort — stale addedDevice suggestion", () =
         expect(DeviceHandler.devicePicker.selectedDevice).toBe("serial_6");
     });
 
-    // Only the suggestion can select a device that the AT32/CP210/SPR/STM filter does not
-    // match. The check on the suggestion must not apply that filter too.
+    // Only the suggestion can select a device that neither the USB ids nor the AT32/CP210/SPR/STM
+    // names recognise. The check on the suggestion must not apply that filter too.
     it("honours a present suggestion whose displayName does not match the device filter", () => {
         const odd = { path: "serial_7", displayName: "Betaflight VID:1234 PID:5678" };
         DeviceHandler.currentSerialPorts = [odd];
@@ -309,6 +346,101 @@ describe("DeviceHandler.selectActivePort — stale addedDevice suggestion", () =
 
         expect(selected).toBeUndefined();
         expect(DeviceHandler.devicePicker.selectedDevice).toBe("noselection");
+    });
+});
+
+// With nothing suggested (the start-up scan, a refresh), only a recognised flight controller is
+// selected. The vendor name in a Web Serial or Tauri port name does not say which MCU it is, so
+// recognition goes by USB ids.
+describe("DeviceHandler.selectActivePort — recognising a flight controller", () => {
+    beforeEach(() => {
+        resetPortHandler();
+        isExpertModeEnabled.mockReturnValue(false);
+    });
+
+    it.each([
+        ["UM32", "Betaflight UnicMicro", 0x396a, 0x1000],
+        ["APM32", "Betaflight Geehy Semiconductor", 0x314b, 0x5740],
+        ["GD32", "Betaflight GDMicroelectronics", 0x28e9, 0x018a],
+        ["X32", "Betaflight X-CORE LABS", 0x3997, 0x5740],
+        ["RP2350", "Betaflight Raspberry Pi Pico", 0x2e8a, 0x0009],
+    ])("selects the %s board found at start-up", (_mcu, displayName, vendorId, productId) => {
+        DeviceHandler.currentSerialPorts = [{ path: "/dev/ttyACM0", displayName, vendorId, productId }];
+
+        expect(DeviceHandler.selectActivePort()).toBe("/dev/ttyACM0");
+        expect(DeviceHandler.devicePicker.selectedDevice).toBe("/dev/ttyACM0");
+    });
+
+    it("prefers the flight controller over a generic USB-UART bridge listed before it", () => {
+        DeviceHandler.currentSerialPorts = [
+            { path: "/dev/ttyUSB0", displayName: "Betaflight FTDI", vendorId: 0x0403, productId: 0x6001 },
+            { path: "/dev/ttyACM0", displayName: "Betaflight UnicMicro", vendorId: 0x396a, productId: 0x1000 },
+        ];
+
+        expect(DeviceHandler.selectActivePort()).toBe("/dev/ttyACM0");
+    });
+
+    it("leaves a generic USB-UART bridge for the user to pick", () => {
+        DeviceHandler.currentSerialPorts = [
+            { path: "/dev/ttyUSB0", displayName: "Betaflight FTDI", vendorId: 0x0403, productId: 0x6001 },
+        ];
+
+        expect(DeviceHandler.selectActivePort()).toBeUndefined();
+        expect(DeviceHandler.devicePicker.selectedDevice).toBe("noselection");
+    });
+
+    it("still recognises a port by name where it carries no USB ids", () => {
+        // A Bluetooth module has its own name and no USB ids.
+        DeviceHandler.currentSerialPorts = [
+            { path: "bluetooth_1", displayName: "SPRacing BLE", vendorId: "unknown", productId: "1" },
+        ];
+
+        expect(DeviceHandler.selectActivePort()).toBe("bluetooth_1");
+    });
+
+    it("does not recognise a port by name when its USB ids are not a flight controller's", () => {
+        // Android names a port by its USB product string, which may contain a filter name.
+        DeviceHandler.currentSerialPorts = [
+            {
+                path: "capacitor-1027:24577:1",
+                displayName: "Betaflight STM32 UART",
+                vendorId: 0x0403,
+                productId: 0x6001,
+            },
+        ];
+
+        expect(DeviceHandler.selectActivePort()).toBeUndefined();
+    });
+});
+
+// Each serial transport names its ports its own way, so "is this a serial port?" is asked of the
+// list, not read from a path prefix.
+describe("DeviceHandler.isSerialDevicePath", () => {
+    beforeEach(() => {
+        resetPortHandler();
+    });
+
+    it("accepts every listed serial port, whatever the transport calls it", () => {
+        DeviceHandler.currentSerialPorts = [
+            { path: "serial_1", displayName: "Betaflight STM Electronics" },
+            { path: "/dev/ttyACM0", displayName: "Betaflight STM Electronics" },
+            { path: "COM8", displayName: "Betaflight STM Electronics" },
+            { path: "capacitor-1155:22336:2002", displayName: "Betaflight STM32" },
+        ];
+
+        for (const path of ["serial_1", "/dev/ttyACM0", "COM8", "capacitor-1155:22336:2002"]) {
+            expect(DeviceHandler.isSerialDevicePath(path)).toBe(true);
+        }
+    });
+
+    it("rejects a port that is not listed as serial, and no selection", () => {
+        DeviceHandler.currentSerialPorts = [{ path: "/dev/ttyACM0", displayName: "Betaflight STM Electronics" }];
+        DeviceHandler.currentUsbPorts = [{ path: "usb_316B387E3331", displayName: "Betaflight DFU" }];
+
+        expect(DeviceHandler.isSerialDevicePath("usb_316B387E3331")).toBe(false);
+        expect(DeviceHandler.isSerialDevicePath("/dev/ttyACM1")).toBe(false);
+        expect(DeviceHandler.isSerialDevicePath("noselection")).toBe(false);
+        expect(DeviceHandler.isSerialDevicePath(null)).toBe(false);
     });
 });
 
@@ -418,6 +550,7 @@ describe("createDfuProtocol routing", () => {
             isAndroid: () => true,
             isNetworkOnlyBrowser: () => false,
             isTauri: () => false,
+            usesNativeDfu: () => false,
         }));
 
         try {
@@ -425,6 +558,32 @@ describe("createDfuProtocol routing", () => {
 
             expect(handler.dfuProtocol).not.toBe(dfuProtocol);
             expect(handler.dfuProtocol.transport).toBeInstanceOf(CapacitorDfuTransportMock);
+        } finally {
+            vi.doUnmock("../../src/js/utils/checkCompatibility");
+            vi.resetModules();
+        }
+    });
+
+    // Tauri on Linux and macOS: the webview has no WebUSB (#5863).
+    it("wraps the native Tauri transport where the webview has no WebUSB", async () => {
+        vi.resetModules();
+        vi.doMock("../../src/js/utils/checkCompatibility", () => ({
+            __esModule: true,
+            checkCompatibility: vi.fn(),
+            checkBluetoothSupport: () => true,
+            checkSerialSupport: () => true,
+            checkUsbSupport: () => true,
+            isAndroid: () => false,
+            isNetworkOnlyBrowser: () => false,
+            isTauri: () => true,
+            usesNativeDfu: () => true,
+        }));
+
+        try {
+            const { default: handler } = await import("../../src/js/device_handler");
+
+            expect(handler.dfuProtocol).not.toBe(dfuProtocol);
+            expect(handler.dfuProtocol.transport).toBeInstanceOf(TauriDfuTransportMock);
         } finally {
             vi.doUnmock("../../src/js/utils/checkCompatibility");
             vi.resetModules();

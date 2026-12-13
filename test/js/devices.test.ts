@@ -81,9 +81,56 @@ describe("devices", () => {
                 readCharacteristic: "0000ffe2-0000-1000-8000-00805f9b34fb",
                 susceptibleToCrcCorruption: true,
             });
-            // Pins the configuration as shipped: write 0003, read 0002.
-            expect(nordic.writeCharacteristic).toBe("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
-            expect(nordic.readCharacteristic).toBe("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+            // Nordic's spec: the central writes RX (0002) and subscribes to TX (0003).
+            expect(nordic.writeCharacteristic).toBe("6e400002-b5a3-f393-e0a9-e50e24dcca9e");
+            expect(nordic.readCharacteristic).toBe("6e400003-b5a3-f393-e0a9-e50e24dcca9e");
+        });
+    });
+
+    describe("pickCharacteristics", () => {
+        const profile = { writeCharacteristic: "rx", readCharacteristic: "tx" };
+
+        it("follows the profile when the module does", async () => {
+            const { pickCharacteristics } = await freshDevices();
+            const picked = pickCharacteristics(profile, [
+                { uuid: "rx", writable: true, notifies: false },
+                { uuid: "tx", writable: false, notifies: true },
+            ]);
+            expect(picked).toEqual({ write: "rx", read: "tx" });
+        });
+
+        it("swaps for a module wired the other way round", async () => {
+            const { pickCharacteristics } = await freshDevices();
+            const picked = pickCharacteristics(profile, [
+                { uuid: "rx", writable: false, notifies: true },
+                { uuid: "tx", writable: true, notifies: false },
+            ]);
+            expect(picked).toEqual({ write: "tx", read: "rx" });
+        });
+
+        it("keeps the profile's order when both characteristics can do both", async () => {
+            const { pickCharacteristics } = await freshDevices();
+            const picked = pickCharacteristics(profile, [
+                { uuid: "tx", writable: true, notifies: true },
+                { uuid: "rx", writable: true, notifies: true },
+            ]);
+            expect(picked).toEqual({ write: "rx", read: "tx" });
+        });
+
+        it("carries both directions on one characteristic when the other is missing", async () => {
+            const { pickCharacteristics } = await freshDevices();
+            const picked = pickCharacteristics(profile, [{ uuid: "rx", writable: true, notifies: true }]);
+            expect(picked).toEqual({ write: "rx", read: "rx" });
+        });
+
+        it("ignores characteristics outside the profile and fails without a direction", async () => {
+            const { pickCharacteristics } = await freshDevices();
+            expect(
+                pickCharacteristics(profile, [
+                    { uuid: "rx", writable: true, notifies: false },
+                    { uuid: "other", writable: false, notifies: true },
+                ]),
+            ).toBeNull();
         });
     });
 
@@ -92,7 +139,6 @@ describe("devices", () => {
             const { isPersistentUsbBridge } = await freshDevices();
 
             expect(isPersistentUsbBridge(0x10c4, 0xea60)).toBe(true); // CP2102
-            expect(isPersistentUsbBridge(0x1a86, 0x55d4)).toBe(true); // CH9102
             expect(isPersistentUsbBridge(0x0403, 0x1234)).toBe(true); // FTDI, unknown product
             expect(isPersistentUsbBridge(0x067b, 0x2303)).toBe(true); // PL2303
         });
@@ -103,6 +149,8 @@ describe("devices", () => {
             expect(isPersistentUsbBridge(0x04d8, 0x00dd)).toBe(true); // MCP2221
             expect(isPersistentUsbBridge(0x04d8, 0x000a)).toBe(false); // PIC native CDC
             expect(isPersistentUsbBridge(0x04d8, undefined)).toBe(false);
+            expect(isPersistentUsbBridge(0x1a86, 0x55d4)).toBe(true); // CH9102
+            expect(isPersistentUsbBridge(0x1a86, 0xe205)).toBe(false); // WCH native VCP
         });
 
         it("rejects ports that re-enumerate on an FC reboot", async () => {
@@ -119,6 +167,40 @@ describe("devices", () => {
 
             expect(isPersistentUsbBridge(undefined, undefined)).toBe(false);
             expect(isPersistentUsbBridge("4292", "60000")).toBe(false);
+        });
+    });
+
+    describe("isFlightControllerUsbDevice", () => {
+        it("matches the MCU vendors a flight controller enumerates as, in firmware or bootloader", async () => {
+            const { isFlightControllerUsbDevice } = await freshDevices();
+
+            expect(isFlightControllerUsbDevice(0x0483, 0x5740)).toBe(true); // STM32 VCP
+            expect(isFlightControllerUsbDevice(0x0483, 0xdf11)).toBe(true); // STM32 DFU
+            expect(isFlightControllerUsbDevice(0x2e3c, 0x5740)).toBe(true); // AT32 VCP
+            expect(isFlightControllerUsbDevice(0x314b, 0x5740)).toBe(true); // APM32 VCP
+            expect(isFlightControllerUsbDevice(0x28e9, 0x018a)).toBe(true); // GD32 VCP
+            expect(isFlightControllerUsbDevice(0x2e8a, 0x0009)).toBe(true); // RP2350 VCP
+            expect(isFlightControllerUsbDevice(0x3997, 0x5740)).toBe(true); // X32 VCP
+            expect(isFlightControllerUsbDevice(0x396a, 0x1000)).toBe(true); // UM32 VCP
+            expect(isFlightControllerUsbDevice(0x396a, 0xdf00)).toBe(true); // UM32 DFU
+            expect(isFlightControllerUsbDevice(0x10c4, 0xea60)).toBe(true); // CP2102 on older boards
+        });
+
+        it("matches WCH only by its MCU products, not its USB-UART bridges", async () => {
+            const { isFlightControllerUsbDevice } = await freshDevices();
+
+            expect(isFlightControllerUsbDevice(0x1a86, 0xe204)).toBe(true); // WCH DFU
+            expect(isFlightControllerUsbDevice(0x1a86, 0xe205)).toBe(true); // WCH VCP
+            expect(isFlightControllerUsbDevice(0x1a86, 0x7523)).toBe(false); // CH340
+        });
+
+        it("rejects generic USB-UART bridges and ports without USB ids", async () => {
+            const { isFlightControllerUsbDevice } = await freshDevices();
+
+            expect(isFlightControllerUsbDevice(0x0403, 0x6001)).toBe(false); // FTDI
+            expect(isFlightControllerUsbDevice(0x067b, 0x2303)).toBe(false); // PL2303
+            expect(isFlightControllerUsbDevice(undefined, undefined)).toBe(false);
+            expect(isFlightControllerUsbDevice("14698", "4096")).toBe(false);
         });
     });
 

@@ -31,6 +31,7 @@ export const DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED: readonly string[] = [
     "user_profile",
     "backups",
     "flight_plan",
+    "mavlink",
     "autotune",
     "blackbox_viewer",
 ];
@@ -65,6 +66,7 @@ export const DEFAULT_CLOUD_BUILD_TAB_OPTIONS: readonly string[] = [
     "servos",
     "vtx",
     "flight_plan",
+    "mavlink",
 ];
 
 /** Every flight controller tab, for firmware that does not report its build options. */
@@ -82,6 +84,12 @@ export const useNavigationStore = defineStore("navigation", () => {
     /** A tab to open once the current connection has been torn down (set to reach the flasher). */
     const pendingTab = ref<string | null>(null);
 
+    /**
+     * A tab to open on the next connect, in place of the default (set by a save that reboots),
+     * with the sidebar mode it was opened from.
+     */
+    const tabAfterReconnect = ref<{ tab: string; mode: string } | null>(null);
+
     /** The tabs the sidebar shows and switchTab accepts. */
     const allowedTabs = ref<string[]>([...DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED]);
 
@@ -98,6 +106,7 @@ export const useNavigationStore = defineStore("navigation", () => {
         activeTab,
         tabSwitchInProgress,
         pendingTab,
+        tabAfterReconnect,
         allowedTabs,
         expertMode,
         optionsDialogOpen,

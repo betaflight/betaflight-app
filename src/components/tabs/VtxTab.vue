@@ -11,9 +11,9 @@
                     <p v-html="$t('vtxHelp')"></p>
                 </UiBox>
 
-                <!-- Not supported -->
+                <!-- Not supported: guidance depends on where this firmware sets the VTX protocol and port -->
                 <UiBox highlight v-show="!vtxSupported" class="mt-3 w-full sm:w-96">
-                    <div v-html="$t('vtxMessageNotSupported')"></div>
+                    <div v-html="$t(notSupportedMessageKey)"></div>
                 </UiBox>
 
                 <!-- Table not configured / factory bands warnings -->
@@ -388,24 +388,31 @@
 
         <!-- Toolbar -->
         <div class="content_toolbar toolbar_fixed_bottom">
-            <UFieldGroup size="xs" orientation="horizontal">
-                <UButton :label="$t('vtxButtonLoadFile')" @click="loadJsonFile" variant="soft" />
+            <UFieldGroup orientation="horizontal">
+                <UButton :label="$t('loadFromFile')" :disabled="isSaving" @click="loadJsonFile" variant="soft" />
                 <UDropdownMenu v-slot="{ open }" :items="loadMenuItems" :content="{ align: 'end', side: 'top' }">
-                    <UButton :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" square variant="soft" />
+                    <UButton
+                        :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                        :aria-label="$t('vtxButtonLoadOptions')"
+                        :disabled="isSaving"
+                        square
+                        variant="soft"
+                    />
                 </UDropdownMenu>
             </UFieldGroup>
-            <UFieldGroup size="xs" orientation="horizontal">
-                <UButton :label="$t('vtxButtonSaveFile')" @click="saveJsonFile" variant="soft" />
+            <UFieldGroup orientation="horizontal">
+                <UButton :label="$t('saveToFile')" :disabled="isSaving" @click="saveJsonFile" variant="soft" />
                 <UDropdownMenu v-slot="{ open }" :items="saveFileMenuItems" :content="{ align: 'end', side: 'top' }">
-                    <UButton :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'" square variant="soft" />
+                    <UButton
+                        :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                        :aria-label="$t('vtxButtonSaveFileOptions')"
+                        :disabled="isSaving"
+                        square
+                        variant="soft"
+                    />
                 </UDropdownMenu>
             </UFieldGroup>
-            <UButton
-                :label="$t('vtxButtonSave')"
-                :disabled="saveButtonDisabled"
-                :loading="isSaving"
-                @click="handleSave"
-            />
+            <UButton :label="$t('save')" :disabled="saveButtonDisabled" :loading="isSaving" @click="handleSave" />
         </div>
     </BaseTab>
 </template>
@@ -423,8 +430,10 @@ import { useInterval } from "../../composables/useInterval";
 import { useSaving } from "../../composables/useSaving";
 import { useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
+import { usePortsReadOnly } from "@/composables/ports/usePortsReadOnly";
 import { PORT_NONE } from "@/composables/ports/portNames";
 import { useTranslation } from "i18next-vue";
+import { registerTabSave } from "@/js/unsaved_changes";
 
 export default defineComponent({
     name: "VtxTab",
@@ -512,6 +521,17 @@ export default defineComponent({
             () => mspVtx.value && vtxPortIdentifier.value === PORT_NONE && osdPortIdentifier.value !== PORT_NONE,
         );
 
+        // Before API 1.49 the protocol and port are serial functions on the Ports tab. From 1.49 they
+        // are settings shown in the device box below; if it is missing, vtx_uart could not be read:
+        // the build lacks VTX support or the CLI read failed, and this cannot tell which.
+        const portsReadOnly = usePortsReadOnly();
+        const notSupportedMessageKey = computed(() => {
+            if (!portsReadOnly.value) {
+                return "vtxMessageNotSupportedPortsTab";
+            }
+            return vtxPortAvailable.value ? "vtxMessageNotSupported" : "vtxMessageNotSupportedPortUnreadable";
+        });
+
         // vtxDevType_e keeps index 2 open, so the firmware lookup names it RESERVED.
         const vtxProtocolOptions = computed(() => vtxProtocolValues.value.filter(({ value }) => value !== "RESERVED"));
 
@@ -548,13 +568,15 @@ export default defineComponent({
         const loadMenuItems = computed(() => [
             [
                 {
-                    label: t("vtxButtonLoadFile"),
+                    label: t("loadFromFile"),
                     icon: "i-lucide-hard-drive-download",
+                    disabled: isSaving.value,
                     onSelect: loadJsonFile,
                 },
                 {
-                    label: t("vtxButtonLoadClipboard"),
+                    label: t("loadFromClipboard"),
                     icon: "i-lucide-clipboard-paste",
+                    disabled: isSaving.value,
                     onSelect: loadClipboardJson,
                 },
             ],
@@ -563,13 +585,15 @@ export default defineComponent({
         const saveFileMenuItems = computed(() => [
             [
                 {
-                    label: t("vtxButtonSaveFile"),
+                    label: t("saveToFile"),
                     icon: "i-lucide-hard-drive-upload",
+                    disabled: isSaving.value,
                     onSelect: saveJsonFile,
                 },
                 {
                     label: t("vtxButtonSaveLua"),
                     icon: "i-lucide-file-code",
+                    disabled: isSaving.value,
                     onSelect: saveLuaFile,
                 },
             ],
@@ -583,19 +607,22 @@ export default defineComponent({
             i18n.localizePage();
         });
 
-        const handleSave = () =>
-            runSave(async () => {
-                // Warn before a pick that would take a port from another feature; a cancel here
-                // leaves the save untouched, before anything has been written to the FC.
-                if (!(await confirmPortConflicts())) {
-                    return;
-                }
+        const handleSave = async () => {
+            // Warn before a pick that would take a port from another feature; a cancel here
+            // leaves the save untouched, before anything has been written to the FC, and counts
+            // as not saved.
+            if (!(await confirmPortConflicts())) {
+                return false;
+            }
 
+            return runSave(async () => {
                 await saveVtx(writeVtxPort);
                 await loadVtxConfig();
                 await loadVtxPort();
                 await loadOsdPort();
             });
+        };
+        registerTabSave(() => handleSave());
 
         // --- VTX Table count setters (with change tracking) ---
 
@@ -737,6 +764,7 @@ export default defineComponent({
             vtxProtocolOptions,
             vtxPortFollowsOsd,
             vtxPortShown,
+            notSupportedMessageKey,
             savePending,
             factoryBandsSupported,
             frequencyMode,
