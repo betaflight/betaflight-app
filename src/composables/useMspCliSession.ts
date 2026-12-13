@@ -132,6 +132,19 @@ async function hasSetting(name: string): Promise<boolean | null> {
     }
 }
 
+function createMissingSettingCheck(): (setCommand: string) => Promise<boolean> {
+    let canProbe: boolean | undefined;
+
+    return async (setCommand) => {
+        const name = settingName(setCommand);
+        if (!name) {
+            return false;
+        }
+        canProbe ??= (await hasSetting(PROBE_REFERENCE_SETTING)) === true;
+        return canProbe && (await hasSetting(name)) === false;
+    };
+}
+
 function delayAfter(line: string): number {
     return line.toLowerCase().startsWith("profile") ? PROFILE_COMMAND_DELAY_MS : LINE_DELAY_MS;
 }
@@ -278,7 +291,7 @@ export function useMspCliSession(): MspCliSession {
         isBatchRunning.value = true;
 
         const errors: BatchFailure[] = [];
-        let canProbe: boolean | undefined;
+        const isMissingSetting = createMissingSettingCheck();
         const total = commands.length;
         let index = 0;
         let sent = 0;
@@ -300,15 +313,11 @@ export function useMspCliSession(): MspCliSession {
                 }
 
                 const line = rawLine.trim();
-                const name = skipIfMissing ? settingName(line) : null;
-                if (name) {
-                    canProbe ??= (await hasSetting(PROBE_REFERENCE_SETTING)) === true; // NOSONAR: in order, before the line is sent
-                    const isMissing = canProbe && (await hasSetting(name)) === false; // NOSONAR: in order, before the line is sent
-                    if (isMissing) {
-                        console.info(`CLI: skipped '${line}': this build has no '${name}'`);
-                        onProgress?.({ index, total, sent, errorCount: errors.length });
-                        continue;
-                    }
+                const isSkipped = skipIfMissing && (await isMissingSetting(line)); // NOSONAR: in order, before the line is sent
+                if (isSkipped) {
+                    console.info(`CLI: skipped '${line}': this build has no such setting`);
+                    onProgress?.({ index, total, sent, errorCount: errors.length });
+                    continue;
                 }
 
                 let response: string[];
