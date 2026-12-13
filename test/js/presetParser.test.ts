@@ -279,7 +279,7 @@ describe("SKIP_IF_MISSING blocks", () => {
             PresetParser.markSkipIfMissingBlocks([
                 "set a = 1",
                 "#$ SKIP_IF_MISSING BEGIN",
-                "set osd_use_quick_menu = ON",
+                "    set osd_use_quick_menu = ON",
                 "SET osd_show_spec_prearm=ON",
                 "feature OSD",
                 "# a comment",
@@ -289,7 +289,7 @@ describe("SKIP_IF_MISSING blocks", () => {
         ).toEqual([
             { command: "set a = 1" },
             { command: "#$ SKIP_IF_MISSING BEGIN" },
-            { command: "set osd_use_quick_menu = ON", skipIfMissing: true },
+            { command: "    set osd_use_quick_menu = ON", skipIfMissing: true },
             { command: "SET osd_show_spec_prearm=ON", skipIfMissing: true },
             { command: "feature OSD" },
             { command: "# a comment" },
