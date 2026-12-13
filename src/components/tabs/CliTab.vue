@@ -27,7 +27,7 @@
                     ref="cliWindowRef"
                     class="cli-window selectable-text h-full w-full p-[5px] overflow-y-scroll overflow-x-hidden font-mono text-white [contain:content]"
                 >
-                    <div ref="windowWrapperRef" class="cli-wrapper select-text whitespace-pre-wrap h-0"></div>
+                    <div ref="windowWrapperRef" class="cli-wrapper whitespace-pre-wrap h-0"></div>
                 </div>
             </div>
             <div class="relative mt-2">
