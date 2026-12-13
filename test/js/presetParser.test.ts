@@ -242,36 +242,32 @@ describe("PresetParser.isIncludeFound", () => {
 });
 
 describe("SKIP_IF_MISSING blocks", () => {
-    const lines = [
-        "#$ TITLE: t",
-        "set a = 1",
-        "#$ SKIP_IF_MISSING BEGIN",
-        "set osd_use_quick_menu = ON",
-        "#$ SKIP_IF_MISSING END",
-        "#$ OPTION BEGIN (UNCHECKED): Drop me",
-        "#$ SKIP_IF_MISSING BEGIN",
-        "set osd_core_temp_alarm = 70",
-        "#$ SKIP_IF_MISSING END",
-        "#$ OPTION END",
-        "#$ OPTION BEGIN (CHECKED): Keep me",
-        "  #$ skip_if_missing   begin",
-        "set osd_rssi_dbm_alarm = -60",
-        "#$ SKIP_IF_MISSING END",
-        "#$ OPTION END",
-        "set d = 4",
-    ];
-
     it("keeps the markers through option selection, dropping those of unchecked options", () => {
-        expect(parser().removeUncheckedOptions(lines, ["Keep me"])).toEqual([
-            "set a = 1",
-            "#$ SKIP_IF_MISSING BEGIN",
-            "set osd_use_quick_menu = ON",
-            "#$ SKIP_IF_MISSING END",
-            "#$ skip_if_missing   begin",
-            "set osd_rssi_dbm_alarm = -60",
-            "#$ SKIP_IF_MISSING END",
-            "set d = 4",
-        ]);
+        const lines = `#$ TITLE: t
+set a = 1
+#$ SKIP_IF_MISSING BEGIN
+set osd_use_quick_menu = ON
+#$ SKIP_IF_MISSING END
+#$ OPTION BEGIN (UNCHECKED): Drop me
+#$ SKIP_IF_MISSING BEGIN
+set osd_core_temp_alarm = 70
+#$ SKIP_IF_MISSING END
+#$ OPTION END
+#$ OPTION BEGIN (CHECKED): Keep me
+  #$ skip_if_missing   begin
+set osd_rssi_dbm_alarm = -60
+#$ SKIP_IF_MISSING END
+#$ OPTION END
+set d = 4`.split("\n");
+
+        expect(parser().removeUncheckedOptions(lines, ["Keep me"]).join("\n")).toBe(`set a = 1
+#$ SKIP_IF_MISSING BEGIN
+set osd_use_quick_menu = ON
+#$ SKIP_IF_MISSING END
+#$ skip_if_missing   begin
+set osd_rssi_dbm_alarm = -60
+#$ SKIP_IF_MISSING END
+set d = 4`);
     });
 
     it("flags only the set lines inside a block", () => {

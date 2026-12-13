@@ -302,8 +302,9 @@ export function useMspCliSession(): MspCliSession {
                 const line = rawLine.trim();
                 const name = skipIfMissing ? settingName(line) : null;
                 if (name) {
-                    canProbe ??= (await hasSetting(PROBE_REFERENCE_SETTING)) === true;
-                    if (canProbe && (await hasSetting(name)) === false) {
+                    canProbe ??= (await hasSetting(PROBE_REFERENCE_SETTING)) === true; // NOSONAR: in order, before the line is sent
+                    const isMissing = canProbe && (await hasSetting(name)) === false; // NOSONAR: in order, before the line is sent
+                    if (isMissing) {
                         console.info(`CLI: skipped '${line}': this build has no '${name}'`);
                         onProgress?.({ index, total, sent, errorCount: errors.length });
                         continue;
