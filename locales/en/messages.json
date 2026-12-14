@@ -2672,11 +2672,23 @@
     "psasTrimmingAssistantSettings": {
         "message": "Trimming assistant"
     },
-    "psasTrimmingEnableGroup": {
-        "message": "Trimming enabled"
+    "psasTrimmingEnabled": {
+        "message": "Enabled"
+    },
+    "psasTrimmingEnabledHelp": {
+        "message": "Enable trimming channel"
+    },
+    "psasTrimmingNeutral": {
+        "message": "Neutral"
+    },
+    "psasTrimmingNeutralHelp": {
+        "message": "Trimming neutral deflection, %"
     },
     "psasTrimmingRollEnabledHelp": {
         "message": "Trimming roll enabled"
+    },
+    "psasTrimmingYawEnabledHelp": {
+        "message": "Trimming yaw enabled"
     },
     "psasTrimmingPitchEnabledHelp": {
         "message": "Trimming pitch enabled"
@@ -2684,8 +2696,17 @@
     "psasTrimmingYawEnabledHelp": {
         "message": "Trimming yaw enabled"
     },
+    "psasTrimmingRollNeutralHelp": {
+        "message": "Neutral roll trimming"
+    },
+    "psasTrimmingPitchNeutralHelp": {
+        "message": "Neutral pitch trimming"
+    },
+    "psasTrimmingYawNeutralHelp": {
+        "message": "Neutral yaw trimming"
+    },
     "psasTrimmingParametersGroup": {
-        "message": "Trimming parameters"
+        "message": "Trimming engine parameters"
     },
     "psasTrimmingLowpassTime": {
         "message": "Stick LPF time"
