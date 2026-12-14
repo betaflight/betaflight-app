@@ -658,34 +658,78 @@
         </UiBox>
         <UiBox :title="$t('psasTrimmingAssistantSettings')" type="neutral">
             <div class="flex flex-col gap-2">
-                <span class="text-sm font-semibold" v-html="$t('psasTrimmingEnableGroup')"></span>
                 <div
-                    class="grid grid-cols-[repeat(3,minmax(4rem,4rem))] gap-x-3 gap-y-1 items-center justify-items-center min-w-0"
+                    class="grid grid-cols-[3rem_repeat(2,minmax(4rem,4rem))] gap-x-3 gap-y-1 items-center justify-items-center min-w-0"
                 >
                     <!-- Header -->
+                    <div></div>
+                    <div class="flex items-center justify-center gap-0.5 text-xs">
+                        <span v-html="$t('psasTrimmingEnabled')"></span>
+                        <HelpIcon :text="$t('psasTrimmingEnabledHelp')" />
+                    </div>
+                    <div class="flex items-center justify-center gap-0.5 text-xs">
+                        <span v-html="$t('psasTrimmingNeutral')"></span>
+                        <HelpIcon :text="$t('psasTrimmingNeutralHelp')" />
+                    </div>
                     <div class="font-bold text-white text-center py-0.5 px-1 bg-[#e24761] rounded text-xs w-full">
                         ROLL
-                    </div>
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#49c747] rounded text-xs w-full">
-                        PITCH
-                    </div>
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#477ac7] rounded text-xs w-full">
-                        YAW
                     </div>
                     <USwitch
                         v-model="psasTrimmingRollEnabled"
                         size="sm"
                         :aria-label="$t('psasTrimmingRollEnabledHelp')"
                     />
+                    <UInputNumber
+                        v-model="psasTrimmingRollNeutral"
+                        :aria-label="$t('psasTrimmingRollNeutralHelp')"
+                        :step="1"
+                        :min="-psasTrimmingLimit"
+                        :max="psasTrimmingLimit"
+                        :disabled="!psasTrimmingRollEnabled"
+                        :class="{ 'opacity-50': !psasTrimmingRollEnabled }"
+                        size="xs"
+                        orientation="vertical"
+                        class="w-full"
+                    />
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#49c747] rounded text-xs w-full">
+                        PITCH
+                    </div>
                     <USwitch
                         v-model="psasTrimmingPitchEnabled"
                         size="sm"
                         :aria-label="$t('psasTrimmingPitchEnabledHelp')"
                     />
+                    <UInputNumber
+                        v-model="psasTrimmingPitchNeutral"
+                        :aria-label="$t('psasTrimmingPitchNeutralHelp')"
+                        :step="1"
+                        :min="-psasTrimmingLimit"
+                        :max="psasTrimmingLimit"
+                        :disabled="!psasTrimmingPitchEnabled"
+                        :class="{ 'opacity-50': !psasTrimmingPitchEnabled }"
+                        size="xs"
+                        orientation="vertical"
+                        class="w-full"
+                    />
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#477ac7] rounded text-xs w-full">
+                        YAW
+                    </div>
                     <USwitch
                         v-model="psasTrimmingYawEnabled"
                         size="sm"
                         :aria-label="$t('psasTrimmingYawEnabledHelp')"
+                    />
+                    <UInputNumber
+                        v-model="psasTrimmingYawNeutral"
+                        :aria-label="$t('sasTrimmingYawNeutralHelp')"
+                        :step="1"
+                        :min="-psasTrimmingLimit"
+                        :max="psasTrimmingLimit"
+                        :disabled="!psasTrimmingYawEnabled"
+                        :class="{ 'opacity-50': !psasTrimmingYawEnabled }"
+                        size="xs"
+                        orientation="vertical"
+                        class="w-full"
                     />
                 </div>
                 <span class="text-sm font-semibold" v-html="$t('psasTrimmingParametersGroup')"></span>
@@ -728,8 +772,9 @@
                 <SettingRow :label="$t('psasTrimmingLimit')" :help="$t('psasTrimmingLimitHelp')">
                     <UInputNumber
                         v-model="psasTrimmingLimit"
+                        @change="onPsasTrimmingLimitChange"
                         :step="1"
-                        :min="10"
+                        :min="1"
                         :max="80"
                         size="xs"
                         orientation="vertical"
@@ -1159,6 +1204,27 @@ const psasTrimmingYawEnabled = computed({
     },
 });
 
+const psasTrimmingRollNeutral = computed({
+    get: () => fcStore.psasConfig.psas_trim_neutral[0],
+    set: (val) => {
+        fcStore.psasConfig.psas_trim_neutral[0] = val;
+    },
+});
+
+const psasTrimmingPitchNeutral = computed({
+    get: () => fcStore.psasConfig.psas_trim_neutral[1],
+    set: (val) => {
+        fcStore.psasConfig.psas_trim_neutral[1] = val;
+    },
+});
+
+const psasTrimmingYawNeutral = computed({
+    get: () => fcStore.psasConfig.psas_trim_neutral[2],
+    set: (val) => {
+        fcStore.psasConfig.psas_trim_neutral[2] = val;
+    },
+});
+
 const psasTrimmingLowpassTime = computed({
     get: () => fcStore.psasConfig.psas_trim_lowpass_time,
     set: (val) => {
@@ -1186,6 +1252,26 @@ const psasTrimmingLimit = computed({
         fcStore.psasConfig.psas_trim_limit = val;
     },
 });
+
+function onPsasTrimmingLimitChange() {
+    if (psasTrimmingRollNeutral.value > psasTrimmingLimit.value) {
+        psasTrimmingRollNeutral.value = psasTrimmingLimit.value;
+    } else if (psasTrimmingRollNeutral.value < -psasTrimmingLimit.value) {
+        psasTrimmingRollNeutral.value = -psasTrimmingLimit.value;
+    }
+
+    if (psasTrimmingPitchNeutral.value > psasTrimmingLimit.value) {
+        psasTrimmingPitchNeutral.value = psasTrimmingLimit.value;
+    } else if (psasTrimmingPitchNeutral.value < -psasTrimmingLimit.value) {
+        psasTrimmingPitchNeutral.value = -psasTrimmingLimit.value;
+    }
+
+    if (psasTrimmingYawNeutral.value > psasTrimmingLimit.value) {
+        psasTrimmingYawNeutral.value = psasTrimmingLimit.value;
+    } else if (psasTrimmingYawNeutral.value < -psasTrimmingLimit.value) {
+        psasTrimmingYawNeutral.value = -psasTrimmingLimit.value;
+    }
+}
 
 const psasTrimmingTauReset = computed({
     get: () => fcStore.psasConfig.psas_trim_tau_reset,
