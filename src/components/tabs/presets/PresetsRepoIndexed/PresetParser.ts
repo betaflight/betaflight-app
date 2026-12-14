@@ -22,6 +22,7 @@
 import type { Preset, PresetOption } from "../../../../stores/presets";
 import type { BatchCommand } from "../../../../composables/useMspCliSession";
 
+// Not read from index.json: an index from an older indexer has no such key.
 const SKIP_IF_MISSING_BEGIN = "skip_if_missing begin";
 const SKIP_IF_MISSING_END = "skip_if_missing end";
 
@@ -397,7 +398,7 @@ export default class PresetParser {
                 return { command };
             }
             if (marker === "end") {
-                openBlocks--;
+                openBlocks = Math.max(0, openBlocks - 1);
                 return { command };
             }
 

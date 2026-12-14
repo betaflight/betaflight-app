@@ -119,6 +119,10 @@ function parseErrors(lines: readonly string[]): string[] {
     return lines.filter((line) => line.startsWith(ERROR_PREFIX));
 }
 
+function toBatchCommand(entry: string | BatchCommand): BatchCommand {
+    return typeof entry === "string" ? { command: entry } : entry;
+}
+
 function settingName(setCommand: string): string | null {
     return /^set\s+([^\s=]+)/i.exec(setCommand.trim())?.[1].toLowerCase() ?? null;
 }
@@ -298,8 +302,7 @@ export function useMspCliSession(): MspCliSession {
 
         try {
             for (const entry of commands) {
-                const { command: rawLine, skipIfMissing = false } =
-                    typeof entry === "string" ? { command: entry } : entry;
+                const { command: rawLine, skipIfMissing = false } = toBatchCommand(entry);
 
                 if (cancelRequested) {
                     break;

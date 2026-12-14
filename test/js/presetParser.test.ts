@@ -321,6 +321,17 @@ set d = 4`);
         expect(second).toEqual([{ command: "set y = 1" }]);
     });
 
+    it("ignores an END with no open block", () => {
+        const marked = PresetParser.markSkipIfMissingBlocks([
+            "#$ SKIP_IF_MISSING END",
+            "#$ SKIP_IF_MISSING BEGIN",
+            "set x = 1",
+            "#$ SKIP_IF_MISSING END",
+        ]);
+
+        expect(marked[2]).toEqual({ command: "set x = 1", skipIfMissing: true });
+    });
+
     it("does not take other directives or comments for markers", () => {
         expect(
             PresetParser.markSkipIfMissingBlocks([
