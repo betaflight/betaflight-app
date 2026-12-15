@@ -472,6 +472,16 @@ const DEBUG_MODE_CURVES: Record<string, DebugFieldCurves | ApiGatedCurves> = {
         6: [0, 1000], // GPS R pos
         7: [0, 1000], // GPS R vel
     },
+    PSAS: gatedByApi149({
+        0: [0, 200], // Main speed curve
+        1: [0, 200], // Stick speed curve
+        2: [-2, 2], // Lift coefficient
+        3: [-5, 5], // Accel Z required
+        4: [-5, 5], // Accel Z delta
+        5: [-100, 100], // Accel Z P
+        6: [-1, 1], // Lift coeff delta
+        7: [0, 1], // AoA limiter is on
+    }),
 };
 
 /**
@@ -940,6 +950,7 @@ export class GraphConfig {
             [() => fieldName.startsWith("GPS_velned["), fixed(-25, 25)],
             [() => fieldName === "gpsTrajectoryTiltAngle", fixed(-90, 90)],
             [() => fieldName === "pitot[1]", fixed(0, 1000)],
+            [() => fieldName.startsWith("PSAS_") || fieldName.startsWith("psasSum["), fixed(-100, 100)],
         ];
 
         try {
