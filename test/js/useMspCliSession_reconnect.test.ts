@@ -204,6 +204,7 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
     // not reboot: the save is a failure, and the reboot window closes with no reconnect.
     it("reports a refused save, and closes the reboot window with no reconnect", async () => {
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        prepareRebootReconnect.mockReturnValueOnce(5);
         vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
             cb?.(["###ERROR IN save: PLEASE FIX ERRORS THEN 'SAVE'"], null);
         });
@@ -214,6 +215,7 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         expect(String(result.error)).toContain("PLEASE FIX ERRORS");
         expect(prepareRebootReconnect).toHaveBeenCalledTimes(1);
         expect(cancelRebootReconnect).toHaveBeenCalledTimes(1);
+        expect(cancelRebootReconnect).toHaveBeenCalledWith(5);
         expect(scheduleRebootReconnect).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });

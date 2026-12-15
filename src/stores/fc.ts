@@ -120,6 +120,7 @@ const INITIAL_CONFIG: FcState["config"] = {
     armingDisableFlags: 0,
     armingDisabled: false,
     runawayTakeoffPreventionDisabled: false,
+    armingStateUnconfirmed: false,
     boardIdentifier: "",
     boardVersion: 0,
     targetCapabilities: 0,

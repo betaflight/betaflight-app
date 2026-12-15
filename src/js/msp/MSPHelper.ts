@@ -790,36 +790,20 @@ class MspHelper {
         this.applyArmingState({ armingDisabled: false, runawayTakeoffPreventionDisabled: true }, onCompleteCallback);
     }
 
-    // Sends MSP_SET_ARMING_DISABLED only when the FC is not already in `target`.
+    // Sends MSP_SET_ARMING_DISABLED, but not when the FC is known to be in `target` already.
     private applyArmingState(target: ArmingState, onCompleteCallback?: ArmingCallback) {
         const fcStore = useFlightControllerStore();
-        if (
+        const storeMatchesTarget = () =>
             fcStore.config.armingDisabled === target.armingDisabled &&
-            fcStore.config.runawayTakeoffPreventionDisabled === target.runawayTakeoffPreventionDisabled
-        ) {
+            fcStore.config.runawayTakeoffPreventionDisabled === target.runawayTakeoffPreventionDisabled;
+        if (storeMatchesTarget() && !fcStore.config.armingStateUnconfirmed) {
             onCompleteCallback?.();
             return;
         }
 
         // crunch reads the request from the store, so the store gets the target before the send.
-        const previous: ArmingState = {
-            armingDisabled: fcStore.config.armingDisabled,
-            runawayTakeoffPreventionDisabled: fcStore.config.runawayTakeoffPreventionDisabled,
-        };
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
-
-        // The FC did not acknowledge the target. Put back the previous state, so that the next
-        // call sends the request again. A later call that changed the store keeps its value.
-        const restorePrevious = () => {
-            if (
-                fcStore.config.armingDisabled === target.armingDisabled &&
-                fcStore.config.runawayTakeoffPreventionDisabled === target.runawayTakeoffPreventionDisabled
-            ) {
-                fcStore.config.armingDisabled = previous.armingDisabled;
-                fcStore.config.runawayTakeoffPreventionDisabled = previous.runawayTakeoffPreventionDisabled;
-            }
-        };
 
         const applied = () => {
             if (target.armingDisabled) {
@@ -850,15 +834,26 @@ class MspHelper {
         // notifyTimeout is off: one lost request does not drop the link.
         MSP.promise(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), {
             notifyTimeout: false,
-        }).then(applied, (error: unknown) => {
-            restorePrevious();
-            if (isMspCancelled(error)) {
-                onCompleteCallback?.(error.reason);
-                return;
-            }
-            console.warn("MSP_SET_ARMING_DISABLED failed:", error);
-            onCompleteCallback?.();
-        });
+        }).then(
+            () => {
+                // An older request that completes late must not clear the failure of a newer one.
+                if (storeMatchesTarget()) {
+                    fcStore.config.armingStateUnconfirmed = false;
+                }
+                applied();
+            },
+            (error: unknown) => {
+                // The FC can have applied the request and only the reply is lost. Thus the store
+                // keeps the target, but the next call sends its request again.
+                fcStore.config.armingStateUnconfirmed = true;
+                if (isMspCancelled(error)) {
+                    onCompleteCallback?.(error.reason);
+                    return;
+                }
+                console.warn("MSP_SET_ARMING_DISABLED failed:", error);
+                onCompleteCallback?.();
+            },
+        );
     }
 
     loadSerialConfig(callback?: () => void) {

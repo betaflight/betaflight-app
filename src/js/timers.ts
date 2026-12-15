@@ -164,6 +164,11 @@ export function removeTimeout(name: string): boolean {
     return true;
 }
 
+/** @returns true when a timeout of that name is registered and did not fire yet */
+export function hasTimeout(name: string): boolean {
+    return timeouts.some((entry) => entry.name === name);
+}
+
 /** @returns how many timeouts were stopped */
 export function killAllTimeouts(): number {
     for (const entry of timeouts) {

@@ -221,20 +221,20 @@ describe("loopback mock FC", () => {
 
     it("starts a connect made during the close of a rejected link only after the close", async () => {
         const fc = loopback();
-        const releaseClose = fc.holdClose();
-        fc.overrides.set(MSPCodes.MSP_API_VERSION, () => []);
-        connectDisconnect();
-        await vi.waitFor(() => expect(getConnectionState().state).toBe(State.FAILED));
-        await vi.waitFor(() => expect(fc.closing).toBe(true));
-
-        // Record the link events from here on.
         const events: string[] = [];
         const onConnect = () => events.push("connect");
         const onDisconnect = () => events.push("disconnect");
-        fc.addEventListener("connect", onConnect);
-        fc.addEventListener("disconnect", onDisconnect);
-
+        const releaseClose = fc.holdClose();
         try {
+            fc.overrides.set(MSPCodes.MSP_API_VERSION, () => []);
+            connectDisconnect();
+            await vi.waitFor(() => expect(getConnectionState().state).toBe(State.FAILED));
+            await vi.waitFor(() => expect(fc.closing).toBe(true));
+
+            // Record the link events from here on.
+            fc.addEventListener("connect", onConnect);
+            fc.addEventListener("disconnect", onDisconnect);
+
             // The close is pending. Connect again at once.
             fc.overrides.clear();
             connectDisconnect();
@@ -252,6 +252,8 @@ describe("loopback mock FC", () => {
             expect(getConnectionState().state).toBe(State.CONNECTED);
             expect(serial.connected).toBe(true);
         } finally {
+            // A failed step must not leave the close held for the next test.
+            releaseClose();
             fc.removeEventListener("connect", onConnect);
             fc.removeEventListener("disconnect", onDisconnect);
         }

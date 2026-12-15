@@ -236,7 +236,7 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     // EEPROM and does not reboot, so close the reboot window and start no reconnect.
     const refusal = findCliError(response);
     if (refusal) {
-        cancelRebootReconnect();
+        cancelRebootReconnect(rebootToken);
         const error = new Error(refusal);
         console.error("The FC refused the save:", error);
         return { ok: false, error };

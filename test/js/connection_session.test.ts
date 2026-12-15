@@ -45,12 +45,27 @@ const {
     mspHelperInstance,
 } = vi.hoisted(() => {
     const serialHandlers: Record<string, (event: { detail: unknown }) => void> = {};
+    // The names of the timeouts that are set, with their count.
+    const armedTimeouts = new Map<string, number>();
     return {
-        // The timer registry: the session's watchdogs never fire on their own here.
+        // The timer registry: the session's watchdogs never fire on their own here. It records
+        // which timeouts are set, so hasTimeout gives the same result as the real registry.
         timers: {
-            addTimeout: vi.fn(),
-            removeTimeout: vi.fn(),
-            killAllTimeouts: vi.fn(),
+            armedTimeouts,
+            addTimeout: vi.fn((name: string, _code: () => void, _timeout: number) => {
+                armedTimeouts.set(name, (armedTimeouts.get(name) ?? 0) + 1);
+            }),
+            removeTimeout: vi.fn((name: string) => {
+                const count = armedTimeouts.get(name) ?? 0;
+                if (count > 1) {
+                    armedTimeouts.set(name, count - 1);
+                } else {
+                    armedTimeouts.delete(name);
+                }
+                return count > 0;
+            }),
+            hasTimeout: vi.fn((name: string) => armedTimeouts.has(name)),
+            killAllTimeouts: vi.fn(() => armedTimeouts.clear()),
             killAllIntervals: vi.fn(),
         },
         // One shared object, so what serial_backend writes is what the test reads back.
@@ -181,7 +196,8 @@ vi.mock("../../src/stores/connection", () => ({
 
 vi.mock("../../src/js/data_storage", () => ({
     __esModule: true,
-    API_VERSION_ACCEPTED: "1.46.0",
+    API_VERSION_ACCEPTED: "1.44.0",
+    API_VERSION_1_44: "1.44.0",
     API_VERSION_1_45: "1.45.0",
     API_VERSION_1_46: "1.46.0",
     API_VERSION_1_47: "1.47.0",
@@ -210,7 +226,7 @@ vi.mock("../../src/js/VirtualFC", () => ({
     default: { setVirtualConfig: vi.fn() },
 }));
 vi.mock("../../src/js/BuildApi", () => ({ __esModule: true, default: vi.fn() }));
-vi.mock("../../src/js/bit", () => ({ __esModule: true, bit_check: () => false }));
+vi.mock("../../src/js/bit", () => ({ __esModule: true, bit_check: vi.fn(() => false) }));
 vi.mock("../../src/js/sensor_helpers", () => ({ __esModule: true, have_sensor: () => false }));
 vi.mock("../../src/js/utils/updateTabList", () => ({ __esModule: true, updateTabList: vi.fn() }));
 vi.mock("../../src/js/utils/applyExpertMode", () => ({ __esModule: true, applyExpertMode: vi.fn() }));
@@ -239,6 +255,7 @@ import { useFlightControllerStore } from "../../src/stores/fc";
 import { EventBus } from "../../src/components/eventBus";
 import { State } from "../../src/js/connection_state";
 import { registerLeaseLink } from "../../src/js/connection_manager";
+import { bit_check } from "../../src/js/bit";
 
 // As in the real store: connectLock is read-only and reads the connection manager.
 Object.defineProperty(connectionStore, "connectLock", {
@@ -256,6 +273,8 @@ import { getConnectionManager, getConnectionState } from "../../src/stores/conne
 // down so the next test starts clean.
 function resetMocks() {
     vi.clearAllMocks();
+    timers.armedTimeouts.clear();
+    vi.mocked(bit_check).mockReturnValue(false);
     // A fresh Pinia for every test, whether or not its describe block installs one: it also makes
     // a new connection state and manager, so no case inherits a reboot phase or a lease.
     setActivePinia(createPinia());
@@ -1275,7 +1294,127 @@ describe("connection_session reboot target — recorded when the reboot starts",
             ).length;
         }
 
+        // The dialog store is a mock. Make open and close set the active dialog, so that a test
+        // can read which dialog shows at the end.
+        function trackActiveDialog() {
+            dialogStore.open.mockImplementation((type: string) => {
+                dialogStore.activeDialog = { type };
+            });
+            dialogStore.close.mockImplementation(() => {
+                dialogStore.activeDialog = null;
+            });
+            return () => {
+                dialogStore.open.mockReset();
+                dialogStore.close.mockReset();
+            };
+        }
+
+        // Drive the MSP handshake of the open retry to the custom-defaults prompt (API 1.45, a
+        // board with custom defaults in the DEFAULTS_BARE state).
+        // @returns the callbacks of the prompt
+        function openCustomDefaultsPrompt() {
+            const fcStore = useFlightControllerStore();
+            const reply = (code: keyof typeof MSPCodes) => {
+                const call = vi
+                    .mocked(MSP.send_message)
+                    .mock.calls.filter((c) => c[0] === MSPCodes[code])
+                    .at(-1);
+                expect(call).toBeDefined();
+                (call![3] as () => void)();
+            };
+            vi.mocked(bit_check).mockReturnValue(true);
+            fcStore.config.apiVersion = "1.45.0";
+            reply("MSP_API_VERSION");
+            fcStore.config.flightControllerIdentifier = "BTFL";
+            reply("MSP_FC_VARIANT");
+            reply("MSP_FC_VERSION");
+            reply("MSP_BUILD_INFO");
+            fcStore.config.configurationState = fcStore.CONFIGURATION_STATES.DEFAULTS_BARE;
+            reply("MSP_BOARD_INFO");
+            const prompt = dialogStore.open.mock.calls.find((c) => c[0] === "YesNoDialog");
+            expect(prompt).toBeDefined();
+            return prompt![2] as { yes: () => void; no: () => void };
+        }
+
         afterEach(() => serial.connect.mockReset());
+
+        // The custom-defaults prompt stops the handshake timeout and waits for the user. The
+        // prompt cannot be dismissed, so the window must not drop the link while it waits.
+        it("keeps the link and the prompt while the custom-defaults prompt waits past the grace", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+                openCustomDefaultsPrompt();
+                dialogStore.close.mockClear();
+
+                vi.advanceTimersByTime(30000);
+
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+                expect(getConnectionState().linkOpen).toBe(true);
+                expect(serial.disconnect).not.toHaveBeenCalled();
+                expect(dialogStore.close).not.toHaveBeenCalled();
+                expect(failureDialogs()).toBe(0);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        // "No" after the grace starts the handshake timeout again. The handshake gets its stall
+        // slice from that time, so the next tick does not drop it.
+        it("completes the handshake when the user answers No after the grace", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                const prompt = openCustomDefaultsPrompt();
+                vi.advanceTimersByTime(30000);
+                const slices = timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").length;
+
+                prompt.no();
+                expect(timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting")).toHaveLength(slices + 1);
+                vi.advanceTimersByTime(2000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+                expect(getConnectionState().linkOpen).toBe(true);
+
+                // The handshake completes in its stall slice.
+                useConnectionStore().connectionValid = true;
+                getConnectionState().setPhase(State.CONNECTED);
+                vi.advanceTimersByTime(1000);
+
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(getConnectionState().state).toBe(State.CONNECTED);
+                expect(getConnectionState().linkOpen).toBe(true);
+                expect(failureDialogs()).toBe(0);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        // "Yes" resets the FC to its custom defaults and disconnects, as before.
+        it("disconnects when the user answers Yes after the grace", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                const prompt = openCustomDefaultsPrompt();
+                vi.advanceTimersByTime(30000);
+
+                prompt.yes();
+                expect(MSP.send_message).toHaveBeenCalledWith(MSPCodes.MSP_RESET_CONF, [0], false);
+                const disconnectTimeout = timers.addTimeout.mock.calls.filter((c) => c[0] === "disconnect").at(-1);
+                expect(disconnectTimeout).toBeDefined();
+                (disconnectTimeout![1] as () => void)();
+                mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.();
+
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(getConnectionState().linkOpen).toBe(false);
+                expect(serial.disconnect).toHaveBeenCalled();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
 
         it("reports the failure when no reboot dialog shows it (Presets tab)", () => {
             vi.useFakeTimers();
@@ -1366,11 +1505,73 @@ describe("connection_session reboot target — recorded when the reboot starts",
                 vi.advanceTimersByTime(1500);
                 expect(getConnectionState().isRebootWindowOpen).toBe(false);
                 expect(getConnectionState().linkOpen).toBe(false);
+
+                // The close of the link reaches onClosed. The notice shows after that.
+                serialHandlers.disconnect({ detail: true });
                 expect(failureDialogs()).toBe(1);
 
                 vi.advanceTimersByTime(30000);
                 expect(failureDialogs()).toBe(1);
             } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        // onClosed closes the active dialog. The notice of a window that ends with a close must
+        // show after the close, or onClosed closes it at once.
+        it("shows the failure notice after the close of a dropped handshake", () => {
+            vi.useFakeTimers();
+            const untrack = trackActiveDialog();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+
+                // The grace ends: the tick drops the link and starts its close.
+                vi.advanceTimersByTime(1500);
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(serial.disconnect).toHaveBeenCalled();
+
+                serialHandlers.disconnect({ detail: true });
+
+                expect(failureDialogs()).toBe(1);
+                expect(dialogStore.activeDialog).toEqual({ type: "InformationDialog" });
+            } finally {
+                untrack();
+                vi.useRealTimers();
+            }
+        });
+
+        // A BLE link kept through the reboot is not closed by the drop. The close at the end of
+        // the window does not reach onClosed (its listener is removed), so the notice shows at once.
+        it("shows the failure notice at once when the window ends on a kept BLE link", () => {
+            vi.useFakeTimers();
+            const untrack = trackActiveDialog();
+            try {
+                useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+                useDevicesStore().autoConnect = true;
+                useNavigationStore().activeTab = "presets";
+                establishConnection();
+                serial.connected = true;
+                reinitializeConnection();
+                // Each retry handshakes on the kept link and gets no answer.
+                serial.connect.mockImplementation(() => {
+                    setTimeout(() => serialHandlers.connect?.({ detail: true }), 0);
+                });
+                serial.disconnect.mockClear();
+
+                vi.advanceTimersByTime(22000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+                expect(failureDialogs()).toBe(0);
+
+                // The grace ends: the window ends, and the kept link closes.
+                vi.advanceTimersByTime(2000);
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(serial.disconnect).toHaveBeenCalledTimes(1);
+                expect(failureDialogs()).toBe(1);
+                expect(dialogStore.activeDialog).toEqual({ type: "InformationDialog" });
+            } finally {
+                untrack();
                 vi.useRealTimers();
             }
         });
@@ -1622,10 +1823,10 @@ describe("connection_session reboot target — recorded when the reboot starts",
         useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
         establishConnection();
         useConnectionStore().connectionValid = true;
-        prepareRebootReconnect();
+        const token = prepareRebootReconnect();
         expect(getConnectionState().isRebootWindowOpen).toBe(true);
 
-        cancelRebootReconnect();
+        cancelRebootReconnect(token);
 
         expect(getConnectionState().isRebootWindowOpen).toBe(false);
         expect(getConnectionState().state).toBe(State.CONNECTED);
