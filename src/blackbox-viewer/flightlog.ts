@@ -88,6 +88,7 @@ export interface DisabledFields {
     GYROUNFILT?: boolean;
     SERVO?: boolean;
     PITOT?: boolean;
+    PSAS?: boolean;
 }
 
 /** The parser's stats, plus the merged `field` ranges getStats() adds. */
@@ -109,6 +110,7 @@ interface ComputedFieldContext {
     gpsCoord: (number | undefined)[] | false;
     gpsVelNED: (number | undefined)[] | false;
     axisPID: (number | undefined)[][] | false;
+    psasData: (number | undefined)[][] | false;
     numSatIndex: number | undefined;
     flightModeFlagsIndex: number | undefined;
     sysConfig: SysConfig;
@@ -524,7 +526,7 @@ export class FlightLog {
     declare getCurrentLogRowsCount: () => number;
 
     constructor(logData: Uint8Array) {
-        const ADDITIONAL_COMPUTED_FIELD_COUNT = 21; /** attitude + PID_SUM + PID_ERROR + RCCOMMAND_SCALED + GPS coord, distance, azimuth, trajectory tilt angle **/
+        const ADDITIONAL_COMPUTED_FIELD_COUNT = 24; /** attitude + PID_SUM + PID_ERROR + RCCOMMAND_SCALED + GPS coord, distance, azimuth, trajectory tilt angle, PSAS Sum **/
         let logIndex = 0;
         const logIndexes = new FlightLogIndex(logData);
         const parser = new FlightLogParser(logData);
@@ -805,6 +807,26 @@ export class FlightLog {
                 }
                 if (fieldNames.includes("GPS_velned[0]")) {
                     fieldNames.push("gpsTrajectoryTiltAngle");
+                }
+            }
+            if (!disabled.PSAS) {
+                if (
+                    fieldNames.includes("PSAS_roll[0]") ||
+                    fieldNames.includes("PSAS_roll[1]") ||
+                    fieldNames.includes("PSAS_roll[2]") ||
+                    fieldNames.includes("PSAS_pitch[0]") ||
+                    fieldNames.includes("PSAS_pitch[1]") ||
+                    fieldNames.includes("PSAS_pitch[2]") ||
+                    fieldNames.includes("PSAS_pitch[3]") ||
+                    fieldNames.includes("PSAS_pitch[4]") ||
+                    fieldNames.includes("PSAS_pitch[5]") ||
+                    fieldNames.includes("PSAS_yaw[0]") ||
+                    fieldNames.includes("PSAS_yaw[1]") ||
+                    fieldNames.includes("PSAS_yaw[2]") ||
+                    fieldNames.includes("PSAS_yaw[3]") ||
+                    fieldNames.includes("PSAS_yaw[4]")
+                ) {
+                    fieldNames.push("psasSum[0]", "psasSum[1]", "psasSum[2]");
                 }
             }
         };
@@ -1403,6 +1425,44 @@ export class FlightLog {
         };
 
         /**
+         * Compute sum of PSAS channels components.
+         * Writes 3 field to destFrame at fieldIndex.
+         * Returns updated fieldIndex.
+         */
+        const computePsasSums = (
+            srcFrame: LogFrame,
+            destFrame: LogFrame,
+            fieldIndex: number,
+            psasData: (number | undefined)[][],
+        ): number => {
+            let psasRollSum = 0;
+            for (const rollDataIndex of psasData[AXIS.ROLL]) {
+                if (rollDataIndex !== undefined) {
+                    psasRollSum += fieldNumber(srcFrame, rollDataIndex);
+                }
+            }
+            destFrame[fieldIndex++] = psasRollSum;
+
+            let psasPitchSum = 0;
+            for (const pitchDataIndex of psasData[AXIS.PITCH]) {
+                if (pitchDataIndex !== undefined) {
+                    psasPitchSum += fieldNumber(srcFrame, pitchDataIndex);
+                }
+            }
+            destFrame[fieldIndex++] = psasPitchSum;
+
+            let psasYawSum = 0;
+            for (const yawDataIndex of psasData[AXIS.YAW]) {
+                if (yawDataIndex !== undefined) {
+                    psasYawSum += fieldNumber(srcFrame, yawDataIndex);
+                }
+            }
+            destFrame[fieldIndex++] = psasYawSum;
+
+            return fieldIndex;
+        };
+
+        /**
          * Resolve field indices from fieldNameToIndex for computed field injection.
          * Sets arrays to false when the primary field is absent.
          */
@@ -1472,6 +1532,24 @@ export class FlightLog {
                     fieldNameToIndex["axisS[2]"],
                 ],
             ];
+            let psasData: ComputedFieldContext["psasData"] = [
+                [fieldNameToIndex["PSAS_roll[0]"], fieldNameToIndex["PSAS_roll[1]"], fieldNameToIndex["PSAS_roll[2]"]],
+                [
+                    fieldNameToIndex["PSAS_pitch[0]"],
+                    fieldNameToIndex["PSAS_pitch[1]"],
+                    fieldNameToIndex["PSAS_pitch[2]"],
+                    fieldNameToIndex["PSAS_pitch[3]"],
+                    fieldNameToIndex["PSAS_pitch[4]"],
+                    fieldNameToIndex["PSAS_pitch[5]"],
+                ],
+                [
+                    fieldNameToIndex["PSAS_yaw[0]"],
+                    fieldNameToIndex["PSAS_yaw[1]"],
+                    fieldNameToIndex["PSAS_yaw[2]"],
+                    fieldNameToIndex["PSAS_yaw[3]"],
+                    fieldNameToIndex["PSAS_yaw[4]"],
+                ],
+            ];
 
             if (!magADC[0]) {
                 magADC = false;
@@ -1500,6 +1578,9 @@ export class FlightLog {
             if (!gpsVelNED[0]) {
                 gpsVelNED = false;
             }
+            if (!psasData[0][0]) {
+                psasData = false;
+            }
 
             return {
                 gyroADC,
@@ -1511,6 +1592,7 @@ export class FlightLog {
                 gpsCoord,
                 gpsVelNED,
                 axisPID,
+                psasData,
                 numSatIndex: fieldNameToIndex["GPS_numSat"],
                 flightModeFlagsIndex: fieldNameToIndex["flightModeFlags"],
                 sysConfig: this.getSysConfig(),
@@ -1569,6 +1651,10 @@ export class FlightLog {
 
             if (ctx.gpsVelNED) {
                 fieldIndex = computeTrajectoryTilt(srcFrame, destFrame, fieldIndex, ctx.gpsVelNED);
+            }
+
+            if (ctx.psasData) {
+                fieldIndex = computePsasSums(srcFrame, destFrame, fieldIndex, ctx.psasData || []);
             }
 
             destFrame.splice(fieldIndex);
@@ -2120,6 +2206,10 @@ export class FlightLog {
 
         if (firmwareGreaterOrEqual(this.getSysConfig(), "2026.12.0")) {
             disabledFieldsFlags.PITOT = (disabledFields & (1 << 16)) !== 0;
+        }
+
+        if (firmwareGreaterOrEqual(this.getSysConfig(), "2027.6.0")) {
+            disabledFieldsFlags.PSAS = (disabledFields & (1 << 17)) !== 0;
         }
 
         return disabledFieldsFlags;
