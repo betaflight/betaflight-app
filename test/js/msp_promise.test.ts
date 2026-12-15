@@ -289,6 +289,50 @@ describe("MSP promise semantics", () => {
             expect(MSP.callbacks).toHaveLength(0);
         });
 
+        it("keeps the call order on the wire for A, B, A with the same code, and settles each request on its own reply", async () => {
+            const settled: string[] = [];
+            const track = (name: string, promise: Promise<unknown>) =>
+                promise.then((result) => {
+                    settled.push(name);
+                    return result as { data: DataView };
+                });
+            const sentPayload = (call: number) => {
+                const bytes = new Uint8Array(serialSendSpy.mock.calls[call][0] as ArrayBuffer);
+                return bytes[5];
+            };
+
+            const firstA = track("A1", MSP.promise(EEPROM_WRITE_CODE, [1]));
+            const secondB = track("B", MSP.promise(EEPROM_WRITE_CODE, [2]));
+            const thirdA = track("A2", MSP.promise(EEPROM_WRITE_CODE, [1]));
+
+            // Only the first request goes on the wire. B and the second A wait in call order.
+            expect(serialSendSpy).toHaveBeenCalledTimes(1);
+            expect(MSP.parked.get(EEPROM_WRITE_CODE)).toHaveLength(2);
+
+            readFrame(v1ResponseFrame(EEPROM_WRITE_CODE, [1]));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(settled).toEqual(["A1"]);
+            expect(serialSendSpy).toHaveBeenCalledTimes(2);
+            expect(sentPayload(1)).toBe(2);
+
+            readFrame(v1ResponseFrame(EEPROM_WRITE_CODE, [2]));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(settled).toEqual(["A1", "B"]);
+            expect(serialSendSpy).toHaveBeenCalledTimes(3);
+            expect(sentPayload(2)).toBe(1);
+
+            readFrame(v1ResponseFrame(EEPROM_WRITE_CODE, [3]));
+            await vi.advanceTimersByTimeAsync(0);
+            expect(settled).toEqual(["A1", "B", "A2"]);
+
+            expect((await firstA).data.getUint8(0)).toBe(1);
+            expect((await secondB).data.getUint8(0)).toBe(2);
+            expect((await thirdA).data.getUint8(0)).toBe(3);
+            expect(serialSendSpy).toHaveBeenCalledTimes(3);
+            expect(MSP.parked.size).toBe(0);
+            expect(MSP.callbacks).toHaveLength(0);
+        });
+
         it("releases a parked request on timeout exhaustion of the in-flight one, and the released request then times out on its own", async () => {
             const firstRejection = expect(MSP.promise(EEPROM_WRITE_CODE, [1])).rejects.toBeInstanceOf(MspTimeoutError);
             const secondRejection = expect(MSP.promise(EEPROM_WRITE_CODE, [2])).rejects.toBeInstanceOf(MspTimeoutError);

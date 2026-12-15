@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import semver from "semver";
 import MspHelper from "../../../src/js/msp/MSPHelper";
 import MSPCodes, { MSP2TextType } from "../../../src/js/msp/MSPCodes";
@@ -602,6 +602,86 @@ describe("MspHelper", () => {
             await flush();
 
             expect(promise).toHaveBeenCalledTimes(3);
+        });
+
+        describe("on the real MSP queue", () => {
+            const code = MSPCodes.MSP_SET_ARMING_DISABLED;
+            let send: MockInstance<typeof serial.send>;
+
+            beforeEach(() => {
+                vi.useFakeTimers();
+                vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+                send = vi.spyOn(serial, "send").mockImplementation(async () => ({ bytesSent: 0 }));
+                MSP.callbacks = [];
+                MSP.parked.clear();
+                MSP.state = MSP.decoder_states.IDLE;
+                MSP.listeners = [];
+                MSP.listen(mspHelper.process_data.bind(mspHelper));
+            });
+
+            afterEach(() => {
+                MSP.callbacks_cleanup();
+                MSP.listeners = [];
+                vi.useRealTimers();
+            });
+
+            // The arming-disabled byte of each request on the wire, in send order.
+            function wireArmingDisabled() {
+                return send.mock.calls.map((call) => new Uint8Array(call[0] as ArrayBuffer)[5]);
+            }
+
+            function reply() {
+                const checksum = 0 ^ code;
+                MSP.read({ data: new Uint8Array([0x24, 0x4d, 0x3e, 0, code, checksum]).buffer });
+                return vi.advanceTimersByTimeAsync(0);
+            }
+
+            it("sends disable, enable, disable in call order when the calls come before any reply", async () => {
+                mspHelper.disableArming();
+                mspHelper.enableArmingForMotorTest();
+                mspHelper.disableArming();
+                // One request at a time is on the wire.
+                expect(send).toHaveBeenCalledTimes(1);
+
+                await reply();
+                expect(send).toHaveBeenCalledTimes(2);
+                await reply();
+                expect(send).toHaveBeenCalledTimes(3);
+                await reply();
+
+                expect(wireArmingDisabled()).toEqual([1, 0, 1]);
+                expect(fcStore.config.armingDisabled).toBe(true);
+                expect(fcStore.config.armingStateUnconfirmed).toBe(false);
+
+                // The FC got the disable request last, so a later disable sends nothing.
+                mspHelper.disableArming();
+                expect(send).toHaveBeenCalledTimes(3);
+                expect(MSP.callbacks).toHaveLength(0);
+            });
+
+            it("sends the last disable after the enable request fails, and a later disable then sends nothing", async () => {
+                vi.spyOn(console, "warn").mockImplementation(() => {});
+                mspHelper.disableArming();
+                mspHelper.enableArmingForMotorTest();
+                mspHelper.disableArming();
+
+                await reply();
+                // The enable request gets no reply.
+                await vi.advanceTimersByTimeAsync(MSP.TIMEOUT * MSP.MAX_RETRIES);
+                expect(fcStore.config.armingStateUnconfirmed).toBe(true);
+                await reply();
+
+                const wire = wireArmingDisabled();
+                expect(wire[0]).toBe(1);
+                expect(wire.at(-1)).toBe(1);
+                expect(wire.slice(1, -1).every((value) => value === 0)).toBe(true);
+                expect(fcStore.config.armingDisabled).toBe(true);
+                expect(fcStore.config.armingStateUnconfirmed).toBe(false);
+
+                const sent = send.mock.calls.length;
+                mspHelper.disableArming();
+                expect(send).toHaveBeenCalledTimes(sent);
+            });
         });
 
         it("clears the unconfirmed state when the store is reset for a new connection", () => {

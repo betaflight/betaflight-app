@@ -1449,6 +1449,9 @@ describe("connection_session reboot target — recorded when the reboot starts",
                 vi.advanceTimersByTime(2000);
 
                 expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                // The notice shows when the close of the dropped link arrives.
+                expect(failureDialogs()).toBe(0);
+                serialHandlers.disconnect({ detail: true });
                 expect(failureDialogs()).toBe(1);
             } finally {
                 vi.useRealTimers();
@@ -1542,6 +1545,35 @@ describe("connection_session reboot target — recorded when the reboot starts",
             }
         });
 
+        // The stall watchdog starts the close, and the next tick ends the window before that close
+        // arrives. The notice must show after the close, as for a close that the tick starts.
+        it("shows the failure notice after the close that the stall watchdog started", () => {
+            vi.useFakeTimers();
+            const untrack = trackActiveDialog();
+            try {
+                rebootWithoutReconnect("presets", true);
+                // Past the 10 s deadline, inside the grace of one stall slice.
+                vi.advanceTimersByTime(12000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+
+                serial.disconnect.mockClear();
+                const stall = timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").at(-1);
+                (stall![1] as () => void)();
+                expect(serial.disconnect).toHaveBeenCalled();
+
+                vi.advanceTimersByTime(1000);
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+
+                serialHandlers.disconnect({ detail: true });
+
+                expect(failureDialogs()).toBe(1);
+                expect(dialogStore.activeDialog).toEqual({ type: "InformationDialog" });
+            } finally {
+                untrack();
+                vi.useRealTimers();
+            }
+        });
+
         // A BLE link kept through the reboot is not closed by the drop. The close at the end of
         // the window does not reach onClosed (its listener is removed), so the notice shows at once.
         it("shows the failure notice at once when the window ends on a kept BLE link", () => {
@@ -1597,6 +1629,8 @@ describe("connection_session reboot target — recorded when the reboot starts",
 
                 vi.advanceTimersByTime(1000);
                 expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                // The notice shows when the close of the dropped link arrives.
+                serialHandlers.disconnect({ detail: true });
                 expect(failureDialogs()).toBe(1);
             } finally {
                 vi.useRealTimers();
@@ -1847,6 +1881,38 @@ describe("connection_session reboot target — recorded when the reboot starts",
             scheduleRebootReconnect(token);
             expect(useConnectionStore().connectionValid).toBe(true);
 
+            vi.advanceTimersByTime(5000);
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            expect(useConnectionStore().connectionValid).toBe(true);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    // A first save did not reboot the FC, and its cycle runs. A second save opens a new window
+    // before the first tick of that cycle. The old cycle must not end the new window.
+    it("stops an older reboot cycle when a second CLI save opens a new window", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            useConnectionStore().connectionValid = true;
+            const firstToken = prepareRebootReconnect();
+            scheduleRebootReconnect(firstToken);
+
+            const secondToken = prepareRebootReconnect();
+            expect(secondToken).not.toBe(firstToken);
+
+            vi.advanceTimersByTime(5000);
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
+            expect(getConnectionState().rebootWindowId).toBe(secondToken);
+            expect(vi.getTimerCount()).toBe(0);
+
+            // The second save starts its own cycle, and that cycle ends the window.
+            scheduleRebootReconnect(secondToken);
+            expect(vi.getTimerCount()).toBe(1);
             vi.advanceTimersByTime(5000);
             expect(getConnectionState().isRebootWindowOpen).toBe(false);
             expect(useConnectionStore().connectionValid).toBe(true);
