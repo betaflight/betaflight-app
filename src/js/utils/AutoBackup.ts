@@ -21,7 +21,7 @@
 
 import { ref } from "vue";
 import Discovery from "../discovery";
-import FileSystem from "../FileSystem";
+import FileSystem, { type PickedFile } from "../FileSystem";
 import { generateFilename } from "./generate_filename";
 import { gui_log } from "../gui_log";
 import { i18n } from "../localization";
@@ -100,6 +100,7 @@ class AutoBackup {
     /** Told whether the backup succeeded, so the caller can go on to flash. */
     callback: ((result: boolean) => void) | null = null;
     lease: Lease | null = null;
+    file: PickedFile | null = null;
     // Store bound handler references to ensure proper removal
     boundReadSerialAdapter: SerialListener | null = null;
     boundHandleConnect: SerialListener | null = null;
@@ -199,24 +200,34 @@ class AutoBackup {
         void this.lease?.disconnect();
     }
 
-    async save(data: string) {
-        console.log("Saving backup");
+    // Chrome opens the save dialog only within a few seconds of the click, so the file is
+    // picked before the dump starts
+    async pickFile() {
         const prefix = "cli_backup";
         const suffix = "txt";
         const filename = generateFilename(prefix, suffix);
-        let result = false;
 
         try {
-            const file = await FileSystem.pickSaveFile(
+            return await FileSystem.pickSaveFile(
                 filename,
                 i18n.getMessage("fileSystemPickerFiles", { typeof: suffix.toUpperCase() }),
                 `.${suffix}`,
                 "auto-backup-file",
             );
+        } catch (error) {
+            console.error("Error picking the backup file:", error);
+            return null;
+        }
+    }
 
-            if (file) {
-                console.log("Saving config to:", file.name);
-                await FileSystem.writeFile(file, data);
+    async save(data: string) {
+        console.log("Saving backup");
+        let result = false;
+
+        try {
+            if (this.file) {
+                console.log("Saving config to:", this.file.name);
+                await FileSystem.writeFile(this.file, data);
                 result = true;
             }
         } catch (error) {
@@ -393,12 +404,13 @@ class AutoBackup {
     }
 
     /** @param lease - the backup runs under the flash lease and does not take its own */
-    execute(lease: Lease, callback: (result: boolean) => void) {
+    async execute(lease: Lease, callback: (result: boolean) => void) {
         // Reset state at the beginning of a new run
         this.resetBuffer();
         this.lease = lease;
         this.callback = callback;
         this.cleanupListeners();
+        this.file = null;
 
         const selection = useDevicesStore().selected;
         const baud = DEFAULT_BAUDS;
@@ -411,6 +423,11 @@ class AutoBackup {
                 this.callback(true);
             }
         } else if (selection?.type === "serial" && Discovery.isListedDevice(selection)) {
+            this.file = (await this.pickFile()) ?? null;
+            if (!this.file) {
+                this.callback?.(false);
+                return;
+            }
             this.boundHandleConnect = this.handleConnect.bind(this);
             serial.addEventListener("connect", this.boundHandleConnect, { once: true });
             // A refused connect (the flash lease ended) sends a "connect" event with false too.
