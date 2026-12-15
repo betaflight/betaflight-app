@@ -139,7 +139,11 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         return deps.buildApi.loadOptions(releaseStr);
     };
 
+    // Each selectFirmware call gets the next number. Only the latest call writes its results.
+    let latestRequestId = 0;
+
     const selectFirmware = async (release: string | FirmwareVersionOption | undefined) => {
+        const requestId = ++latestRequestId;
         // Extract release string from object if needed
         const releaseStr = typeof release === "string" ? release : release?.release;
 
@@ -179,9 +183,12 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         // The selection can change during each fetch below (another board, another version).
         // A result for a board or version that is no longer selected must not replace the
         // state of the selected one, so each fetch is followed by this check, and the state
-        // is written only after it.
+        // is written only after it. With A, then B, then A again, the board and version of the
+        // first A match again, so the check also requires that no later call started.
         const stillSelected = () =>
-            deps.selection.selectedBoard === target && deps.selection.selectedFirmwareVersion === releaseStr;
+            requestId === latestRequestId &&
+            deps.selection.selectedBoard === target &&
+            deps.selection.selectedFirmwareVersion === releaseStr;
 
         let fetched: Awaited<ReturnType<typeof fetchTarget>>;
         try {

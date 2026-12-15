@@ -1,21 +1,47 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { describe, expect, it, vi } from "vitest";
-import MSP from "../../src/js/msp";
-import { serial } from "../../src/js/serial";
+import MSP, { type MspFrame } from "../../src/js/msp";
+import { serial, type SerialProtocol } from "../../src/js/serial";
+
+/** A transport stub with only the members that MSP reads through the facade. */
+function stubTransport(shouldBypassCrc: SerialProtocol["shouldBypassCrc"]): SerialProtocol {
+    return { connected: true, shouldBypassCrc } as Partial<SerialProtocol> as SerialProtocol;
+}
 
 describe("MSP", () => {
     describe("encode_message_v1", () => {
         it("handles correctly any code and no data", () => {
             for (let code = 0; code < 256; code++) {
-                let encodedMessage = MSP.encode_message_v1(code, false);
+                const encodedMessage = MSP.encode_message_v1(code, false);
                 expect(new Uint8Array(encodedMessage)).toEqual(new Uint8Array([36, 77, 60, 0, code, code]));
             }
         });
         it("handles non-empty messages correctly", () => {
-            let [operationCode, inputDataLengthPadding] = crypto.getRandomValues(new Uint8Array(2));
+            const [operationCode, inputDataLengthPadding] = crypto.getRandomValues(new Uint8Array(2));
 
-            let inputData = crypto.getRandomValues(new Uint8Array(100 + (inputDataLengthPadding % 100)));
+            const inputData = crypto.getRandomValues(new Uint8Array(100 + (inputDataLengthPadding % 100)));
 
-            let encodedMessage = new Uint8Array(MSP.encode_message_v1(operationCode, inputData));
+            const encodedMessage = new Uint8Array(MSP.encode_message_v1(operationCode, inputData));
 
             // check that header is in place
             expect(encodedMessage.slice(0, 3)).toEqual(new Uint8Array([36, 77, 60]));
@@ -30,7 +56,7 @@ describe("MSP", () => {
             expect(encodedMessage.slice(5, -1)).toEqual(inputData);
 
             // and that the checksum is valid
-            let checksum = encodedMessage.slice(3, -1).reduce((acc, curr) => acc ^ curr);
+            const checksum = encodedMessage.slice(3, -1).reduce((acc, curr) => acc ^ curr);
             expect(encodedMessage[encodedMessage.length - 1]).toEqual(checksum);
         });
     });
@@ -53,19 +79,19 @@ describe("MSP", () => {
             for (const code of testCodes) {
                 const codeLowByte = code & 0xff;
                 const codeHighByte = (code >> 8) & 0xff;
-                let encodedMessage = MSP.encode_message_v2(code, false).slice(0, -1);
+                const encodedMessage = MSP.encode_message_v2(code, false).slice(0, -1);
                 expect(new Uint8Array(encodedMessage)).toEqual(
                     new Uint8Array([36, 88, 60, 0, codeLowByte, codeHighByte, 0, 0]),
                 );
             }
         });
         it("handles non-empty messages correctly", () => {
-            let [lengthLowByte, lengthHighByte] = crypto.getRandomValues(new Uint8Array(2));
+            const [lengthLowByte, lengthHighByte] = crypto.getRandomValues(new Uint8Array(2));
 
-            let inputData = crypto.getRandomValues(new Uint8Array(lengthLowByte + lengthHighByte * 256));
-            let [operationCodeLowByte, operationCodeHighByte] = crypto.getRandomValues(new Uint8Array(2));
+            const inputData = crypto.getRandomValues(new Uint8Array(lengthLowByte + lengthHighByte * 256));
+            const [operationCodeLowByte, operationCodeHighByte] = crypto.getRandomValues(new Uint8Array(2));
 
-            let encodedMessage = new Uint8Array(
+            const encodedMessage = new Uint8Array(
                 MSP.encode_message_v2(operationCodeLowByte + 256 * operationCodeHighByte, inputData),
             );
 
@@ -102,10 +128,10 @@ describe("MSP", () => {
         // notified listeners see plus the persistent outcomes (dataView, packet_error).
         it("accepts a corrupted 0xff checksum when the active protocol opts in", () => {
             const savedProtocol = serial._protocol;
-            let seenCrcError = null;
-            const listener = (msp) => (seenCrcError = msp.crcError);
+            let seenCrcError: boolean | null = null;
+            const listener = (frame: MspFrame) => (seenCrcError = frame.crcError);
             try {
-                serial._protocol = { connected: true, shouldBypassCrc: (expected) => expected === 0xff };
+                serial._protocol = stubTransport((expected) => expected === 0xff);
                 MSP.listen(listener);
                 primeMessage();
 
@@ -122,9 +148,9 @@ describe("MSP", () => {
 
         it("hands the protocol both the received and the computed checksum", () => {
             const savedProtocol = serial._protocol;
-            const shouldBypassCrc = vi.fn(() => false);
+            const shouldBypassCrc = vi.fn<SerialProtocol["shouldBypassCrc"]>(() => false);
             try {
-                serial._protocol = { connected: true, shouldBypassCrc };
+                serial._protocol = stubTransport(shouldBypassCrc);
                 primeMessage();
 
                 MSP._dispatch_message(0xff);
@@ -137,10 +163,10 @@ describe("MSP", () => {
 
         it("counts a CRC error when the transport declines the bypass", () => {
             const savedProtocol = serial._protocol;
-            let seenCrcError = null;
-            const listener = (msp) => (seenCrcError = msp.crcError);
+            let seenCrcError: boolean | null = null;
+            const listener = (frame: MspFrame) => (seenCrcError = frame.crcError);
             try {
-                serial._protocol = { connected: true, shouldBypassCrc: () => false };
+                serial._protocol = stubTransport(() => false);
                 MSP.listen(listener);
                 primeMessage();
 

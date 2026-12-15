@@ -801,8 +801,25 @@ class MspHelper {
             return;
         }
 
+        // crunch reads the request from the store, so the store gets the target before the send.
+        const previous: ArmingState = {
+            armingDisabled: fcStore.config.armingDisabled,
+            runawayTakeoffPreventionDisabled: fcStore.config.runawayTakeoffPreventionDisabled,
+        };
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
+
+        // The FC did not acknowledge the target. Put back the previous state, so that the next
+        // call sends the request again. A later call that changed the store keeps its value.
+        const restorePrevious = () => {
+            if (
+                fcStore.config.armingDisabled === target.armingDisabled &&
+                fcStore.config.runawayTakeoffPreventionDisabled === target.runawayTakeoffPreventionDisabled
+            ) {
+                fcStore.config.armingDisabled = previous.armingDisabled;
+                fcStore.config.runawayTakeoffPreventionDisabled = previous.runawayTakeoffPreventionDisabled;
+            }
+        };
 
         const applied = () => {
             if (target.armingDisabled) {
@@ -834,6 +851,7 @@ class MspHelper {
         MSP.promise(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), {
             notifyTimeout: false,
         }).then(applied, (error: unknown) => {
+            restorePrevious();
             if (isMspCancelled(error)) {
                 onCompleteCallback?.(error.reason);
                 return;

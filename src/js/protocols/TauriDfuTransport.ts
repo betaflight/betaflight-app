@@ -246,8 +246,10 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         // Copy the old map before the refresh replaces its contents.
         const previous = new Map(this.handles);
         this.handles.clear();
+        // Two devices can share a path. Keep the previous device for a path while it is still
+        // attached, also if the enumeration order changed. Otherwise use the first device.
         for (const port of currentPorts) {
-            if (!this.handles.has(port.path)) {
+            if (previous.get(port.path) === port.port.deviceName || !this.handles.has(port.path)) {
                 this.handles.set(port.path, port.port.deviceName);
             }
         }

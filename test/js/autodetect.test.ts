@@ -259,6 +259,18 @@ describe("AutoDetect operation lease", () => {
         expect(getConnectionManager().held.value).toBe(false);
     });
 
+    it("removes its disconnect listener when the open fails with no link to close", async () => {
+        serial.connect.mockResolvedValue(false);
+        // With no link, the close sends no close event, so the once listener stays registered.
+        serial.disconnect.mockImplementationOnce(async () => false);
+        serial.removeEventListener.mockClear();
+
+        await AutoDetect.verifyBoard(() => true);
+        await AutoDetect.cleanup();
+
+        expect(serial.removeEventListener).toHaveBeenCalledWith("disconnect", AutoDetect.boundHandleDisconnect);
+    });
+
     it("releases the lease when connect throws", async () => {
         serial.connect.mockRejectedValue(new Error("boom"));
 

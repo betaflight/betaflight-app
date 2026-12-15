@@ -678,6 +678,14 @@ function dropStalledRebootConnection() {
     finishClose();
 }
 
+/**
+ * The reboot window ran past its deadline plus one stall slice. A handshake that progresses at the
+ * deadline can complete in that grace time. After it, the window does not wait for the handshake.
+ */
+function rebootGraceSpent(): boolean {
+    return getConnectionState().rebootWindowOverrun(REBOOT_HANDSHAKE_STALL_MS);
+}
+
 function setConnectionTimeout() {
     const connectionStore = useConnectionStore();
     // A reboot-driven reconnect stalls fast and retries: the loop is alive, so a link
@@ -701,9 +709,10 @@ function setConnectionTimeout() {
                 // Progress-based deadline: bytes in the last stall slice mean the FC is
                 // answering, just slowly (BLE bridges chunk MSP into small GATT frames) —
                 // grant another slice rather than restart the handshake. Only a silent
-                // link is dropped. The reboot window waits for this handshake, so a link that
-                // keeps sending bytes but never completes the handshake can extend the window.
-                if (rebootHandshakeSawTraffic) {
+                // link is dropped. The reboot window waits for this handshake for one more
+                // stall slice after its deadline. After that, no slice is granted: a link that
+                // sends bytes but never completes the handshake must not hold the window open.
+                if (rebootHandshakeSawTraffic && !rebootGraceSpent()) {
                     rebootHandshakeSawTraffic = false;
                     setConnectionTimeout();
                     return;
@@ -990,14 +999,24 @@ export function reinitializeConnection() {
     rebootReconnect();
 }
 
+/** Identifies the reboot window that prepareRebootReconnect() opened (0 if none). */
+export type RebootReconnectToken = number;
+
 /**
  * Drive a reconnect for a reboot initiated OUTSIDE this module (CLI `save`/`exit` via
  * useMspCliSession, which already rebooted the FC — so no MSP_REBOOT is sent). Needed
  * for transports that never re-enumerate (BLE, manual/TCP): they emit no addedDevice for a
  * reboot, so nothing else would trigger the reconnect. Runs the same flush -> drop-stale-link
  * -> retry cycle as a BLE/manual Save & Reboot; Auto-Connect is honored inside rebootReconnect().
+ * @param token - from prepareRebootReconnect(). The reconnect starts only while that window is open.
  */
-export function scheduleRebootReconnect() {
+export function scheduleRebootReconnect(token: RebootReconnectToken) {
+    // The window that prepareRebootReconnect() opened closed during the command (for example, a
+    // user disconnect concluded it). Start no reconnect: it would undo the disconnect.
+    if (token === 0 || getConnectionState().rebootWindowId !== token) {
+        console.log(`${logHead} Reboot window closed during the command, no reconnect`);
+        return;
+    }
     // A window from prepareRebootReconnect() keeps the target that it recorded before the port
     // closed. Open the window again with that target, to start its clock when the cycle starts.
     const target = getConnectionState().rebootTarget;
@@ -1020,9 +1039,11 @@ export function scheduleRebootReconnect() {
  * device, or virtual or manual in expert mode), and the reconnect then goes there. Save & Reboot
  * opens its window before MSP_REBOOT for the same reason. Call scheduleRebootReconnect() after
  * the command, also when the command fails.
+ * @returns the token of the window that this call opened. Give it to scheduleRebootReconnect().
  */
-export function prepareRebootReconnect() {
+export function prepareRebootReconnect(): RebootReconnectToken {
     openRebootWindow();
+    return getConnectionState().rebootWindowId;
 }
 
 /**
@@ -1132,12 +1153,22 @@ function rebootReconnect() {
             // still ends at its deadline. This also delays a window that Auto-Connect off or the
             // flasher tab ends. An open that completes after its watchdog is a separate case: the
             // transport must close it (serial.cancelPendingOpen).
-            const retryRunning = Boolean(connectionStore.connectingTo) || state.state === ConnPhase.HANDSHAKING;
+            // The wait for a handshake has a limit: one stall slice after the deadline. A link that
+            // sends bytes but never completes the handshake must not keep the window open.
+            const graceSpent = rebootGraceSpent();
+            const handshakeRunning = state.state === ConnPhase.HANDSHAKING && !graceSpent;
+            const retryRunning = Boolean(connectionStore.connectingTo) || handshakeRunning;
             if (!connectionStore.connectionValid && retryRunning && state.isRebootWindowOpen) {
                 return;
             }
             if (connectionStore.connectionValid || timedOut || waitedOut) {
                 stopRebootReconnect();
+                // A handshake that did not complete in the grace time failed. Drop its link
+                // before the window closes, as its stall watchdog does.
+                if (!connectionStore.connectionValid && graceSpent && state.state === ConnPhase.HANDSHAKING) {
+                    removeTimeout("connecting");
+                    dropStalledRebootConnection();
+                }
                 // The reboot window has closed (reconnected, timed out, or nothing left to wait
                 // for): concludeReboot settles to IDLE so normal selection resumes. A kept BLE
                 // link that never made it back to connected is dropped for real here.

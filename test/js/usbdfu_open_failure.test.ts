@@ -292,6 +292,22 @@ describe("DFU open failure diagnostics", () => {
         expect(lease?.released).toBe(true);
     });
 
+    it("ends the flash lease and keeps the unplug message after a successful unprotect", () => {
+        const lease = getConnectionManager().acquireOperation("firmware_flasher");
+        const { calls, hooks } = recordFlasherHooks();
+        const dfu = createDfu(new FailingOpenTransport(accessDenied()), { ...hooks, lease });
+        dfu.options = { ...dfu.options!, flashMessageTypes: { ...flashMessageTypes, ACTION: "ACTION" } };
+        dfu._connecting = true;
+
+        // The unprotect command stalls the device. A GETSTATUS error is the expected result.
+        (dfu as unknown as { reportUnprotectResult(data: number[], error: number): void }).reportUnprotectResult([], 1);
+
+        expect(lease?.released).toBe(true);
+        expect(getConnectionManager().busy.value).toBe(false);
+        expect(dfu._connecting).toBe(false);
+        expect(calls).toEqual([["message", "stm32UnprotectUnplug", "ACTION"]]);
+    });
+
     it("ends the flash lease when the device has gone before it could be opened", async () => {
         const lease = getConnectionManager().acquireOperation("firmware_flasher");
         const { hooks } = recordFlasherHooks();

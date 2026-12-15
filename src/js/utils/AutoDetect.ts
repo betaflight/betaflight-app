@@ -355,19 +355,19 @@ class AutoDetect {
             const closed = lease ? lease.disconnect() : Promise.resolve(false);
             if (await Promise.race([closed.then(() => false), closeTimedOut])) {
                 console.warn(`Board probe close did not end in ${CLOSE_TIMEOUT_MS} ms: the probe ends now`);
-                // The close event did not come, so the once listener is still registered. Remove
-                // it, or the close of a later link runs this probe's onClosed.
-                serial.removeEventListener("disconnect", this.boundHandleDisconnect);
             }
         } catch (error) {
             // Log the error with context but continue to run cleanup
             console.error("Serial disconnection failed:", error);
         } finally {
             clearTimeout(closeTimer);
-            // Remove event listeners using stored references (disconnect listener is once-registered and already removed)
+            // Remove the event listeners of this probe. The disconnect listener is a once
+            // listener: a close event removed it. When no close event came (the close did not
+            // end in time, or the open failed and there was no link to close), it is still
+            // registered. Remove it, or the close of a later link runs this probe's onClosed.
             serial.removeEventListener("receive", this.boundHandleSerialReceive);
             serial.removeEventListener("connect", this.boundHandleConnect);
-            // Do NOT remove disconnect listener, as it is once-registered and will be auto-removed
+            serial.removeEventListener("disconnect", this.boundHandleDisconnect);
 
             // Clean up MSP listeners after disconnect (always run)
             MSP.clearListeners();

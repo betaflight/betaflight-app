@@ -127,7 +127,9 @@ class AutoRestore {
         // Create MSP helper and listen for incoming data
         MSP.listen(mspHelper.process_data.bind(mspHelper));
 
-        // Set connect timeout — if API version not received within CONNECT_TIMEOUT_MS, abort
+        // Set connect timeout — if API version not received within CONNECT_TIMEOUT_MS, abort.
+        // This replaces the timeout of the open (see execute), so stop that one first.
+        removeTimeout(TIMEOUT_NAME);
         addTimeout(
             TIMEOUT_NAME,
             () => {
@@ -316,13 +318,30 @@ class AutoRestore {
             serial.addEventListener("connect", this.boundHandleConnect, { once: true });
             serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
 
+            // The open can wait for ever for a previous close that does not end (the transports
+            // do not limit that wait). Limit the open: when the time ends, give up the open and
+            // end the restore. onConnect replaces this timeout with the handshake timeout.
+            addTimeout(
+                TIMEOUT_NAME,
+                () => {
+                    lease.cancelPendingOpen();
+                    this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
+                },
+                CONNECT_TIMEOUT_MS,
+            );
+
             const result = await lease.connect(address, { baudRate: baud });
-            if (!result) {
+            // Only an explicit false is a failure here. WebSocket resolves with no value and
+            // reports the outcome through its connect event, which onConnect handles.
+            // A connect that returns after the timeout ended this restore must not end a later one.
+            if (result === false && this._callback === callback) {
                 this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
             }
         } catch (error) {
             console.error("AutoRestore: Connection exception:", error);
-            this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
+            if (this._callback === callback) {
+                this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
+            }
         }
     }
 }

@@ -444,10 +444,17 @@ describe("connection_session connect deeplink", () => {
         // Single-use: the parameter must not linger to reconnect on refresh.
         expect(window.location.search).toBe("");
 
-        // Device enumeration is asynchronous; let it settle, then deliver the auto-select event it
-        // raises when it finds a serial port. The in-flight deeplink connect (connectionStore.connectingTo set)
-        // must make that listener stand down instead of stealing the connection.
-        await Promise.resolve();
+        // Device enumeration finds a recognised serial port while the open is pending. The mock of
+        // discovery in this file does not select. Run the real selectActivePort: it must keep the
+        // manual selection while the manual open is pending.
+        const { default: realDiscovery } =
+            await vi.importActual<typeof import("../../src/js/discovery")>("../../src/js/discovery");
+        useDevicesStore().lists.serial = [{ path: "/dev/ttyACM0", displayName: "Betaflight STM Electronics" }];
+        expect(realDiscovery.selectActivePort({ type: "serial", id: "/dev/ttyACM0" })).toEqual({ type: "manual" });
+        expect(useDevicesStore().selected).toEqual({ type: "manual" });
+
+        // Discovery then raises the auto-select event. The in-flight deeplink connect
+        // (connectionStore.connectingTo set) must make that listener stand down.
         const autoSelect = vi
             .mocked(EventBus.$on)
             .mock.calls.find((c) => c[0] === "device-handler:auto-select-serial-device")?.[1];
@@ -1287,7 +1294,8 @@ describe("connection_session reboot target — recorded when the reboot starts",
             vi.useFakeTimers();
             try {
                 rebootWithoutReconnect("presets", true);
-                vi.advanceTimersByTime(30000);
+                // Past the 10 s deadline, inside the grace of one stall slice.
+                vi.advanceTimersByTime(12000);
 
                 // The retry opened, and its handshake gets no answer: the window waits for it.
                 expect(getConnectionState().isRebootWindowOpen).toBe(true);
@@ -1317,10 +1325,100 @@ describe("connection_session reboot target — recorded when the reboot starts",
                 reinitializeConnection(); // the FC ignores the reboot: no disconnect event
                 dialogStore.open.mockClear();
 
-                vi.advanceTimersByTime(30000);
+                // Before the 10 s deadline, the window is open.
+                vi.advanceTimersByTime(9000);
+                expect(getConnectionState().isRebootWindowOpen).toBe(true);
+                expect(failureDialogs()).toBe(0);
 
-                expect(getConnectionState().linkOpen).toBe(true);
+                // After the deadline, the window is closed and the link stays open.
+                vi.advanceTimersByTime(2000);
                 expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(getConnectionState().linkOpen).toBe(true);
+                expect(failureDialogs()).toBe(1);
+
+                vi.advanceTimersByTime(30000);
+                expect(failureDialogs()).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        // A link that sends bytes but does not complete the handshake must not keep the window
+        // open. The window waits one stall slice (3 s) after its deadline, then ends.
+        it("ends the window one stall slice after the deadline when a handshake sends bytes only", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+
+                // Bytes arrive in the grace: the stall watchdog gives one more slice.
+                const stallCount = () => timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").length;
+                const slices = stallCount();
+                serialHandlers.receive?.({ detail: { data: new ArrayBuffer(1) } });
+                (timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").at(-1)![1] as () => void)();
+                expect(stallCount()).toBe(slices + 1);
+                expect(getConnectionState().isRebootWindowOpen).toBe(true);
+
+                // The bytes continue, but the grace ends. The next tick drops the link, closes the
+                // window and reports the failure once.
+                serialHandlers.receive?.({ detail: { data: new ArrayBuffer(1) } });
+                vi.advanceTimersByTime(1500);
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(getConnectionState().linkOpen).toBe(false);
+                expect(failureDialogs()).toBe(1);
+
+                vi.advanceTimersByTime(30000);
+                expect(failureDialogs()).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("drops a handshake that sends bytes when its stall watchdog fires after the grace", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+
+                // Move the clock past the grace without a loop tick, then fire the watchdog.
+                vi.setSystemTime(Date.now() + 2000);
+                const stallCount = () => timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").length;
+                const slices = stallCount();
+                serialHandlers.receive?.({ detail: { data: new ArrayBuffer(1) } });
+                (timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").at(-1)![1] as () => void)();
+
+                // No new slice: the watchdog drops the link and keeps the reconnect phase.
+                expect(stallCount()).toBe(slices);
+                expect(getConnectionState().linkOpen).toBe(false);
+                expect(getConnectionState().state).toBe(State.RECONNECTING);
+
+                vi.advanceTimersByTime(1000);
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(failureDialogs()).toBe(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it("completes a handshake that ends after the deadline, inside the grace", () => {
+            vi.useFakeTimers();
+            try {
+                rebootWithoutReconnect("presets", true);
+                vi.advanceTimersByTime(12000);
+                expect(getConnectionState().state).toBe(State.HANDSHAKING);
+                expect(getConnectionState().isRebootWindowOpen).toBe(true);
+
+                // The handshake completes before the grace ends.
+                useConnectionStore().connectionValid = true;
+                getConnectionState().setPhase(State.CONNECTED);
+                vi.advanceTimersByTime(1000);
+
+                expect(getConnectionState().isRebootWindowOpen).toBe(false);
+                expect(getConnectionState().state).toBe(State.CONNECTED);
+                expect(getConnectionState().linkOpen).toBe(true);
+                expect(failureDialogs()).toBe(0);
             } finally {
                 vi.useRealTimers();
             }
@@ -1398,7 +1496,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
             useNavigationStore().activeTab = "presets";
             establishConnection();
 
-            prepareRebootReconnect();
+            const token = prepareRebootReconnect();
             const startedAt = getConnectionState().rebootWindowStartedAt;
 
             // The FC reboots: the port closes (teardown, back to landing), and a device event
@@ -1410,7 +1508,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
             expect(getConnectionState().isRebootWindowOpen).toBe(true);
             useDevicesStore().selected = { type: "virtual" };
             vi.advanceTimersByTime(800);
-            scheduleRebootReconnect();
+            scheduleRebootReconnect(token);
 
             const state = getConnectionState();
             expect(state.rebootTarget?.address).toEqual({ type: "serial", id: "/dev/ttyACM0" });
@@ -1431,9 +1529,9 @@ describe("connection_session reboot target — recorded when the reboot starts",
             useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
             useDevicesStore().autoConnect = false;
             establishConnection();
-            prepareRebootReconnect();
+            const token = prepareRebootReconnect();
             serialHandlers.disconnect({ detail: true });
-            scheduleRebootReconnect();
+            scheduleRebootReconnect(token);
 
             serial.disconnect.mockClear();
             serial.connect.mockClear();
@@ -1457,11 +1555,61 @@ describe("connection_session reboot target — recorded when the reboot starts",
             useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
             establishConnection();
             useConnectionStore().connectionValid = true;
-            prepareRebootReconnect();
+            const token = prepareRebootReconnect();
 
-            scheduleRebootReconnect();
+            scheduleRebootReconnect(token);
 
             expect(useConnectionStore().connectionValid).toBe(false);
+        } finally {
+            vi.advanceTimersByTime(30000);
+            vi.useRealTimers();
+        }
+    });
+
+    // The user disconnects during a CLI save. The disconnect closes the window that the save
+    // opened, and the command then fails with a closed connection. That must not start a reconnect.
+    it("starts no reconnect when a user disconnect closes the window of a CLI save", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            useDevicesStore().autoConnect = true;
+            establishConnection();
+            const token = prepareRebootReconnect();
+            expect(token).not.toBe(0);
+
+            disconnect();
+            mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.(); // the teardown closes the link
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            serial.connect.mockClear();
+
+            scheduleRebootReconnect(token);
+
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            vi.advanceTimersByTime(30000);
+            expect(serial.connect).not.toHaveBeenCalled();
+            expect(getConnectionState().state).toBe(State.IDLE);
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    // The FC closes the port when it reboots. The window stays open, so the reconnect starts.
+    it("reconnects after a CLI save when the FC closes the port", () => {
+        vi.useFakeTimers();
+        try {
+            useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
+            useDevicesStore().autoConnect = true;
+            useNavigationStore().activeTab = "presets";
+            establishConnection();
+            const token = prepareRebootReconnect();
+            serialHandlers.disconnect({ detail: true });
+            serial.connect.mockClear();
+
+            scheduleRebootReconnect(token);
+
+            expect(getConnectionState().isRebootWindowOpen).toBe(true);
+            vi.advanceTimersByTime(2500); // the flush, then the first retry
+            expect(serial.connect).toHaveBeenCalledTimes(1);
         } finally {
             vi.advanceTimersByTime(30000);
             vi.useRealTimers();
@@ -1493,9 +1641,9 @@ describe("connection_session reboot target — recorded when the reboot starts",
             useDevicesStore().autoConnect = true;
             establishConnection();
             useConnectionStore().connectionValid = true;
-            prepareRebootReconnect();
+            const token = prepareRebootReconnect();
 
-            scheduleRebootReconnect();
+            scheduleRebootReconnect(token);
             expect(useConnectionStore().connectionValid).toBe(true);
 
             vi.advanceTimersByTime(5000);
@@ -1513,9 +1661,9 @@ describe("connection_session reboot target — recorded when the reboot starts",
             useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
             useDevicesStore().autoConnect = false;
             establishConnection();
-            prepareRebootReconnect();
+            const token = prepareRebootReconnect();
             serialHandlers.disconnect({ detail: true });
-            scheduleRebootReconnect();
+            scheduleRebootReconnect(token);
 
             connectDisconnect();
 
@@ -2021,6 +2169,10 @@ describe("connection_session reinitializeConnection — serial/USB reboot path",
             getConnectionState().concludeReboot(false); // another owner settles it
             serial.connect.mockClear();
 
+            // The next tick stops the retry timer.
+            vi.advanceTimersByTime(1000);
+            expect(vi.getTimerCount()).toBe(0);
+
             vi.advanceTimersByTime(30000);
             expect(serial.connect).not.toHaveBeenCalled();
         } finally {
@@ -2100,7 +2252,8 @@ describe("connection_session link ownership", () => {
     it("force-closes the transport at a page unload, also while the flasher holds the link", () => {
         withSeparateLink((link) => {
             initializeConnectionSession();
-            getConnectionManager().acquireOperation("firmware_flasher");
+            getConnectionManager().acquireOperation("firmware_flasher", { flash: true });
+            expect(getConnectionState().state).toBe(State.FLASHING);
             serial.forceClose.mockClear();
 
             window.dispatchEvent(new Event("pagehide"));
@@ -2225,14 +2378,22 @@ describe("connection_session link ownership", () => {
         }
     });
 
-    it("keeps the session lease after a user disconnect until the link closes", () => {
+    it("keeps the session lease after a user disconnect until the teardown starts the close", () => {
         establishConnection();
         const session = getConnectionManager().session;
+        let heldAtClose: boolean | undefined;
+        serial.disconnect.mockImplementationOnce(async () => {
+            heldAtClose = getConnectionManager().held.value;
+            return true;
+        });
 
         disconnect();
-        expect(getConnectionManager().session).toBe(session); // the close has not completed
+        expect(getConnectionManager().session).toBe(session); // the teardown has not started
+        expect(serial.disconnect).not.toHaveBeenCalled();
 
-        mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.(); // complete the close
+        mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.(); // the teardown starts the close
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(heldAtClose).toBe(true);
         expect(getConnectionManager().held.value).toBe(false);
     });
 });
@@ -2362,11 +2523,10 @@ describe("connection_session MSP unresponsive-FC teardown", () => {
         // "disconnect" event, so the connect finishes the old link's teardown and shows the notice.
         serial.connect.mockClear();
         establishConnection();
-        expect(dialogStore.open).toHaveBeenCalledWith(
-            "InformationDialog",
-            expect.objectContaining({ text: "connectionLostUnresponsive" }),
-            expect.anything(),
+        const notices = dialogStore.open.mock.calls.filter(
+            (c) => c[0] === "InformationDialog" && (c[1] as { text?: string })?.text === "connectionLostUnresponsive",
         );
+        expect(notices).toHaveLength(1);
         dialogStore.open.mockClear();
 
         // The new link closes normally: no second notice.

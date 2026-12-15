@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { stubWebDeviceApis } from "./webDeviceApis";
 import type { WebSerialPort } from "../../src/js/protocols/WebSerial";
@@ -238,18 +259,33 @@ describe("WebSerial stable device identity", () => {
         const ws = new WebSerial();
 
         const port = makeFakePort();
+        // As a real reader: cancel() ends the pending read with { done: true }.
+        let endRead: (result: ReadableStreamReadResult<Uint8Array>) => void = () => {};
         const reader = {
-            read: vi.fn(() => new Promise(() => undefined)),
-            cancel: vi.fn(async () => undefined),
+            read: vi.fn(
+                () =>
+                    new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+                        endRead = resolve;
+                    }),
+            ),
+            cancel: vi.fn(async () => {
+                endRead({ done: true, value: undefined });
+            }),
             releaseLock: vi.fn(),
         };
         Object.defineProperty(port, "readable", { get: () => ({ getReader: () => reader }) });
         const [path] = await listPorts(ws, port);
 
         await ws.connect(path, { baudRate: 115200 });
+        await vi.waitFor(() => expect(reader.read).toHaveBeenCalled());
         await ws.disconnect();
 
         expect(reader.cancel).toHaveBeenCalledTimes(1);
+        expect(reader.releaseLock).toHaveBeenCalledTimes(1);
+        // The port can close only when its readable stream has no lock.
+        expect(reader.releaseLock.mock.invocationCallOrder[0]).toBeLessThan(
+            vi.mocked(port.close).mock.invocationCallOrder[0],
+        );
     });
 
     it("getNativePort() returns the underlying SerialPort for a stable id", async () => {

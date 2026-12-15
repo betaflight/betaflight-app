@@ -380,12 +380,15 @@ class Discovery {
         }
 
         // A manual target is in no device list, so connectedDevice() cannot find it, and a reboot
-        // cannot find it when it comes back. Keep the selection while its link is open and while
-        // a reboot window waits for it, also between two failed retries (phase FAILED): else a
-        // device event moves the selection to another device, and the reboot record or the
-        // reconnect then goes to that device. The window has a deadline, so this ends.
+        // cannot find it when it comes back. Keep the selection while its open is pending (a
+        // deeplink or a manual connect), while its link is open and while a reboot window waits
+        // for it, also between two failed retries (phase FAILED): else a device event moves the
+        // selection to another device, and the reboot record or the reconnect then goes to that
+        // device. The open has a watchdog and the window has a deadline, so this ends.
+        const connectionStore = useConnectionStore();
         if (
-            useConnectionStore().connectedTo?.type === "manual" ||
+            connectionStore.connectingTo?.type === "manual" ||
+            connectionStore.connectedTo?.type === "manual" ||
             getConnectionState().rebootTarget?.address?.type === "manual"
         ) {
             return useDevicesStore().selected;

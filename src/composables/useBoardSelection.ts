@@ -329,6 +329,11 @@ export function useBoardSelection(params: BoardSelectionParams) {
             console.error(`${logHead} Failed to load target releases:`, error);
         }
 
+        // The selection can change during loadReleases. The support URL of a board that is no
+        // longer selected must not replace that of the selected board.
+        if (state.selectedBoard !== value) {
+            return undefined;
+        }
         return { targetSupportUrl };
     };
 

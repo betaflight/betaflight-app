@@ -172,6 +172,8 @@ export class LoopbackFc extends SerialTransport {
      * resolves, as on a Bluetooth link that stops its notifications first.
      */
     closeDelayMs = 0;
+    /** While set, a close waits for this promise before it ends. See holdClose(). */
+    private closeGate: Promise<void> | null = null;
     /** Goes up on each connect and disconnect. A request queued in an earlier session gets no answer. */
     private session = 0;
 
@@ -189,6 +191,24 @@ export class LoopbackFc extends SerialTransport {
         this.overrides.clear();
         this.requests.length = 0;
         this.closeDelayMs = 0;
+        this.closeGate = null;
+    }
+
+    /**
+     * Holds each close until the returned function is called. The disconnect event comes after
+     * the release, before disconnect() resolves. A test can then examine the time while the close
+     * is pending, with no fixed delay.
+     * @returns the function that lets the close end
+     */
+    holdClose(): () => void {
+        let release!: () => void;
+        this.closeGate = new Promise<void>((resolve) => {
+            release = () => {
+                this.closeGate = null;
+                resolve();
+            };
+        });
+        return release;
     }
 
     async /* NOSONAR: implements the async SerialProtocol interface */ connect(
@@ -223,6 +243,9 @@ export class LoopbackFc extends SerialTransport {
         this.bitrate = 0;
         if (this.closeDelayMs > 0) {
             await new Promise((resolve) => setTimeout(resolve, this.closeDelayMs));
+        }
+        if (this.closeGate) {
+            await this.closeGate;
         }
         this.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
         return true;

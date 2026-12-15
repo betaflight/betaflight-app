@@ -169,16 +169,21 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
     it("opens the reboot window before it sends save, and starts the cycle after", async () => {
         useDevicesStore().autoConnect = false;
         const order: string[] = [];
-        prepareRebootReconnect.mockImplementation(() => order.push("prepare"));
+        prepareRebootReconnect.mockImplementation(() => {
+            order.push("prepare");
+            return 7;
+        });
         scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
-        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
-            order.push("save");
+        vi.mocked(MSP.send_cli_command).mockImplementation((command, cb) => {
+            order.push(command);
             cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
         });
 
         await saveAndReconnect();
 
         expect(order).toEqual(["prepare", "save", "schedule"]);
+        // The cycle gets the token of the window that the save opened.
+        expect(scheduleRebootReconnect).toHaveBeenCalledWith(7);
     });
 
     it("still reports a genuine save failure", async () => {
@@ -236,7 +241,10 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
     it("leaves the CLI through the reboot window", async () => {
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         const order: string[] = [];
-        prepareRebootReconnect.mockImplementation(() => order.push("prepare"));
+        prepareRebootReconnect.mockImplementation(() => {
+            order.push("prepare");
+            return 9;
+        });
         scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
         vi.mocked(MSP.send_cli_command).mockImplementation((command, cb) => {
             order.push(command);
@@ -246,6 +254,8 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         await exitAndReconnect();
 
         expect(order).toEqual(["prepare", "exit", "schedule"]);
+        // The cycle gets the token of the window that `exit` opened.
+        expect(scheduleRebootReconnect).toHaveBeenCalledWith(9);
         expect(errSpy).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });

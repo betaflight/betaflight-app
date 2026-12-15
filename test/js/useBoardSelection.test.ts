@@ -206,3 +206,51 @@ describe("useBoardSelection.loadReleases", () => {
         expect(params.populateReleases).not.toHaveBeenCalled();
     });
 });
+
+describe("useBoardSelection.onBoardChange", () => {
+    let scope: EffectScope;
+    let params: BoardSelectionParams;
+    let boardSelection: ReturnType<typeof useBoardSelection>;
+
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        params = makeParams();
+        scope = effectScope();
+        scope.run(() => {
+            boardSelection = useBoardSelection(params);
+        });
+    });
+
+    afterEach(() => {
+        scope.stop();
+        vi.restoreAllMocks();
+    });
+
+    it("gives the support URL of the board that is still selected", async () => {
+        vi.mocked(params.getSupportUrlForTarget).mockReturnValue("https://example.com/BOARD_A");
+        vi.mocked(params.buildApi.loadTargetReleases).mockResolvedValue({ releases: [RELEASE_A] });
+        boardSelection.state.selectedBoard = "BOARD_A";
+
+        const result = await boardSelection.onBoardChange();
+
+        expect(result).toEqual({ targetSupportUrl: "https://example.com/BOARD_A" });
+    });
+
+    it("gives no support URL when the selection changes during the release fetch", async () => {
+        let finishA: (value: { releases: FirmwareRelease[] }) => void = () => {};
+        vi.mocked(params.getSupportUrlForTarget).mockReturnValue("https://example.com/BOARD_A");
+        vi.mocked(params.buildApi.loadTargetReleases).mockReturnValueOnce(
+            new Promise((resolve) => {
+                finishA = resolve;
+            }),
+        );
+        vi.spyOn(console, "log").mockImplementation(() => {});
+        boardSelection.state.selectedBoard = "BOARD_A";
+        const changeA = boardSelection.onBoardChange();
+
+        boardSelection.state.selectedBoard = "BOARD_B";
+        finishA({ releases: [RELEASE_A] });
+
+        expect(await changeA).toBeUndefined();
+    });
+});

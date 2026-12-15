@@ -217,7 +217,9 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
 export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     let saveError: unknown = null;
     let response: string[] = [];
-    prepareRebootReconnect();
+    // The token identifies the window that the save opens. A user disconnect during the save
+    // closes that window, and the reconnect then does not start.
+    const rebootToken = prepareRebootReconnect();
     try {
         response = await send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
     } catch (error) {
@@ -240,7 +242,7 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
         return { ok: false, error };
     }
 
-    scheduleRebootReconnect();
+    scheduleRebootReconnect(rebootToken);
     return { ok: saveError === null, error: saveError };
 }
 
@@ -257,7 +259,8 @@ export async function saveAndLogFailure(): Promise<void> {
  * saveAndReconnect(), the reboot window opens before `exit`, and the reconnect starts after it.
  */
 export async function exitAndReconnect(): Promise<void> {
-    prepareRebootReconnect();
+    // As for saveAndReconnect(): no reconnect if a user disconnect closes this window.
+    const rebootToken = prepareRebootReconnect();
     try {
         await send("exit");
     } catch (error) {
@@ -266,7 +269,7 @@ export async function exitAndReconnect(): Promise<void> {
             console.error("Failed to send exit:", error);
         }
     } finally {
-        scheduleRebootReconnect();
+        scheduleRebootReconnect(rebootToken);
     }
 }
 

@@ -218,6 +218,36 @@ describe("TauriDfuTransport hotplug", () => {
         expect(added).toHaveBeenCalledTimes(1);
     });
 
+    it("reports no change when two devices share a path and only the enumeration order changes", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        const transport = makeTransport();
+        await transport._checkDeviceChanges();
+        const events: string[] = [];
+        transport.addEventListener("removedDevice", (e) => events.push(`removed ${(e as CustomEvent).detail.path}`));
+        transport.addEventListener("addedDevice", (e) => events.push(`added ${(e as CustomEvent).detail.path}`));
+
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
+        await transport._checkDeviceChanges();
+
+        expect(events).toEqual([]);
+    });
+
+    it("reports a removal when the device that shares a path with another leaves the bus", async () => {
+        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
+        const transport = makeTransport();
+        await transport._checkDeviceChanges();
+        const events: string[] = [];
+        transport.addEventListener("removedDevice", (e) => events.push(`removed ${(e as CustomEvent).detail.path}`));
+        transport.addEventListener("addedDevice", (e) => events.push(`added ${(e as CustomEvent).detail.path}`));
+
+        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" })];
+        await transport._checkDeviceChanges();
+        handlers.dfu_list_devices = () => [];
+        await transport._checkDeviceChanges();
+
+        expect(events).toEqual(["removed usb_STM32SERIAL", "added usb_STM32SERIAL", "removed usb_STM32SERIAL"]);
+    });
+
     it("does not report a board mid-flash as removed when enumeration fails", async () => {
         handlers.dfu_list_devices = () => [stmDfu()];
         const transport = makeTransport();

@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import semver from "semver";
 import MspHelper from "../../../src/js/msp/MSPHelper";
 import MSPCodes, { MSP2TextType } from "../../../src/js/msp/MSPCodes";
@@ -27,7 +27,9 @@ import { createPinia, setActivePinia } from "pinia";
 import { useFlightControllerStore } from "../../../src/stores/fc";
 import { API_VERSION_1_47 } from "../../../src/js/data_storage";
 import { MspBuffer, MspDataView } from "../../../src/js/msp/mspBytes";
-import type { MspRequest, MspResponse } from "../../../src/js/msp";
+import MSP, { type MspRequest, type MspResponse } from "../../../src/js/msp";
+import { serial } from "../../../src/js/serial";
+import { MspCancelledError, MspTimeoutError } from "../../../src/js/msp/mspErrors";
 
 describe("MspHelper", () => {
     let fcStore: ReturnType<typeof useFlightControllerStore>;
@@ -479,6 +481,77 @@ describe("MspHelper", () => {
 
         it("emits no payload for a text type MSP2_SET_TEXT cannot serialize", () => {
             expect(mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.BUILDKEY)).toEqual([]);
+        });
+    });
+
+    describe("applyArmingState", () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        function flush() {
+            return new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        it("sends the request again after a timeout of the previous request", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            const promise = vi
+                .spyOn(MSP, "promise")
+                .mockRejectedValueOnce(new MspTimeoutError("timeout", MSPCodes.MSP_SET_ARMING_DISABLED))
+                .mockResolvedValueOnce(undefined);
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const first = vi.fn();
+            mspHelper.disableArming(first);
+            await flush();
+
+            expect(first).toHaveBeenCalledWith();
+            expect(fcStore.config.armingDisabled).toBe(false);
+
+            const second = vi.fn();
+            mspHelper.disableArming(second);
+            await flush();
+
+            expect(promise).toHaveBeenCalledTimes(2);
+            expect(second).toHaveBeenCalledWith();
+            expect(fcStore.config.armingDisabled).toBe(true);
+        });
+
+        it("puts back the previous state after a cancel", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            vi.spyOn(MSP, "promise").mockRejectedValueOnce(
+                new MspCancelledError("closed", MSPCodes.MSP_SET_ARMING_DISABLED, "disconnected"),
+            );
+
+            const callback = vi.fn();
+            mspHelper.enableArmingForMotorTest(callback);
+            await flush();
+
+            expect(callback).toHaveBeenCalledWith("disconnected");
+            expect(fcStore.config.armingDisabled).toBe(false);
+            expect(fcStore.config.runawayTakeoffPreventionDisabled).toBe(false);
+        });
+
+        it("keeps the state of a later call when the earlier request fails", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            let rejectFirst: (error: unknown) => void = () => {};
+            vi.spyOn(MSP, "promise")
+                .mockImplementationOnce(
+                    () =>
+                        new Promise((_resolve, reject) => {
+                            rejectFirst = reject;
+                        }),
+                )
+                .mockResolvedValueOnce(undefined);
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            mspHelper.disableArming();
+            mspHelper.enableArmingForMotorTest();
+            rejectFirst(new MspTimeoutError("timeout", MSPCodes.MSP_SET_ARMING_DISABLED));
+            await flush();
+
+            expect(fcStore.config.armingDisabled).toBe(false);
+            expect(fcStore.config.runawayTakeoffPreventionDisabled).toBe(true);
         });
     });
 });

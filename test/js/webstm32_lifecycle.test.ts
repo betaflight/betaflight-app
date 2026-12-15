@@ -72,8 +72,9 @@ describe("webstm32 lifecycle", () => {
 
     it("ends the flash lease when the serial flash ends", async () => {
         const { getConnectionManager } = await import("../../src/stores/connectionInstances");
-        const lease = getConnectionManager().acquireOperation("firmware_flasher");
+        const lease = getConnectionManager().acquireOperation("firmware_flasher")!;
         STM32.serialOptions = { lease };
+        STM32.flashLease = lease;
         STM32.callback = null;
 
         STM32.upload_procedure(99);

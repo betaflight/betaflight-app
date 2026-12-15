@@ -26,8 +26,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../src/js/serial", async () => {
     const serial = {
         connected: false,
-        connect: vi.fn(async () => false),
+        connect: vi.fn(async (): Promise<boolean | undefined> => false),
         disconnect: vi.fn(async () => true),
+        cancelPendingOpen: vi.fn(),
         refuseConnect: vi.fn(),
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
@@ -42,6 +43,7 @@ vi.mock("../../src/js/timers", () => ({ addTimeout: vi.fn(), removeTimeout: vi.f
 
 import { createPinia, setActivePinia } from "pinia";
 import { serial } from "../../src/js/serial";
+import { addTimeout } from "../../src/js/timers";
 import { useDevicesStore } from "../../src/stores/devices";
 import AutoRestore from "../../src/js/utils/AutoRestore";
 import { getConnectionManager } from "../../src/stores/connectionInstances";
@@ -85,5 +87,39 @@ describe("AutoRestore — the link of the restore lease", () => {
         await AutoRestore.execute(lease, ["defaults nosave"], vi.fn());
 
         expect(serial.disconnect).not.toHaveBeenCalled();
+    });
+
+    it("waits for the connect event when the connect resolves with no value (WebSocket)", async () => {
+        vi.mocked(serial.connect).mockResolvedValueOnce(undefined);
+        const lease = getConnectionManager().acquireOperation("backup_restore")!;
+        const callback = vi.fn();
+
+        await AutoRestore.execute(lease, ["defaults nosave"], callback);
+
+        expect(callback).not.toHaveBeenCalled();
+        expect(serial.disconnect).not.toHaveBeenCalled();
+
+        // End the restore, so that the next test starts with no restore in progress.
+        AutoRestore._cleanup(false, null);
+        lease.release();
+    });
+
+    it("gives up an open that does not end in time and ends the restore", async () => {
+        // An open that waits for ever for a previous close that does not end.
+        vi.mocked(serial.connect).mockReturnValueOnce(new Promise(() => {}));
+        const lease = getConnectionManager().acquireOperation("backup_restore")!;
+        const callback = vi.fn();
+
+        void AutoRestore.execute(lease, ["defaults nosave"], callback);
+        await vi.waitFor(() => expect(serial.connect).toHaveBeenCalled());
+
+        expect(addTimeout).toHaveBeenCalledWith("msp_restore_timeout", expect.any(Function), 10000);
+        const onTimeout = vi.mocked(addTimeout).mock.calls[0][1];
+        onTimeout();
+
+        expect(serial.cancelPendingOpen).toHaveBeenCalledTimes(1);
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+        lease.release();
     });
 });

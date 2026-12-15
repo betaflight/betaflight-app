@@ -1296,6 +1296,9 @@ export class UsbDfuProtocol extends EventTarget {
 
             this.flashingMessage(messageUnprotectUnplug, this.options?.flashMessageTypes?.ACTION);
             this.flashProgress(0);
+            // The flash ends here. Release the lease so that the user can connect again.
+            // Use succeeded = true: a flasher reset would replace the unplug message.
+            this.cleanup(true);
         } else {
             // unprotecting the flight controller did not work. It did not reboot.
             console.log(`${this.logHead} Failed to execute unprotect memory command`);

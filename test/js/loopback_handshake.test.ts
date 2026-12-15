@@ -221,19 +221,40 @@ describe("loopback mock FC", () => {
 
     it("starts a connect made during the close of a rejected link only after the close", async () => {
         const fc = loopback();
-        fc.closeDelayMs = 50;
+        const releaseClose = fc.holdClose();
         fc.overrides.set(MSPCodes.MSP_API_VERSION, () => []);
         connectDisconnect();
         await vi.waitFor(() => expect(getConnectionState().state).toBe(State.FAILED));
+        await vi.waitFor(() => expect(fc.closing).toBe(true));
 
-        // The close is still running. Connect again at once.
-        fc.overrides.clear();
-        connectDisconnect();
+        // Record the link events from here on.
+        const events: string[] = [];
+        const onConnect = () => events.push("connect");
+        const onDisconnect = () => events.push("disconnect");
+        fc.addEventListener("connect", onConnect);
+        fc.addEventListener("disconnect", onDisconnect);
 
-        const connection = useConnectionStore();
-        await vi.waitFor(() => expect(connection.connectionValid).toBe(true), { timeout: 2000 });
-        expect(getConnectionState().state).toBe(State.CONNECTED);
-        expect(serial.connected).toBe(true);
+        try {
+            // The close is pending. Connect again at once.
+            fc.overrides.clear();
+            connectDisconnect();
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            // The open waits for the close: no connect event yet.
+            expect(fc.closing).toBe(true);
+            expect(events).toEqual([]);
+
+            releaseClose();
+
+            const connection = useConnectionStore();
+            await vi.waitFor(() => expect(connection.connectionValid).toBe(true), { timeout: 2000 });
+            expect(events).toEqual(["disconnect", "connect"]);
+            expect(getConnectionState().state).toBe(State.CONNECTED);
+            expect(serial.connected).toBe(true);
+        } finally {
+            fc.removeEventListener("connect", onConnect);
+            fc.removeEventListener("disconnect", onDisconnect);
+        }
     });
 
     it("gives no answer to a request from an earlier session", async () => {
