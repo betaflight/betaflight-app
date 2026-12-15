@@ -373,8 +373,8 @@
                                 <UInputNumber
                                     v-model="magDeclination"
                                     :step="0.1"
-                                    :min="-180"
-                                    :max="180"
+                                    :min="-magDeclinationMax"
+                                    :max="magDeclinationMax"
                                     orientation="vertical"
                                     size="xs"
                                     class="w-20"
@@ -964,6 +964,8 @@ const isApi149 = computed(() => fcStore.config?.apiVersion && semver.gte(fcStore
 const isApi148 = computed(() => fcStore.config?.apiVersion && semver.gte(fcStore.config.apiVersion, API_VERSION_1_48));
 const isApi147 = computed(() => fcStore.config?.apiVersion && semver.gte(fcStore.config.apiVersion, API_VERSION_1_47));
 const isApi146 = computed(() => fcStore.config?.apiVersion && semver.gte(fcStore.config.apiVersion, API_VERSION_1_46));
+// IMU_MAG_DECLINATION_MAX from API 1.49, in degrees
+const magDeclinationMax = computed(() => (isApi149.value ? 30 : 180));
 const {
     loadSensorsConfig,
     loadBoardAlignment,
