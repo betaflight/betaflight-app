@@ -1102,12 +1102,19 @@ const psasSpeedCurvesPilotEnabled = computed(
     () => psasSpeedCurvesPilotPitchEnabled.value || psasSpeedCurvesPilotYawEnabled.value,
 );
 
-const psasSpeedCurvesModeList = computed(() => [
-    { value: 0, label: t("psasSpeedCurvesModeTpa") },
-    { value: 1, label: t("psasSpeedCurvesModeTpaEstAirspeed") },
-    { value: 2, label: t("psasSpeedCurvesModeGpsSpeed") },
-    { value: 3, label: t("psasSpeedCurvesModePitotAirspeed") },
-]);
+const psasSpeedCurvesModeList = computed(() => {
+    const speedModes = [
+        { value: 0, label: t("psasSpeedCurvesModeTpa") },
+        { value: 1, label: t("psasSpeedCurvesModeTpaEstAirspeed") },
+    ];
+    if (fcStore.config.buildOptions.includes("USE_GPS")) {
+        speedModes.push({ value: 2, label: t("psasSpeedCurvesModeGpsSpeed") });
+    }
+    if (fcStore.config.buildOptions.includes("USE_PITOT")) {
+        speedModes.push({ value: 3, label: t("psasSpeedCurvesModePitotAirspeed") });
+    }
+    return speedModes;
+});
 
 const psasSpeedCurvesVref = computed({
     get: () => fcStore.psasConfig.speed_optimum_vref,
