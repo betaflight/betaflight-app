@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { computed } from "vue";
 import {
     ConnectionState,
@@ -109,6 +109,26 @@ describe("attempt origin / failure reporting", () => {
 });
 
 describe("reboot / reconnect window", () => {
+    it("keeps the reboot deadline when the system clock jumps forward or backward", () => {
+        const wall = vi.spyOn(Date, "now").mockReturnValue(100_000);
+        const elapsed = vi.spyOn(performance, "now").mockReturnValue(500);
+        try {
+            const c = make();
+            c.requestReboot(1000);
+
+            wall.mockReturnValue(160_000);
+            elapsed.mockReturnValue(1500);
+            expect(c.rebootWindowExpired).toBe(false);
+
+            wall.mockReturnValue(40_000);
+            elapsed.mockReturnValue(1501);
+            expect(c.rebootWindowExpired).toBe(true);
+        } finally {
+            elapsed.mockRestore();
+            wall.mockRestore();
+        }
+    });
+
     it("requestReboot enters REBOOTING and does not re-enter once reconnecting", () => {
         const c = make();
         c.setPhase(State.CONNECTED);

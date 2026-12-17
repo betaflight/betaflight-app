@@ -151,7 +151,7 @@ export class ConnectionState {
      *   Held opaquely: this module knows the window, not devices.
      */
     requestReboot(windowMs = 10000, target: DeviceDescriptor | null = null): void {
-        this._rebootWindow.value = { startedAt: Date.now(), durationMs: windowMs, target };
+        this._rebootWindow.value = { startedAt: performance.now(), durationMs: windowMs, target };
         if (this.isReconnecting) {
             return;
         }
@@ -173,7 +173,7 @@ export class ConnectionState {
         return this._rebootWindow.value?.target ?? null;
     }
 
-    /** Start timestamp of the open reboot window (0 if none). */
+    /** Start of the open reboot window in performance.now() milliseconds (0 if none). */
     get rebootWindowStartedAt(): number {
         return this._rebootWindow.value?.startedAt ?? 0;
     }
@@ -181,7 +181,7 @@ export class ConnectionState {
     /** The open reboot window has run past its duration. False when no window is open. */
     get rebootWindowExpired(): boolean {
         const window = this._rebootWindow.value;
-        return window !== null && Date.now() - window.startedAt > window.durationMs;
+        return window !== null && performance.now() - window.startedAt > window.durationMs;
     }
 
     /** Enter the reconnect-wait phase (from a reboot, or a CLI save-and-reconnect). */

@@ -26,8 +26,8 @@ const open = ref(false);
 const startedAt = getConnectionState().rebootWindowStartedAt;
 const durationMs = getConnectionState().rebootWindowMs || 1;
 
-const now = ref(Date.now());
-const ticker = setInterval(() => (now.value = Date.now()), TICK_MS);
+const now = ref(performance.now());
+const ticker = setInterval(() => (now.value = performance.now()), TICK_MS);
 
 // serial_backend's reconnect cycle owns the window: it waits for the FC, retries, and
 // concludes. This dialog only reports what that owner decided.
