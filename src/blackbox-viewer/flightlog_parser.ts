@@ -745,6 +745,75 @@ export class FlightLogParser {
                     name: "Roll D",
                     scalef: 1000,
                 },
+                {
+                    name: "RC Rate Yaw",
+                    scale: 0.01,
+                },
+                {
+                    name: "Pitch & Roll F",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "F Transition",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "Horizon Strength",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "PID Audio",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "PITCH_F",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "ROLL_F",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "YAW_F",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "OSD Profile",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "LED Profile",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "LED Dimmer",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "Master Multiplier",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "Battery Profile",
+                    scale: 1,
+                    scalef: 1,
+                },
+                {
+                    name: "PSAS Trimming",
+                    scale: 1,
+                    scalef: 1,
+                },
             ];
 
         //Private variables:
