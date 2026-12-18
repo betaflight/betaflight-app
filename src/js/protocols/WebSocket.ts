@@ -18,6 +18,7 @@
  *
  * If not, see <http://www.gnu.org/licenses/>.
  */
+import { SerialTransport } from "./SerialTransport";
 
 /** The device record this transport reports; a SITL endpoint has no USB identity. */
 export interface WebsocketDevice {
@@ -28,7 +29,7 @@ export interface WebsocketDevice {
     port: number;
 }
 
-/** `connect` carries `false` for a failed open, so serial_backend can tell it from success. */
+/** `connect` carries `false` for a failed open, so the connection session can tell it from success. */
 export type WebsocketConnectDetail = false | { socketId: string };
 
 export interface WebsocketSendResult {
@@ -38,16 +39,9 @@ export interface WebsocketSendResult {
 /** Same payloads `WebSocket.send` accepts, minus the string and Blob forms, which carry no `byteLength`. */
 export type WebsocketPayload = ArrayBuffer | ArrayBufferView<ArrayBuffer>;
 
-class Websocket extends EventTarget {
-    connected: boolean;
-    /** The path passed to connect(), while connected; null otherwise. */
-    connectionId: string | null;
+class Websocket extends SerialTransport {
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
     logHead: string;
     address: string;
     ws: WebSocket | null;
@@ -55,14 +49,7 @@ class Websocket extends EventTarget {
     constructor() {
         super();
 
-        this.connected = false;
-        this.connectionId = null;
         this.connectionInfo = null;
-
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
 
         this.logHead = "[WEBSOCKET]";
 
@@ -71,10 +58,6 @@ class Websocket extends EventTarget {
         this.ws = null;
 
         this.connect = this.connect.bind(this);
-    }
-
-    handleReceiveBytes(info: { detail: { byteLength: number } }): void {
-        this.bytesReceived += info.detail.byteLength;
     }
 
     handleDisconnect(): void {
@@ -92,16 +75,6 @@ class Websocket extends EventTarget {
         };
     }
 
-    getConnectedDevice(): WebsocketDevice {
-        return {
-            path: this.address,
-            displayName: `Betaflight SITL`,
-            vendorId: 0,
-            productId: 0,
-            port: 0,
-        };
-    }
-
     async getDevices(): Promise<WebsocketDevice[]> /* NOSONAR: implements the async SerialProtocol interface */ {
         return [];
     }
@@ -111,7 +84,10 @@ class Websocket extends EventTarget {
         return new Uint8Array(buffer);
     }
 
-    async connect(path: string): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
+    async connect(path: string): Promise<boolean | void> /* NOSONAR: implements the async SerialProtocol interface */ {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         this.address = path;
         console.log(`${this.logHead} Connecting to ${this.address}`);
 
@@ -187,7 +163,12 @@ class Websocket extends EventTarget {
         };
     }
 
-    async disconnect(): Promise<void> /* NOSONAR: implements the async SerialProtocol interface */ {
+    disconnect(): Promise<void> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<void> /* NOSONAR: async, so that disconnect() always gets a promise */ {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

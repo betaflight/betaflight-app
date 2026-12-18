@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import semver from "semver";
 import MspHelper from "../../../src/js/msp/MSPHelper";
 import MSPCodes, { MSP2TextType } from "../../../src/js/msp/MSPCodes";
@@ -27,7 +27,9 @@ import { createPinia, setActivePinia } from "pinia";
 import { useFlightControllerStore } from "../../../src/stores/fc";
 import { API_VERSION_1_47 } from "../../../src/js/data_storage";
 import { MspBuffer, MspDataView } from "../../../src/js/msp/mspBytes";
-import type { MspRequest, MspResponse } from "../../../src/js/msp";
+import MSP, { type MspRequest, type MspResponse } from "../../../src/js/msp";
+import { serial } from "../../../src/js/serial";
+import { MspCancelledError, MspTimeoutError } from "../../../src/js/msp/mspErrors";
 
 describe("MspHelper", () => {
     let fcStore: ReturnType<typeof useFlightControllerStore>;
@@ -479,6 +481,214 @@ describe("MspHelper", () => {
 
         it("emits no payload for a text type MSP2_SET_TEXT cannot serialize", () => {
             expect(mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.BUILDKEY)).toEqual([]);
+        });
+    });
+
+    describe("applyArmingState", () => {
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        function flush() {
+            return new Promise((resolve) => setTimeout(resolve, 0));
+        }
+
+        function timeout() {
+            return new MspTimeoutError("timeout", MSPCodes.MSP_SET_ARMING_DISABLED);
+        }
+
+        it("sends the next disable request after a disable request fails", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            const promise = vi.spyOn(MSP, "promise").mockRejectedValueOnce(timeout()).mockResolvedValueOnce(undefined);
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            const first = vi.fn();
+            mspHelper.disableArming(first);
+            await flush();
+
+            expect(first).toHaveBeenCalledWith();
+            expect(fcStore.config.armingDisabled).toBe(true);
+            expect(fcStore.config.armingStateUnconfirmed).toBe(true);
+
+            const second = vi.fn();
+            mspHelper.disableArming(second);
+            await flush();
+
+            expect(promise).toHaveBeenCalledTimes(2);
+            expect(second).toHaveBeenCalledWith();
+            expect(fcStore.config.armingDisabled).toBe(true);
+            expect(fcStore.config.armingStateUnconfirmed).toBe(false);
+        });
+
+        it("does not send a request when the FC is known to be in the target state", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            const promise = vi.spyOn(MSP, "promise").mockResolvedValue(undefined);
+
+            mspHelper.disableArming();
+            await flush();
+            const callback = vi.fn();
+            mspHelper.disableArming(callback);
+            await flush();
+
+            expect(promise).toHaveBeenCalledTimes(1);
+            expect(callback).toHaveBeenCalledWith();
+        });
+
+        it("sends the cleanup disable request when the enable request fails after the FC applied it", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            const promise = vi
+                .spyOn(MSP, "promise")
+                .mockResolvedValueOnce(undefined)
+                .mockRejectedValueOnce(timeout())
+                .mockResolvedValueOnce(undefined);
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            mspHelper.disableArming();
+            await flush();
+            // The FC applies the enable request, but the reply is lost.
+            mspHelper.enableArmingForMotorTest();
+            await flush();
+            mspHelper.disableArming();
+            await flush();
+
+            expect(promise).toHaveBeenCalledTimes(3);
+            expect(fcStore.config.armingDisabled).toBe(true);
+            expect(fcStore.config.runawayTakeoffPreventionDisabled).toBe(false);
+            expect(fcStore.config.armingStateUnconfirmed).toBe(false);
+        });
+
+        it("keeps the target and marks the state unconfirmed after a cancel", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            vi.spyOn(MSP, "promise").mockRejectedValueOnce(
+                new MspCancelledError("closed", MSPCodes.MSP_SET_ARMING_DISABLED, "disconnected"),
+            );
+
+            const callback = vi.fn();
+            mspHelper.enableArmingForMotorTest(callback);
+            await flush();
+
+            expect(callback).toHaveBeenCalledWith("disconnected");
+            expect(fcStore.config.armingDisabled).toBe(false);
+            expect(fcStore.config.runawayTakeoffPreventionDisabled).toBe(true);
+            expect(fcStore.config.armingStateUnconfirmed).toBe(true);
+        });
+
+        it("does not let an older success clear the failure of a newer request", async () => {
+            vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+            let resolveFirst: () => void = () => {};
+            const promise = vi
+                .spyOn(MSP, "promise")
+                .mockImplementationOnce(
+                    () =>
+                        new Promise((resolve) => {
+                            resolveFirst = () => resolve(undefined);
+                        }),
+                )
+                .mockRejectedValueOnce(timeout())
+                .mockResolvedValueOnce(undefined);
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            mspHelper.disableArming();
+            mspHelper.enableArmingForMotorTest();
+            await flush();
+            resolveFirst();
+            await flush();
+
+            expect(fcStore.config.armingDisabled).toBe(false);
+            expect(fcStore.config.runawayTakeoffPreventionDisabled).toBe(true);
+            expect(fcStore.config.armingStateUnconfirmed).toBe(true);
+
+            mspHelper.enableArmingForMotorTest();
+            await flush();
+
+            expect(promise).toHaveBeenCalledTimes(3);
+        });
+
+        describe("on the real MSP queue", () => {
+            const code = MSPCodes.MSP_SET_ARMING_DISABLED;
+            let send: MockInstance<typeof serial.send>;
+
+            beforeEach(() => {
+                vi.useFakeTimers();
+                vi.spyOn(serial, "connected", "get").mockReturnValue(true);
+                send = vi.spyOn(serial, "send").mockImplementation(async () => ({ bytesSent: 0 }));
+                MSP.callbacks = [];
+                MSP.parked.clear();
+                MSP.state = MSP.decoder_states.IDLE;
+                MSP.listeners = [];
+                MSP.listen(mspHelper.process_data.bind(mspHelper));
+            });
+
+            afterEach(() => {
+                MSP.callbacks_cleanup();
+                MSP.listeners = [];
+                vi.useRealTimers();
+            });
+
+            // The arming-disabled byte of each request on the wire, in send order.
+            function wireArmingDisabled() {
+                return send.mock.calls.map((call) => new Uint8Array(call[0] as ArrayBuffer)[5]);
+            }
+
+            function reply() {
+                const checksum = 0 ^ code;
+                MSP.read({ data: new Uint8Array([0x24, 0x4d, 0x3e, 0, code, checksum]).buffer });
+                return vi.advanceTimersByTimeAsync(0);
+            }
+
+            it("sends disable, enable, disable in call order when the calls come before any reply", async () => {
+                mspHelper.disableArming();
+                mspHelper.enableArmingForMotorTest();
+                mspHelper.disableArming();
+                // One request at a time is on the wire.
+                expect(send).toHaveBeenCalledTimes(1);
+
+                await reply();
+                expect(send).toHaveBeenCalledTimes(2);
+                await reply();
+                expect(send).toHaveBeenCalledTimes(3);
+                await reply();
+
+                expect(wireArmingDisabled()).toEqual([1, 0, 1]);
+                expect(fcStore.config.armingDisabled).toBe(true);
+                expect(fcStore.config.armingStateUnconfirmed).toBe(false);
+
+                // The FC got the disable request last, so a later disable sends nothing.
+                mspHelper.disableArming();
+                expect(send).toHaveBeenCalledTimes(3);
+                expect(MSP.callbacks).toHaveLength(0);
+            });
+
+            it("sends the last disable after the enable request fails, and a later disable then sends nothing", async () => {
+                vi.spyOn(console, "warn").mockImplementation(() => {});
+                mspHelper.disableArming();
+                mspHelper.enableArmingForMotorTest();
+                mspHelper.disableArming();
+
+                await reply();
+                // The enable request gets no reply.
+                await vi.advanceTimersByTimeAsync(MSP.TIMEOUT * MSP.MAX_RETRIES);
+                expect(fcStore.config.armingStateUnconfirmed).toBe(true);
+                await reply();
+
+                const wire = wireArmingDisabled();
+                expect(wire[0]).toBe(1);
+                expect(wire.at(-1)).toBe(1);
+                expect(wire.slice(1, -1).every((value) => value === 0)).toBe(true);
+                expect(fcStore.config.armingDisabled).toBe(true);
+                expect(fcStore.config.armingStateUnconfirmed).toBe(false);
+
+                const sent = send.mock.calls.length;
+                mspHelper.disableArming();
+                expect(send).toHaveBeenCalledTimes(sent);
+            });
+        });
+
+        it("clears the unconfirmed state when the store is reset for a new connection", () => {
+            fcStore.config.armingStateUnconfirmed = true;
+            fcStore.resetState();
+
+            expect(fcStore.config.armingStateUnconfirmed).toBe(false);
         });
     });
 });

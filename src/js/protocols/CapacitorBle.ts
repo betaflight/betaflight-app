@@ -24,6 +24,7 @@ import { bluetoothDevices, type BluetoothDeviceProfile } from "./devices";
 import { base64ToUint8Array, uint8ArrayToBase64 } from "../utils/bytes";
 import { registerListeners } from "./capacitorListeners";
 import type { SerialConnectOptions } from "../serial";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
 
 /** A scanned device as the native plugin reports it (`getDevices` in BetaflightBlePlugin.java). */
 export interface NativeBleDevice {
@@ -54,17 +55,12 @@ interface BetaflightBlePlugin {
     send(options: { data: string }): Promise<{ bytesSent?: number }>;
 }
 
-/** A device as this transport lists it. */
+/** A device as this transport lists it. It holds no native device info. */
 export interface CapacitorBleDevice {
     path: string;
     displayName: string;
     vendorId: number;
     productId: number;
-    address: string;
-    serviceUuid: string;
-    writeCharacteristic: string;
-    notifyCharacteristic: string;
-    rssi: number;
 }
 
 export interface CapacitorBleSendResult {
@@ -77,13 +73,14 @@ const logHead = "[CAPACITORBLE]";
 const plugin = (Capacitor as typeof Capacitor & { Plugins?: { BetaflightBle?: BetaflightBlePlugin } })?.Plugins
     ?.BetaflightBle;
 
-class CapacitorBle extends EventTarget {
-    connected: boolean;
-    connectionId: string | null;
-    devices: CapacitorBleDevice[];
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
+class CapacitorBle extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+    };
+
+    /** The native scan record of each listed device, by path. */
+    private readonly handles = new Map<string, NativeBleDevice>();
     deviceDescription: BluetoothDeviceProfile | null;
     /**
      * Settles once the native listeners are registered, and rejects if that failed.
@@ -97,12 +94,7 @@ class CapacitorBle extends EventTarget {
 
         // Set before the plugin check, so the fields hold their declared types even when
         // the plugin is missing and the constructor returns early.
-        this.connected = false;
-        this.connectionId = null;
-        this.devices = [];
         this.bitrate = 115200;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
         this.deviceDescription = null;
         this._listening = null;
 
@@ -135,10 +127,6 @@ class CapacitorBle extends EventTarget {
         );
     }
 
-    getConnectedDevice(): CapacitorBleDevice | null {
-        return this.devices.find((d) => d.path === this.connectionId) || null;
-    }
-
     async getDevices(): Promise<CapacitorBleDevice[]> {
         if (!plugin) return [];
 
@@ -147,24 +135,20 @@ class CapacitorBle extends EventTarget {
             const result = await plugin.getDevices({ serviceUuids });
             const devices = result?.devices || [];
 
-            this.devices = devices.map((d) => {
-                return {
-                    path: `bluetooth-${d.address}`,
-                    displayName: d.name || d.address,
-                    vendorId: 0,
-                    productId: 0,
-                    address: d.address,
-                    serviceUuid: d.serviceUuid,
-                    writeCharacteristic: d.writeCharacteristic,
-                    notifyCharacteristic: d.notifyCharacteristic,
-                    rssi: d.rssi,
-                };
-            });
+            this.handles.clear();
+            for (const d of devices) {
+                this.handles.set(`bluetooth-${d.address}`, d);
+            }
 
-            return this.devices;
+            return Array.from(this.handles, ([path, d]) => ({
+                path,
+                displayName: d.name || d.address,
+                vendorId: 0,
+                productId: 0,
+            }));
         } catch (error) {
             console.error(`${logHead} Failed to get BLE devices`, error);
-            this.devices = [];
+            this.handles.clear();
             return [];
         }
     }
@@ -175,14 +159,17 @@ class CapacitorBle extends EventTarget {
     }
 
     async connect(path: string, options?: SerialConnectOptions): Promise<boolean> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         if (!plugin) return false;
 
         // Ensure latest device list
-        if (!this.devices.length) {
+        if (this.handles.size === 0) {
             await this.getDevices();
         }
 
-        const device = this.devices.find((d) => d.path === path);
+        const device = this.handles.get(path);
         if (!device) {
             console.error(`${logHead} Device not found for path ${path}`);
             this.dispatchEvent(new CustomEvent("connect", { detail: false }));
@@ -203,7 +190,7 @@ class CapacitorBle extends EventTarget {
 
             const success = !!result?.success;
             this.connected = success;
-            this.connectionId = success ? device.path : null;
+            this.connectionId = success ? path : null;
             this.bytesSent = 0;
             this.bytesReceived = 0;
             this.bitrate = options?.baudRate ?? 115200;
@@ -219,7 +206,12 @@ class CapacitorBle extends EventTarget {
         }
     }
 
-    async disconnect(): Promise<boolean> {
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<boolean> {
         if (!plugin) return false;
         if (!this.connected) return true;
 

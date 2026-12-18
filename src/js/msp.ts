@@ -81,6 +81,12 @@ type MspReadInfo = ArrayBuffer | ArrayLike<number> | { data: ArrayBuffer | Array
 
 type Timer = ReturnType<typeof setTimeout>;
 
+// The virtual FC answers no MSP. Ask the facade: protocol stays set after a disconnect, so check
+// that the link is open too (a request while disconnected must still fail).
+function virtualLinkOpen(): boolean {
+    return serial.connected && serial.protocol === "virtual";
+}
+
 // Only MSP.promise creates errorAware entries, and it always passes a function, so the
 // `false` a legacy send_message caller may pass never reaches the errorAware paths.
 function errorAwareCallback(entry: MspRequest): MspCallback | undefined {
@@ -180,8 +186,7 @@ const MSP = {
     SDCARD_STATE_READY: 4,
 
     read(readInfo: MspReadInfo) {
-        const connectionStore = useConnectionStore();
-        if (connectionStore.virtualMode) {
+        if (virtualLinkOpen()) {
             return;
         }
 
@@ -218,17 +223,10 @@ const MSP = {
         if (this.message_checksum === expectedChecksum) {
             // message received, store dataview
             this.dataView = new MspDataView(this.message_buffer, 0, this.message_length_expected);
-        } else if (
-            (
-                serial._protocol as {
-                    shouldBypassCrc?: (expectedChecksum: number, computedChecksum: number) => boolean;
-                } | null
-            )?.shouldBypassCrc?.(expectedChecksum, this.message_checksum)
-        ) {
-            // Capability check: only the Bluetooth protocols implement shouldBypassCrc,
-            // for BT-11/CC2541 bridges that corrupt the MSP checksum to 0xff. The
-            // transport owns that rule, so this asks it rather than checking
-            // serial.protocol === "bluetooth".
+        } else if (serial.shouldBypassCrc(expectedChecksum, this.message_checksum)) {
+            // BT-11/CC2541 bridges corrupt the MSP checksum to 0xff. The connected transport
+            // owns that rule (per device and per frame), so MSP asks the facade rather than
+            // checking serial.protocol === "bluetooth".
             this.dataView = new MspDataView(this.message_buffer, 0, this.message_length_expected);
             this.crcError = false; // Override the CRC error for this specific case
         } else {
@@ -441,8 +439,7 @@ const MSP = {
         callback_sent?: (() => void) | false,
         callback_msp?: MspCallback | false,
     ): boolean {
-        const connectionStore = useConnectionStore();
-        if (code === undefined || !serial.connected || connectionStore.virtualMode) {
+        if (code === undefined || !serial.connected || virtualLinkOpen()) {
             if (callback_msp) {
                 (callback_msp as () => void)();
             }
@@ -486,12 +483,15 @@ const MSP = {
 
         // Per-code serialisation: an errorAware request whose code matches an in-flight
         // errorAware entry with a DIFFERENT buffer parks behind it (identical buffers
-        // dedup and attach instead). Same-code legacy entries never cause parking.
+        // dedup and attach instead). When the code already has parked requests, the
+        // request also parks, so that the wire order is the call order. Same-code legacy
+        // entries never cause parking.
         if (errorAware) {
             const differentInFlight = this.callbacks.some(
                 (i) => i.errorAware && i.code === code && !this._buffer_matches(i, view),
             );
-            if (differentInFlight) {
+            const queueNotEmpty = (this.parked.get(code)?.length ?? 0) > 0;
+            if (differentInFlight || queueNotEmpty) {
                 this._park(code, {
                     code,
                     requestBuffer: bufferOut,
@@ -549,7 +549,7 @@ const MSP = {
      *
      * After an errorAware exhaustion it notifies {@link MSP.onTimeout}. The dead-versus-slow-link
      * decision is deliberately made by that hook from the FC's actual traffic (see
-     * `handleConnectionTimeout` in serial_backend), not from this per-request failure — so a lone
+     * `handleConnectionTimeout` in connection_session), not from this per-request failure — so a lone
      * timeout on a high-latency transport does not tear down a healthy connection.
      *
      * @param {object} obj - the queued request entry (`code`, `requestBuffer`, `attempts`, `errorAware`, `callback`, `timer`, …).
@@ -638,8 +638,7 @@ const MSP = {
         data?: MspPayload,
         { notifyTimeout = true }: { notifyTimeout?: boolean } = {},
     ): Promise<MspResponse | undefined> {
-        const connectionStore = useConnectionStore();
-        if (code === undefined || connectionStore.virtualMode) {
+        if (code === undefined || virtualLinkOpen()) {
             return undefined;
         }
 
@@ -694,26 +693,29 @@ const MSP = {
         this.packet_error = 0; // reset CRC packet error counter for next session
 
         this.callbacks_cleanup(new MspCancelledError("Serial connection closed", undefined, "disconnected"));
-        // Tag the error so callers can distinguish an EXPECTED close-driven drain — a `save`/
-        // `exit` reboots the FC, closing the port before it can reply — from a genuine command
-        // failure. The save still succeeded; the board is just restarting.
+        // Tag the error so callers can tell an expected close from a command failure. A `save`/`exit`
+        // reboots the FC. Its reply ends on the "Rebooting" line, but the port can close before that
+        // line arrives. The save is then still done, and the board restarts.
         const closedError = Object.assign(new Error("Serial connection closed"), { connectionClosed: true });
         this._drain_cli_queue(closedError);
     },
 };
+
+const CLI_REBOOT_LINE = "Rebooting";
+
+function endCliReply(msp: typeof MSP): void {
+    msp.cli_output.push(msp.cli_buffer.join(""));
+    msp.cli_buffer.length = 0;
+    msp.state = msp.decoder_states.IDLE;
+    msp.cli_callback?.(msp.cli_output);
+}
 
 // One handler per decoder state, fed a byte at a time by MSP.read().
 const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) => void>> = {
     [MSP.decoder_states.CLI_COMMAND](chunk) {
         switch (chunk) {
             case this.symbols.END_OF_TEXT:
-                this.cli_output.push(this.cli_buffer.join(""));
-                this.cli_buffer.length = 0;
-                this.state = this.decoder_states.IDLE;
-                if (this.cli_callback) {
-                    const response = this.cli_output;
-                    this.cli_callback(response);
-                }
+                endCliReply(this);
                 break;
             case this.symbols.LINE_FEED:
                 this.cli_output.push(this.cli_buffer.join(""));
@@ -724,6 +726,11 @@ const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) =>
                 break;
             default:
                 this.cli_buffer.push(String.fromCodePoint(chunk));
+                // A reboot ends the reply with this line and no ETX.
+                // The link can stay open (BLE), so end the reply here.
+                if (this.cli_buffer.length === CLI_REBOOT_LINE.length && this.cli_buffer.join("") === CLI_REBOOT_LINE) {
+                    endCliReply(this);
+                }
                 break;
         }
     },

@@ -24,6 +24,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { i18n } from "../localization";
 import { gui_log } from "../gui_log";
 import { bluetoothDevices, type BluetoothDeviceProfile } from "./devices";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
 
 /** A peripheral as the Rust `ble_scan` command reports it (`ScannedDevice`). The name may be empty. */
 interface BleScannedDevice {
@@ -39,7 +40,6 @@ export interface TauriBlePort {
     vendorId: "unknown";
     /** The CoreBluetooth UUID, which is all there is to identify the peripheral by. */
     productId: string;
-    port: BleScannedDevice;
 }
 
 /** What the Rust `ble_connect` command reports: the GATT service that matched. */
@@ -62,17 +62,17 @@ export type TauriBlePayload = ArrayBuffer | ArrayLike<number>;
  *
  * Drives the Rust `ble_*` commands and receives notification bytes via the
  * `ble-data` / `ble-disconnected` events. Presents the same EventTarget interface
- * as `WebBluetooth`, so serial.js and serial_backend treat it identically.
+ * as `WebBluetooth`, so serial.js and the connection session treat it identically.
  */
-class TauriBle extends EventTarget {
-    connected: boolean;
-    connectionId: string | false;
+class TauriBle extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+    };
+
     deviceDescription: BluetoothDeviceProfile | null;
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
-    devices: TauriBlePort[];
+    /** The scan records of the last scan, by path. A failed scan keeps the last map. */
+    private readonly handles = new Map<string, BleScannedDevice>();
     _connectedDevice: TauriBlePort | null;
     _unlisten: UnlistenFn[];
     logHead: string;
@@ -81,16 +81,8 @@ class TauriBle extends EventTarget {
     constructor() {
         super();
 
-        this.connected = false;
-        this.connectionId = false;
         this.deviceDescription = null;
 
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
-
-        this.devices = [];
         this._connectedDevice = null;
         this._unlisten = [];
 
@@ -100,11 +92,6 @@ class TauriBle extends EventTarget {
 
         this.connect = this.connect.bind(this);
         this.handleDisconnect = this.handleDisconnect.bind(this);
-    }
-
-    /** Counts received bytes. Registered as the "receive" listener, whose CustomEvent carries the chunk. */
-    handleReceiveBytes(info: Event): void {
-        this.bytesReceived += (info as CustomEvent<Uint8Array>).detail.byteLength;
     }
 
     handleDisconnect(): void {
@@ -120,12 +107,7 @@ class TauriBle extends EventTarget {
             displayName: device.name || device.id,
             vendorId: "unknown",
             productId: device.id,
-            port: device,
         };
-    }
-
-    getConnectedDevice(): TauriBlePort | null {
-        return this._connectedDevice;
     }
 
     isBT11CorruptionPattern(expectedChecksum: number, computedChecksum?: number): boolean {
@@ -160,11 +142,15 @@ class TauriBle extends EventTarget {
     async getDevices(): Promise<TauriBlePort[]> {
         try {
             const found = await invoke<BleScannedDevice[]>("ble_scan");
-            this.devices = found.map((device) => this.createPort(device));
+            this.handles.clear();
+            for (const device of found) {
+                this.handles.set(`bluetooth_${device.id}`, device);
+            }
         } catch (e) {
             console.error(`${this.logHead} Scan failed: ${e}`);
         }
-        return this.devices;
+        // New entries, so that a caller that changes them does not change the map.
+        return [...this.handles.values()].map((device) => this.createPort(device));
     }
 
     // No OS device chooser on macOS — a scan surfaces the permission prompt and refreshes
@@ -186,9 +172,12 @@ class TauriBle extends EventTarget {
     }
 
     async connect(path: string, _options?: unknown): Promise<boolean> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         try {
-            const device = this.devices.find((d) => d.path === path);
-            const id = device ? device.port.id : path.replace(/^bluetooth_/, "");
+            const device = this.handles.get(path);
+            const id = device ? device.id : path.replace(/^bluetooth_/, "");
 
             // Drop listeners left over from a previous connection before re-registering,
             // otherwise reconnects leak listeners and duplicate receive/disconnect handling.
@@ -215,12 +204,11 @@ class TauriBle extends EventTarget {
             const result = await invoke<BleConnectResult>("ble_connect", { id, devices: descriptors });
 
             this.deviceDescription = bluetoothDevices.find((d) => d.serviceUuid === result.serviceUuid) ?? null;
-            this._connectedDevice = device ?? this._portInfo(id);
+            this._connectedDevice = this.createPort(device ?? { id });
             this.connected = true;
             this.connectionId = path;
             this.bytesReceived = 0;
             this.bytesSent = 0;
-            this.failed = 0;
 
             this.addEventListener("receive", this.handleReceiveBytes);
 
@@ -236,11 +224,12 @@ class TauriBle extends EventTarget {
         }
     }
 
-    _portInfo(id: string): TauriBlePort {
-        return { path: `bluetooth_${id}`, displayName: id, vendorId: "unknown", productId: id, port: { id } };
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
     }
 
-    async disconnect(): Promise<boolean> {
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<boolean> {
         this.connected = false;
         this.bytesReceived = 0;
         this.bytesSent = 0;
@@ -251,7 +240,7 @@ class TauriBle extends EventTarget {
             this.removeEventListener("receive", this.handleReceiveBytes);
             this.deviceDescription = null;
             this._connectedDevice = null;
-            this.connectionId = false;
+            this.connectionId = null;
             this.bt11_crc_corruption_logged = false;
             this.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
             return true;

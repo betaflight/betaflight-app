@@ -20,12 +20,14 @@
  */
 
 import { ref } from "vue";
-import DeviceHandler from "../device_handler";
+import Discovery from "../discovery";
 import FileSystem from "../FileSystem";
 import { generateFilename } from "./generate_filename";
 import { gui_log } from "../gui_log";
 import { i18n } from "../localization";
 import { serial } from "../serial";
+import type { Lease } from "../connection_manager";
+import { DEFAULT_BAUDS, useDevicesStore } from "../../stores/devices";
 
 /**
  *
@@ -97,6 +99,8 @@ class AutoBackup {
     invalidCharCount = 0;
     /** Told whether the backup succeeded, so the caller can go on to flash. */
     callback: ((result: boolean) => void) | null = null;
+    /** The lease of the flash that the backup is a part of. The backup opens and closes the link through it. */
+    lease: Lease | null = null;
     // Store bound handler references to ensure proper removal
     boundReadSerialAdapter: SerialListener | null = null;
     boundHandleConnect: SerialListener | null = null;
@@ -130,7 +134,10 @@ class AutoBackup {
         }
     }
 
-    handleConnect(openInfo: Event) {
+    handleConnect(event: Event) {
+        // serial.connect reports the result in the detail of its "connect" event: false when the
+        // port did not open. The event object itself is always set.
+        const openInfo = (event as CustomEvent<unknown>).detail;
         console.log("Connected to serial port:", openInfo);
         if (openInfo) {
             // Ensure we have a fresh start
@@ -144,6 +151,10 @@ class AutoBackup {
             void this.run();
         } else {
             gui_log(i18n.getMessage("serialPortOpenFail"));
+            this.cleanupListeners();
+            // The port did not open, so the backup cannot run. Tell the caller, or the flash that
+            // waits for the backup keeps its lease and every tab change stays blocked.
+            this.callback?.(false);
         }
     }
 
@@ -188,7 +199,7 @@ class AutoBackup {
     onClose() {
         this.boundHandleDisconnect = this.handleDisconnect.bind(this);
         serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
-        void serial.disconnect();
+        void this.lease?.disconnect();
     }
 
     async save(data: string) {
@@ -384,25 +395,33 @@ class AutoBackup {
         this.sendSerial(`${line}\n`, callback);
     }
 
-    execute(callback: (result: boolean) => void) {
+    /**
+     * Backs up the configuration of the selected device.
+     * @param lease - the lease of the flash: the backup runs under it and does not take its own
+     * @param callback - told whether the backup succeeded
+     */
+    execute(lease: Lease, callback: (result: boolean) => void) {
         // Reset state at the beginning of a new run
         this.resetBuffer();
+        this.lease = lease;
         this.callback = callback;
         this.cleanupListeners();
 
-        const port = DeviceHandler.devicePicker.selectedDevice;
-        const baud = DeviceHandler.devicePicker.selectedBauds;
+        const selection = useDevicesStore().selected;
+        const baud = DEFAULT_BAUDS;
 
-        if (port.startsWith("capacitor-")) {
-            // Skip backup on Android (serial disconnect causes device loss), proceed with flashing
-            console.log("AutoBackup: Skipping backup on Android capacitor port");
+        if (selection?.type === "serial" && !serial.capabilitiesOf(selection).backupSupported) {
+            // The transport cannot back up (on Android a serial close loses the device): flash
+            // without a backup.
+            console.log("AutoBackup: Skipping backup, the serial transport does not support it");
             if (this.callback) {
                 this.callback(true);
             }
-        } else if (DeviceHandler.isSerialDevicePath(port)) {
+        } else if (selection?.type === "serial" && Discovery.isListedDevice(selection)) {
             this.boundHandleConnect = this.handleConnect.bind(this);
             serial.addEventListener("connect", this.boundHandleConnect, { once: true });
-            void serial.connect(port, { baudRate: baud }, undefined);
+            // A refused connect (the flash lease ended) sends a "connect" event with false too.
+            void lease.connect(selection, { baudRate: baud });
         } else {
             gui_log(i18n.getMessage("firmwareFlasherNoValidPort"));
             // Release the flasher: without this the backup never finishes and Flash looks hung.

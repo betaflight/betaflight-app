@@ -23,6 +23,7 @@ import { Capacitor, type PluginListenerHandle } from "@capacitor/core";
 import { base64ToUint8Array, uint8ArrayToBase64 } from "../utils/bytes";
 import { registerListeners, removeListeners } from "./capacitorListeners";
 import { bracketHost, unbracketHost } from "../utils/host";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
 
 /**
  * The native BetaflightTcp Capacitor plugin (BetaflightTcpPlugin.java). A call that fails
@@ -78,17 +79,15 @@ export interface CapacitorTcpSendResult {
     bytesSent: number;
 }
 
-class CapacitorTcp extends EventTarget {
+class CapacitorTcp extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        rawTcp: true,
+    };
+
     readonly link: string;
-    connected: boolean;
-    /** The path passed to connect(), while connected; null otherwise. */
-    connectionId: string | null;
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
     logHead: string;
     address: string;
     plugin: BetaflightTcpPlugin | undefined;
@@ -103,14 +102,7 @@ class CapacitorTcp extends EventTarget {
         super();
 
         this.link = options.link ?? DEFAULT_TCP_LINK;
-        this.connected = false;
-        this.connectionId = null;
         this.connectionInfo = null;
-
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
 
         this.logHead = "[TCP]";
 
@@ -176,10 +168,6 @@ class CapacitorTcp extends EventTarget {
         return this.plugin!;
     }
 
-    handleReceiveBytes(info: { detail: { byteLength: number } }): void {
-        this.bytesReceived += info.detail.byteLength;
-    }
-
     handleDisconnect(): void {
         void this.disconnect();
     }
@@ -195,21 +183,14 @@ class CapacitorTcp extends EventTarget {
         };
     }
 
-    getConnectedDevice(): CapacitorTcpDevice {
-        return {
-            path: this.address,
-            displayName: `Betaflight TCP`,
-            vendorId: 0,
-            productId: 0,
-            port: 0,
-        };
-    }
-
     async getDevices(): Promise<CapacitorTcpDevice[]> /* NOSONAR: implements the async SerialProtocol interface */ {
         return [];
     }
 
-    async connect(path: string, _options?: unknown): Promise<void> {
+    async connect(path: string, _options?: unknown): Promise<boolean | void> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         try {
             await this._listening;
             const url = new URL(path);
@@ -245,7 +226,12 @@ class CapacitorTcp extends EventTarget {
         }
     }
 
-    async disconnect(): Promise<void> {
+    disconnect(): Promise<void> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<void> {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

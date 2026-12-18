@@ -22,6 +22,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { bracketHost, unbracketHost } from "../utils/host";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
 
 /** A port entry as this transport lists it; a TCP endpoint has no USB identity. */
 export interface TauriTcpDevice {
@@ -29,7 +30,6 @@ export interface TauriTcpDevice {
     displayName: string;
     vendorId: number;
     productId: number;
-    port: number;
 }
 
 /** A bridge as `mdns_browse` reports it (see mdns.rs). */
@@ -72,21 +72,20 @@ interface TcpClosedPayload {
  * receives bytes via the `tcp-data` / `tcp-closed` events. Each instance owns
  * one named link, so several instances can hold independent sockets.
  */
-class TauriTcp extends EventTarget {
+class TauriTcp extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        rawTcp: true,
+    };
+
     readonly link: string;
-    connected: boolean;
-    /** The path passed to connect(), while connected; null otherwise. */
-    connectionId: string | null;
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
     logHead: string;
     address: string;
     _unlisten: UnlistenFn[];
-    devices: TauriTcpDevice[];
+    /** Bridges found via mDNS (see mdns.rs), by path. A failed browse keeps the last map. */
+    private readonly handles = new Map<string, MdnsBridge>();
     deviceMonitorInterval: ReturnType<typeof setInterval> | null;
     deviceCheckInFlight: boolean;
 
@@ -95,14 +94,7 @@ class TauriTcp extends EventTarget {
 
         this.link = options.link ?? "main";
 
-        this.connected = false;
-        this.connectionId = null;
         this.connectionInfo = null;
-
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
 
         this.logHead = "[TCP]";
 
@@ -110,8 +102,6 @@ class TauriTcp extends EventTarget {
 
         this._unlisten = [];
 
-        // Bridges found via mDNS (see mdns.rs); kept so a failed browse keeps the last list.
-        this.devices = [];
         this.deviceMonitorInterval = null;
         this.deviceCheckInFlight = false;
 
@@ -122,16 +112,12 @@ class TauriTcp extends EventTarget {
         }
     }
 
-    handleReceiveBytes(info: { detail: { byteLength: number } }): void {
-        this.bytesReceived += info.detail.byteLength;
-    }
-
     handleDisconnect(): void {
         void this.disconnect();
     }
 
     _portInfo(path: string): TauriTcpDevice {
-        return { path, displayName: "Betaflight TCP", vendorId: 0, productId: 0, port: 0 };
+        return { path, displayName: "Betaflight TCP", vendorId: 0, productId: 0 };
     }
 
     // Accept "tcp://host:port", "host:port" or a bare "host". The manual-entry box
@@ -152,19 +138,20 @@ class TauriTcp extends EventTarget {
         return this._portInfo(url);
     }
 
-    getConnectedDevice(): TauriTcpDevice {
-        return this._portInfo(this.address);
-    }
-
     /**
-     * @returns a port entry for the picker, or null when the bridge has no address yet
+     * @returns the path of the bridge, or null when the bridge has no address yet
      */
-    _bridgePort(bridge: MdnsBridge): TauriTcpDevice | null {
+    _bridgePath(bridge: MdnsBridge): string | null {
         const address = bridge.addresses[0];
         if (!address) {
             return null;
         }
-        return { ...this._portInfo(`tcp://${bracketHost(address)}:${bridge.port}`), displayName: bridge.name };
+        return `tcp://${bracketHost(address)}:${bridge.port}`;
+    }
+
+    /** New port entries built from the map. A caller can change them and the map stays the same. */
+    private _entries(): TauriTcpDevice[] {
+        return [...this.handles].map(([path, bridge]) => ({ ...this._portInfo(path), displayName: bridge.name }));
     }
 
     /**
@@ -174,13 +161,17 @@ class TauriTcp extends EventTarget {
     async getDevices(): Promise<TauriTcpDevice[]> {
         try {
             const bridges = await invoke<MdnsBridge[]>("mdns_browse");
-            this.devices = bridges
-                .map((bridge) => this._bridgePort(bridge))
-                .filter((port): port is TauriTcpDevice => port !== null);
+            this.handles.clear();
+            for (const bridge of bridges) {
+                const path = this._bridgePath(bridge);
+                if (path) {
+                    this.handles.set(path, bridge);
+                }
+            }
         } catch (e) {
             console.warn(`${this.logHead} mDNS browse failed:`, e);
         }
-        return this.devices;
+        return this._entries();
     }
 
     startDeviceMonitoring(): void {
@@ -208,7 +199,8 @@ class TauriTcp extends EventTarget {
     }
 
     async checkDeviceChanges(): Promise<void> {
-        const previous = this.devices;
+        // Copy the old entries before getDevices() refreshes the map. Else the diff compares the new map with itself.
+        const previous = this._entries();
         const current = await this.getDevices();
         for (const removed of previous.filter((old) => !current.some((now) => now.path === old.path))) {
             this.dispatchEvent(new CustomEvent<TauriTcpDevice>("removedDevice", { detail: removed }));
@@ -234,6 +226,9 @@ class TauriTcp extends EventTarget {
     }
 
     async connect(path: string, _options?: unknown): Promise<boolean> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         try {
             const { host, port } = this._parseAddress(path);
 
@@ -279,7 +274,12 @@ class TauriTcp extends EventTarget {
         }
     }
 
-    async disconnect(): Promise<boolean> {
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<boolean> {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

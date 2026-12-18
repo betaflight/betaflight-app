@@ -19,11 +19,13 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import MspHelper from "./MSPHelper";
+import { mspHelper } from "./MSPHelper";
 import { i18n } from "../localization";
 import MSP from "../msp";
 import { useFlightControllerStore } from "../../stores/fc";
 import { serial } from "../serial";
+import type { ConnectableAddress } from "../device_address";
+import type { Lease } from "../connection_manager";
 import MSPCodes from "./MSPCodes";
 import { gui_log } from "../gui_log";
 import { addTimeout, removeTimeout } from "../timers";
@@ -46,7 +48,9 @@ function readSerialAdapter(e: Event) {
 
 class MSPConnectorImpl {
     baud: number | undefined = undefined;
-    port: string | undefined = undefined;
+    port: ConnectableAddress | undefined = undefined;
+    /** The lease of the flash. The connector opens and closes the link through it. */
+    lease: Lease | null = null;
     onConnectCallback: ConnectorCallback | undefined = undefined;
     onTimeoutCallback: ConnectorCallback | undefined = undefined;
     onFailureCallback: ConnectorCallback | undefined;
@@ -59,7 +63,7 @@ class MSPConnectorImpl {
     readonly boundHandleDisconnect = (e: Event) => this.handleDisconnect(e);
 
     _disconnectAfterMspTimeout() {
-        void serial.disconnect((result: unknown) => {
+        void this.closeLink((result: unknown) => {
             console.log("Disconnected", result);
 
             MSP.clearListeners();
@@ -72,6 +76,16 @@ class MSPConnectorImpl {
                     MSP.disconnect_cleanup();
                 });
         });
+    }
+
+    /** Closes the link through the lease of the flash. */
+    private closeLink(callback: (result: unknown) => void): Promise<boolean | void> {
+        if (!this.lease) {
+            console.warn("MSPConnector: no lease, so no link to close");
+            callback(false);
+            return Promise.resolve(false);
+        }
+        return this.lease.disconnect(callback);
     }
 
     handleConnect(openInfo: unknown) {
@@ -95,7 +109,6 @@ class MSPConnectorImpl {
             serial.removeEventListener("receive", readSerialAdapter);
             serial.addEventListener("receive", readSerialAdapter);
 
-            const mspHelper = new MspHelper();
             MSP.listen(mspHelper.process_data.bind(mspHelper));
 
             MSP.send_message(MSPCodes.MSP_API_VERSION, false, false, () => {
@@ -124,17 +137,23 @@ class MSPConnectorImpl {
         MSP.clearListeners();
         MSP.disconnect_cleanup();
 
-        // Flashing path does not run serial_backend disconnectHandler; clear stale UI state if anything set it.
+        // Flashing path does not run the session's disconnectHandler; clear stale UI state if anything set it.
         connectionStore.connectionValid = false;
     }
 
+    /**
+     * Opens the link and reads the MSP API version.
+     * @param lease - the lease of the flash: the connector runs under it and does not take its own
+     */
     connect(
-        port: string,
+        lease: Lease,
+        port: ConnectableAddress,
         baud: number | undefined,
         onConnectCallback: ConnectorCallback,
         onTimeoutCallback: ConnectorCallback,
         onFailureCallback: ConnectorCallback,
     ) {
+        this.lease = lease;
         this.port = port;
         this.baud = baud;
         this.onConnectCallback = onConnectCallback;
@@ -147,14 +166,14 @@ class MSPConnectorImpl {
         serial.removeEventListener("disconnect", this.boundHandleDisconnect);
         serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
 
-        // The connect event above reports the result.
-        void serial.connect(this.port, { baudRate: this.baud });
+        // The connect event above reports the result, also for a connect that the lease refuses.
+        void lease.connect(this.port, { baudRate: this.baud });
     }
 
     disconnect(onDisconnectCallback: ConnectorCallback) {
         this.onDisconnectCallback = onDisconnectCallback;
 
-        void serial.disconnect((result: unknown) => {
+        void this.closeLink((result: unknown) => {
             MSP.clearListeners();
             console.log("Disconnected", result);
 

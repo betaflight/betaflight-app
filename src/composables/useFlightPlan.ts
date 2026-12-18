@@ -23,7 +23,7 @@ import { reactive, computed } from "vue";
 import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
-import MSP from "../js/msp";
+import { exitAndReconnect, findCliError, isConnectionClosedError, saveAndReconnect, send } from "./useMspCliSession";
 
 const STORAGE_KEY = "flightPlans";
 const DEFAULT_ALTITUDE = 400;
@@ -381,17 +381,27 @@ export function useFlightPlan() {
         console.log("Cancelled editing");
     };
 
-    // Send a CLI command and return the response lines as a Promise
-    const sendCliCommand = (cmd: string) => {
-        return new Promise<string[]>((resolve, reject) => {
-            MSP.send_cli_command(cmd, (data) => {
-                if (data && Array.isArray(data) && data.length > 0) {
-                    resolve([...data]);
-                } else {
-                    reject(new Error(`Empty response for: ${cmd}`));
-                }
-            });
-        });
+    // Send a CLI command and return the response lines. send() has a timeout. A reply with
+    // `###ERROR` (for example, a refused `waypoint insert`) is a failure.
+    const sendCliCommand = async (cmd: string) => {
+        const lines = await send(cmd);
+        if (lines.length === 0) {
+            throw new Error(`Empty response for: ${cmd}`);
+        }
+        const error = findCliError(lines);
+        if (error) {
+            throw new Error(error);
+        }
+        return lines;
+    };
+
+    // A CLI `save` reboots the FC. saveAndReconnect() opens the reboot window before it and
+    // reconnects after the reboot, as for a Presets save.
+    const saveOnFC = async () => {
+        const { ok, error } = await saveAndReconnect();
+        if (!ok) {
+            throw error;
+        }
     };
 
     // Parse a "waypoint insert ..." CLI line into a waypoint object
@@ -476,11 +486,21 @@ export function useFlightPlan() {
         }
     };
 
+    // A waypoint command failed, so the FC RAM can hold a partial plan. Leave the CLI with no
+    // save: the FC drops the changes that are not saved and reboots with the plan in its EEPROM.
+    // When the port closed, `exit` cannot reach the FC. Send no `exit` and start no reconnect.
+    const discardOnFC = async (error: unknown) => {
+        console.error("A flight plan command failed on the FC:", error);
+        gui_log(i18n.getMessage("flightPlanFCSaveError"));
+        if (!isConnectionClosedError(error)) {
+            await exitAndReconnect();
+        }
+    };
+
     // Save waypoints to flight controller via CLI
     const saveToFC = async () => {
+        const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
         try {
-            const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
-
             // Clear existing waypoints on FC
             await sendCliCommand("waypoint clear");
 
@@ -488,9 +508,14 @@ export function useFlightPlan() {
             for (let i = 0; i < sorted.length; i++) {
                 await sendCliCommand(waypointToCliCommand(sorted[i], i));
             }
+        } catch (error) {
+            await discardOnFC(error);
+            return;
+        }
 
+        try {
             // Persist to EEPROM
-            await sendCliCommand("save");
+            await saveOnFC();
 
             gui_log(i18n.getMessage("flightPlanSavedToFC"));
 
@@ -507,7 +532,13 @@ export function useFlightPlan() {
     const clearOnFC = async () => {
         try {
             await sendCliCommand("waypoint clear");
-            await sendCliCommand("save");
+        } catch (error) {
+            await discardOnFC(error);
+            return;
+        }
+
+        try {
+            await saveOnFC();
             gui_log(i18n.getMessage("flightPlanClearedFC"));
         } catch (error) {
             console.error("Failed to clear flight plan on FC:", error);

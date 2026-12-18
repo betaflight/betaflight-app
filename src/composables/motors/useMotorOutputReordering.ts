@@ -59,7 +59,9 @@ export function useMotorOutputReordering() {
             MSPCodes.MSP2_SET_MOTOR_OUTPUT_REORDERING,
             mspHelper.crunch(MSPCodes.MSP2_SET_MOTOR_OUTPUT_REORDERING),
             false,
-            () => saveAndReboot(),
+            () => {
+                saveAndReboot().catch((error: unknown) => console.error("Motor output order save failed:", error));
+            },
         );
     };
 

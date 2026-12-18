@@ -23,6 +23,14 @@ import { i18n } from "../localization";
 import { gui_log } from "../gui_log";
 import { bluetoothDevices, pickCharacteristics, type BluetoothDeviceProfile } from "./devices";
 import type { SerialConnectOptions, SerialPayload } from "../serial";
+import { SerialTransport, NO_CAPABILITIES, type TransportCapabilities } from "./SerialTransport";
+
+/** A setup that fails within this time after a close is tried again (see connect()). */
+const REOPEN_WINDOW_MS = 5000;
+/** The delay before each new try. */
+const REOPEN_RETRY_DELAY_MS = 500;
+/** The maximum number of setups in one open, the first included. */
+const MAX_SETUP_TRIES = 3;
 
 /** The W3C `BluetoothRemoteGATTCharacteristic`, as far as this transport uses it. */
 interface BleCharacteristic extends EventTarget {
@@ -76,7 +84,6 @@ export interface WebBluetoothPort {
     displayName: string;
     vendorId: "unknown";
     productId: string;
-    port: BleDevice;
 }
 
 type SendCallback = (result: { error: unknown; bytesSent: number }) => void;
@@ -93,27 +100,30 @@ export interface WebBluetoothSendResult {
  *
  */
 
-class WebBluetooth extends EventTarget {
-    connected: boolean;
+class WebBluetooth extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+    };
+
     openRequested: boolean;
     openCanceled: boolean;
+    /** Counts the opens. An open whose number is not the last one was replaced. */
+    private openGeneration = 0;
     closeRequested: boolean;
     transmitting: boolean;
     // Never written by this transport; kept for parity with the other protocols.
     connectionInfo: null;
     lastWrite: null;
-    bitrate: number | undefined;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
-    devices: WebBluetoothPort[];
+    /**
+     * The listed devices, by path. Only this transport reads the handles: getDevices() and the
+     * events give new entries without them.
+     */
+    private readonly handles = new Map<string, BleDevice>();
     device: BleDevice | null;
-    _teardown: Promise<boolean> | null;
     logHead: string;
     bluetooth: BluetoothApi | undefined;
     bt11_crc_corruption_logged: boolean;
-    /** Unset until the first connect; a teardown resets it to false, not null. */
-    connectionId?: string | false;
     /** Serialises writes; send() chains each write onto it. */
     writeQueue: Promise<void> = Promise.resolve();
     server: BleServer | undefined;
@@ -127,7 +137,6 @@ class WebBluetooth extends EventTarget {
     constructor() {
         super();
 
-        this.connected = false;
         this.openRequested = false;
         this.openCanceled = false;
         this.closeRequested = false;
@@ -135,16 +144,7 @@ class WebBluetooth extends EventTarget {
         this.connectionInfo = null;
         this.lastWrite = null;
 
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
-
-        this.devices = [];
         this.device = null;
-        // Resolved (never-rejecting) promise of an in-flight disconnect teardown;
-        // connect() awaits it so open and close can never interleave.
-        this._teardown = null;
 
         this.logHead = "[BLUETOOTH]";
 
@@ -173,47 +173,34 @@ class WebBluetooth extends EventTarget {
         this.bluetooth.addEventListener("gattserverdisconnected", (e) =>
             this.handleRemovedDevice(e.target as BleDevice),
         );
-
-        this._bootstrap();
-    }
-
-    // Kept out of the constructor body, which must not start async work (Sonar S7059).
-    private _bootstrap(): void {
-        // loadDevices() catches and logs its own failures.
-        void this.loadDevices();
     }
 
     handleNewDevice(device: BleDevice): WebBluetoothPort {
         const added = this.createPort(device);
-        this.devices.push(added);
+        this.handles.set(added.path, device);
         this.dispatchEvent(new CustomEvent<WebBluetoothPort>("addedDevice", { detail: added }));
 
         return added;
     }
 
     handleRemovedDevice(device: BleDevice): void {
-        const removed = this.devices.find((port) => port.port === device);
+        const removed = this.createPort(device);
 
-        // The list does not hold this device. Both `disconnect` and `gattserverdisconnected`
+        // The map does not hold this device. Both `disconnect` and `gattserverdisconnected`
         // can report the same device, so the second event finds nothing. There is no device to
         // report.
-        if (!removed) {
+        if (this.handles.get(removed.path) !== device) {
             return;
         }
 
-        this.devices = this.devices.filter((port) => port.port !== device);
+        this.handles.delete(removed.path);
         this.dispatchEvent(new CustomEvent<WebBluetoothPort>("removedDevice", { detail: removed }));
     }
 
-    // Added as a listener unbound: an EventTarget calls it with `this` set to the target.
-    handleReceiveBytes(info: { detail: { byteLength: number } }): void {
-        this.bytesReceived += info.detail.byteLength;
-    }
-
     // Unsolicited disconnect (the device's gattserverdisconnected/disconnect event). Tear the
-    // connection down so serial_backend returns to the landing tab. The guard skips the
+    // connection down so the session returns to the landing tab. The guard skips the
     // re-entrant event our own gatt.disconnect() triggers. The device is intentionally NOT
-    // removed from the list — BLE links drop transiently (reboot/boot bounce) and the paired
+    // removed from the map — BLE links drop transiently (reboot/boot bounce) and the paired
     // device can be reconnected by path, so removing it would only force needless re-discovery.
     handleDisconnect(): void {
         if (this.closeRequested) {
@@ -223,14 +210,10 @@ class WebBluetooth extends EventTarget {
         void this.disconnect();
     }
 
-    getConnectedDevice(): BleDevice | null {
-        return this.device;
-    }
-
     // Derive a stable path from the Web Bluetooth device.id. That id is the
     // browser's persistent per-device identifier, so the SAME device always
-    // yields the SAME path across loadDevices()/refreshes — surviving an FC
-    // reboot that rebuilds the device list. A bare counter (the old behaviour)
+    // yields the SAME path each time getDevices() builds the entries — surviving an FC
+    // reboot that lists the devices again. A bare counter (the old behaviour)
     // was an ordinal reassigned/reset on every rebuild, so a pinned path could
     // silently re-map to a different device. Mirrors CapacitorBle's
     // `bluetooth-${address}`; the `bluetooth` prefix keeps serial.js
@@ -239,11 +222,10 @@ class WebBluetooth extends EventTarget {
         return {
             path: `bluetooth_${device.id}`,
             // A device may advertise no name. Fall back to its id, as CapacitorBle falls back to
-            // the address, so the picker shows something and device_handler can match on it.
+            // the address, so the picker shows something and discovery can match on it.
             displayName: device.name || device.id,
             vendorId: "unknown",
             productId: device.id,
-            port: device,
         };
     }
 
@@ -278,22 +260,8 @@ class WebBluetooth extends EventTarget {
         return false;
     }
 
-    async loadDevices(): Promise<void> {
-        try {
-            const ports = await this.getDevices();
-
-            // getDevices() returns the already-built port wrappers, so rebuild from
-            // each wrapper's underlying Web Bluetooth device (port.port). Because the
-            // path is derived from device.id, re-running loadDevices() is idempotent:
-            // the same device keeps the same path across refreshes.
-            this.devices = ports.map((wrapper) => this.createPort(wrapper.port));
-        } catch (error) {
-            console.error(`${this.logHead} Failed to load devices:`, error);
-        }
-    }
-
-    async requestPermissionDevice(): Promise<WebBluetoothPort | null | undefined> {
-        let newPermissionPort: WebBluetoothPort | null | undefined = null;
+    async requestPermissionDevice(): Promise<WebBluetoothPort | null> {
+        let newPermissionPort: WebBluetoothPort | null = null;
 
         const uuids: string[] = [];
         bluetoothDevices.forEach((device) => {
@@ -305,8 +273,9 @@ class WebBluetooth extends EventTarget {
         try {
             // Without Web Bluetooth this throws, and the catch below reports it.
             const userSelectedPort = await this.bluetooth!.requestDevice(options);
-            newPermissionPort = this.devices.find((port) => port.port === userSelectedPort);
-            newPermissionPort ??= this.handleNewDevice(userSelectedPort);
+            const listed = this.createPort(userSelectedPort);
+            newPermissionPort =
+                this.handles.get(listed.path) === userSelectedPort ? listed : this.handleNewDevice(userSelectedPort);
             console.info(`${this.logHead} User selected Bluetooth device from permissions:`, newPermissionPort.path);
         } catch (error) {
             console.error(`${this.logHead} User didn't select any Bluetooth device when requesting permission:`, error);
@@ -315,7 +284,8 @@ class WebBluetooth extends EventTarget {
     }
 
     async getDevices(): Promise<WebBluetoothPort[]> /* NOSONAR: implements the async SerialProtocol interface */ {
-        return this.devices;
+        // The path comes from device.id, so a new entry for a device has the same path each time.
+        return [...this.handles.values()].map((device) => this.createPort(device));
     }
 
     getAvailability(): void {
@@ -326,58 +296,63 @@ class WebBluetooth extends EventTarget {
         });
     }
 
-    async connect(path: string, options: SerialConnectOptions): Promise<void> {
-        // Serialize behind an in-flight teardown: a connect started mid-teardown would
-        // reset closeRequested under it and have its device/characteristics torn down
-        // by the resumed cleanup. The teardown promise never rejects.
-        if (this._teardown) {
-            await this._teardown;
-            this._teardown = null;
+    async connect(path: string, options: SerialConnectOptions): Promise<boolean | void> {
+        // A newer open replaces this one. This open then stops, and does not change the state of
+        // the newer open or send an event that its caller would get.
+        const generation = ++this.openGeneration;
+        const replaced = () => generation !== this.openGeneration;
+
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
+        if (replaced()) {
+            return false;
         }
 
         this.openRequested = true;
+        // A cancel of a replaced open does not apply to this open.
+        this.openCanceled = false;
         this.closeRequested = false;
 
         // An unknown path throws here, and serial.connect() logs the rejection.
-        this.device = this.devices.find((device) => device.path === path)!.port;
+        const device = this.handles.get(path)!;
+        this.device = device;
 
         console.log(`${this.logHead} Opening connection with ID: ${path}, Baud: ${options.baudRate}`);
 
-        this.device.addEventListener("gattserverdisconnected", this.handleDisconnect);
+        // A close or a cancel (serial.cancelPendingOpen()) during the open changes this count.
+        const closeRequests = this.closeRequestCount;
+        const cancelled = () => this.openCanceled || this.closeRequestCount !== closeRequests;
 
-        let setupComplete = false;
-        try {
-            console.log(`${this.logHead} Connecting to GATT Server`);
+        const setup = await this.setUpWithRetries(replaced, cancelled);
 
-            await this.gattConnect();
-
-            gui_log(i18n.getMessage("bluetoothConnected", [this.device.name ?? ""]));
-
-            await this.getServices();
-            await this.getCharacteristics();
-            await this.startNotifications();
-            setupComplete = true;
-        } catch (error) {
-            console.error(`${this.logHead} Connection setup failed:`, error);
-            gui_log(i18n.getMessage("bluetoothConnectionError", [String(error)]));
+        if (replaced()) {
+            return this.endReplacedOpen(device);
         }
 
-        // gatt can report connected while setup threw and left no usable characteristics,
-        // so require setup to have completed. Optional-chained: an unsolicited disconnect
-        // during setup nulls this.device.
-        const connectionInfo = setupComplete && this.device?.gatt?.connected;
+        const connectionInfo = setup === true;
+        if (!connectionInfo) {
+            // Only the last failure goes to the log panel. The tries before it are in the console.
+            gui_log(i18n.getMessage("bluetoothConnectionError", [String(setup)]));
+            // Without a listener, the drop of a link that a failed setup left is not seen. Close it.
+            this.abandonSetup();
+        }
+        if (cancelled()) {
+            // Also a cancel that did not come through disconnect(), so that the open does not
+            // complete with nobody listening.
+            this.openCanceled = true;
+        }
 
         if (connectionInfo && !this.openCanceled) {
             this.connected = true;
             this.connectionId = path;
-            this.bitrate = options.baudRate;
+            this.bitrate = options.baudRate ?? 0;
             this.bytesReceived = 0;
             this.bytesSent = 0;
-            this.failed = 0;
             this.openRequested = false;
 
             this.device!.addEventListener("disconnect", this.handleDisconnect);
-            this.addEventListener("receive", this.handleReceiveBytes as unknown as EventListener);
+            this.addEventListener("receive", this.handleReceiveBytes);
 
             console.log(`${this.logHead} Connection opened with ID: ${this.connectionId}, Baud: ${options.baudRate}`);
 
@@ -388,6 +363,10 @@ class WebBluetooth extends EventTarget {
             console.log(`${this.logHead} Connection opened with ID: ${path}, but request was canceled, disconnecting`);
             // some bluetooth dongles/dongle drivers really doesn't like to be closed instantly, adding a small delay
             setTimeout(() => {
+                if (replaced()) {
+                    this.endReplacedOpen(device);
+                    return;
+                }
                 this.openRequested = false;
                 this.openCanceled = false;
                 // disconnect() takes no callback, so this used to pass one that never ran and the
@@ -404,6 +383,104 @@ class WebBluetooth extends EventTarget {
             this.openRequested = false;
             console.log(`${this.logHead} Failed to open bluetooth port`);
             this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: false }));
+        }
+    }
+
+    /**
+     * Sets up the link. gatt.disconnect() returns before the OS drops the link. An open soon
+     * after a close can use the old link, and its setup fails when that link drops. So a setup
+     * that fails soon after a close is tried again after a delay.
+     * @param replaced - true when a newer open replaced this open
+     * @param cancelled - true when a close or a cancel came during this open
+     * @returns true when the setup is complete and the link is up; otherwise the last failure
+     */
+    private async setUpWithRetries(replaced: () => boolean, cancelled: () => boolean): Promise<unknown> {
+        let tries = 1;
+        let setup = await this.setUpLink();
+
+        while (
+            setup !== true &&
+            tries < MAX_SETUP_TRIES &&
+            !replaced() &&
+            !cancelled() &&
+            this.closedWithin(REOPEN_WINDOW_MS)
+        ) {
+            console.log(`${this.logHead} Setup failed soon after the last close. Trying again.`);
+            this.abandonSetup();
+            // Each try waits for the try before it, so the awaits in this loop are sequential.
+            await new Promise((resolve) => setTimeout(resolve, REOPEN_RETRY_DELAY_MS)); // NOSONAR typescript:S9382
+            if (replaced() || cancelled() || !this.device) {
+                break;
+            }
+            tries++;
+            setup = await this.setUpLink(); // NOSONAR typescript:S9382
+        }
+        return setup;
+    }
+
+    /**
+     * Ends an open that a newer open replaced. The shared state belongs to the newer open, so do
+     * not change it. Drop the link of this open only when the newer open uses another device.
+     * @param device - the device of the replaced open
+     * @returns false, the result of the replaced open
+     */
+    private endReplacedOpen(device: BleDevice): false {
+        console.log(`${this.logHead} A newer open replaced this open`);
+        if (device !== this.device) {
+            device.removeEventListener("gattserverdisconnected", this.handleDisconnect);
+            if (device.gatt?.connected) {
+                device.gatt.disconnect();
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Connects to the GATT server and sets up the service, the characteristics and the
+     * notifications of this.device.
+     * @returns true when the setup is complete and the link is up; otherwise the failure
+     */
+    private async setUpLink(): Promise<unknown> {
+        const device = this.device!;
+
+        let failure: unknown = new Error("GATT link is down");
+        let setupComplete = false;
+        try {
+            console.log(`${this.logHead} Connecting to GATT Server`);
+
+            await this.gattConnect();
+
+            gui_log(i18n.getMessage("bluetoothConnected", [device.name ?? ""]));
+
+            await this.getServices();
+            await this.getCharacteristics();
+            await this.startNotifications();
+            setupComplete = true;
+        } catch (error) {
+            console.error(`${this.logHead} Connection setup failed:`, error);
+            failure = error;
+        }
+
+        // gatt can report connected while setup threw and left no usable characteristics,
+        // so require setup to have completed. A drop during the setup shows here as a link that
+        // is down. The drop listener is added only now: a drop of the old link during the setup
+        // must fail the setup, not cancel the open.
+        if (!setupComplete || !device.gatt?.connected) {
+            return failure;
+        }
+        device.addEventListener("gattserverdisconnected", this.handleDisconnect);
+        return true;
+    }
+
+    /** Removes what a failed setup left, and drops its link if it is still up. */
+    private abandonSetup(): void {
+        this.device?.removeEventListener("gattserverdisconnected", this.handleDisconnect);
+        this.readCharacteristic?.removeEventListener("characteristicvaluechanged", this.handleNotification);
+        this.writeCharacteristic = null;
+        this.readCharacteristic = null;
+        this.deviceDescription = null;
+        if (this.device?.gatt?.connected) {
+            this.device.gatt.disconnect();
         }
     }
 
@@ -480,7 +557,12 @@ class WebBluetooth extends EventTarget {
         return this.readCharacteristic.startNotifications();
     }
 
-    async disconnect(): Promise<boolean> {
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<boolean> {
         // If a GATT connect is still in flight, signal cancellation so the
         // connect() coroutine tears down on completion instead of resurrecting a
         // closed session with a late `connect` event (mirrors TauriSerial). Do
@@ -495,8 +577,6 @@ class WebBluetooth extends EventTarget {
 
         this.connected = false;
         this.transmitting = false;
-        this.bytesReceived = 0;
-        this.bytesSent = 0;
 
         // if we are already closing, don't do it again — the in-progress teardown owns
         // the outcome; report success so Serial.disconnect() doesn't coerce to false.
@@ -507,14 +587,13 @@ class WebBluetooth extends EventTarget {
         // event it triggers is recognized by handleDisconnect as our own teardown, not an unplug.
         this.closeRequested = true;
 
-        // Publish the teardown so connect() can serialize behind it.
-        this._teardown = this._performTeardown();
-        return this._teardown;
+        // disconnect() keeps this promise, so that the next connect() waits for the teardown.
+        return this._performTeardown();
     }
 
     async _performTeardown(): Promise<boolean> {
         const doCleanup = async (): Promise<void> => {
-            this.removeEventListener("receive", this.handleReceiveBytes as unknown as EventListener);
+            this.removeEventListener("receive", this.handleReceiveBytes);
 
             if (this.device) {
                 this.device.removeEventListener("disconnect", this.handleDisconnect);
@@ -557,7 +636,7 @@ class WebBluetooth extends EventTarget {
                 `${this.logHead} Connection with ID: ${this.connectionId} closed, Sent: ${this.bytesSent} bytes, Received: ${this.bytesReceived} bytes`,
             );
 
-            this.connectionId = false;
+            this.connectionId = null;
             this.bitrate = 0;
             this.dispatchEvent(new CustomEvent<boolean>("disconnect", { detail: true }));
             // Report success explicitly — WebSerial/TauriSerial/VirtualSerial all return
@@ -571,6 +650,9 @@ class WebBluetooth extends EventTarget {
             this.dispatchEvent(new CustomEvent<boolean>("disconnect", { detail: false }));
             return false;
         } finally {
+            // After the log lines, which report the counts of the link.
+            this.bytesReceived = 0;
+            this.bytesSent = 0;
             if (this.openCanceled) {
                 this.openCanceled = false;
             }

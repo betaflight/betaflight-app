@@ -53,13 +53,13 @@ describe("TauriTcp.getDevices — bridges found over mDNS", () => {
         const devices = await tcp.getDevices();
 
         expect(invoke).toHaveBeenCalledWith("mdns_browse");
-        expect(devices).toEqual([
+        // The entry has no field other than path, name and IDs.
+        expect(devices).toStrictEqual([
             {
                 path: "tcp://10.1.1.208:5761",
                 displayName: "betaflight-bridge-f8a260",
                 vendorId: 0,
                 productId: 0,
-                port: 0,
             },
         ]);
     });
@@ -85,6 +85,41 @@ describe("TauriTcp.getDevices — bridges found over mDNS", () => {
         const devices = await tcp.getDevices();
 
         expect(devices).toHaveLength(1);
+    });
+
+    it("does not change the next result when a caller sorts or changes the returned entries", async () => {
+        invoke.mockResolvedValueOnce([bridge, { ...bridge, name: "second", addresses: ["10.1.1.209"] }]);
+        tcp = new TauriTcp();
+        const first = await tcp.getDevices();
+
+        first.reverse();
+        first[0].displayName = "changed";
+        // A failed browse keeps the last bridges, so the next result comes from the transport itself.
+        invoke.mockRejectedValueOnce(new Error("no multicast"));
+
+        expect((await tcp.getDevices()).map((d) => [d.path, d.displayName])).toEqual([
+            ["tcp://10.1.1.208:5761", "betaflight-bridge-f8a260"],
+            ["tcp://10.1.1.209:5761", "second"],
+        ]);
+    });
+
+    // Regression guard: the diff copies the old paths before the browse replaces the map.
+    it("emits one addedDevice and one removedDevice when a bridge changes between two polls", async () => {
+        invoke.mockResolvedValueOnce([bridge]);
+        tcp = new TauriTcp();
+        await tcp.checkDeviceChanges();
+        const added = vi.fn();
+        const removed = vi.fn();
+        tcp.addEventListener("addedDevice", added);
+        tcp.addEventListener("removedDevice", removed);
+
+        invoke.mockResolvedValueOnce([{ ...bridge, addresses: ["10.1.1.209"] }]);
+        await tcp.checkDeviceChanges();
+
+        expect(added).toHaveBeenCalledTimes(1);
+        expect(added.mock.calls[0][0].detail.path).toBe("tcp://10.1.1.209:5761");
+        expect(removed).toHaveBeenCalledTimes(1);
+        expect(removed.mock.calls[0][0].detail.path).toBe("tcp://10.1.1.208:5761");
     });
 
     it("emits addedDevice and removedDevice as bridges come and go", async () => {

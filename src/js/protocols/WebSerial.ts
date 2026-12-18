@@ -21,6 +21,8 @@
 
 import { webSerialDevices, vendorIdNames } from "./devices";
 import { useAppInfoStore } from "../../stores/appInfo";
+import { SerialTransport, NO_CAPABILITIES, serialLineOptions, type TransportCapabilities } from "./SerialTransport";
+import type { SerialConnectOptions } from "../serial";
 
 const logHead = "[WEBSERIAL]";
 
@@ -83,7 +85,6 @@ export interface WebSerialDevice {
     displayName: string;
     vendorId: number | undefined;
     productId: number | undefined;
-    port: WebSerialPort;
 }
 
 /** What `send` reports, both as its result and to the callback. */
@@ -92,7 +93,19 @@ export interface WebSerialSendResult {
 }
 
 /** The options `connect` opens with when the caller gives none. Read, never written. */
-const DEFAULT_CONNECT_OPTIONS: Readonly<WebSerialOptions> = Object.freeze({ baudRate: 115200 });
+const DEFAULT_CONNECT_OPTIONS: Readonly<SerialConnectOptions> = Object.freeze({ baudRate: 115200 });
+
+/**
+ * The W3C `SerialOptions` for the options that callers give to the facade. The names are not the
+ * same: the STM32 flasher gives `parityBit: "even"` and `stopBits: "one"`, and
+ * `SerialPort.open()` reads `parity: "even"` and `stopBits: 1`.
+ * @param options - the options from the caller
+ * @returns the options for SerialPort.open()
+ * @throws Error when a line option has a value that Web Serial cannot use
+ */
+export function webSerialOpenOptions(options: SerialConnectOptions): WebSerialOptions {
+    return { baudRate: options.baudRate ?? DEFAULT_CONNECT_OPTIONS.baudRate!, ...serialLineOptions(options) };
+}
 
 async function* streamAsyncIterable(
     reader: ReadableStreamDefaultReader<Uint8Array>,
@@ -125,29 +138,34 @@ async function* streamAsyncIterable(
 /**
  * WebSerial protocol implementation for the Serial base class
  */
-class WebSerial extends EventTarget {
-    // Each SerialPort object has its own id. The id stays the same when the code builds the
-    // device list again. A counter alone would give a different number each time.
+class WebSerial extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+        serialOptions: true,
+        backupSupported: true,
+        nativePort: true,
+    };
+
+    // Each SerialPort object has its own id. The id stays the same when the code lists the
+    // ports again. A counter alone would give a different number each time.
     // But the id changes if the device disconnects and then connects again, because Chrome
     // makes a new SerialPort object for it. Do not keep a path. Read the path from the
-    // current list. The WeakMap lets the browser release the entry with the SerialPort.
+    // handle map. The WeakMap lets the browser release the entry with the SerialPort.
     #loadGeneration = 0;
 
-    connected: boolean;
+    /**
+     * The listed ports, by path. Only this transport reads the handles: getDevices() and the
+     * events give new entries without them. loadDevices() replaces the whole map.
+     */
+    private handles = new Map<string, WebSerialPort>();
+
     openRequested: boolean;
     openCanceled: boolean;
     closeRequested: boolean;
     transmitting: boolean;
     connectionInfo: WebSerialPortInfo | null;
-    // Unset until the first connect; disconnect() resets it to false, not null.
-    connectionId?: string | false;
 
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
-
-    ports: WebSerialDevice[];
     port: WebSerialPort | null;
     reader: ReadableStreamDefaultReader<Uint8Array> | null;
     writer: WritableStreamDefaultWriter<WebSerialPayload> | null;
@@ -159,19 +177,12 @@ class WebSerial extends EventTarget {
     constructor(options: { monitorDevices?: boolean } = {}) {
         super();
 
-        this.connected = false;
         this.openRequested = false;
         this.openCanceled = false;
         this.closeRequested = false;
         this.transmitting = false;
         this.connectionInfo = null;
 
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
-
-        this.ports = [];
         this.port = null;
         this.reader = null;
         this.writer = null;
@@ -186,7 +197,6 @@ class WebSerial extends EventTarget {
         this.connect = this.connect.bind(this);
         this.disconnect = this.disconnect.bind(this);
         this.handleDisconnect = this.handleDisconnect.bind(this);
-        this.handleReceiveBytes = this.handleReceiveBytes.bind(this);
 
         // Initialize device connection/disconnection listeners. They are never removed, so an instance made
         // per connection attempt goes without.
@@ -207,28 +217,23 @@ class WebSerial extends EventTarget {
 
     handleNewDevice(device: WebSerialPort): WebSerialDevice {
         const added = this.createPort(device);
-        this.ports.push(added);
+        this.handles.set(added.path, device);
         this.dispatchEvent(new CustomEvent("addedDevice", { detail: added }));
         return added;
     }
 
     handleRemovedDevice(device: WebSerialPort): void {
-        const removed = this.ports.find((port) => port.port === device);
+        const path = portIds.get(device);
 
-        // The list does not hold this port, because loadDevices() removed it before. There is
+        // The map does not hold this port, because loadDevices() removed it before. There is
         // no device to report. An event with no detail only makes the listeners refresh the
         // list again for nothing.
-        if (!removed) {
+        if (path === undefined || this.handles.get(path) !== device) {
             return;
         }
 
-        this.ports = this.ports.filter((port) => port.port !== device);
-        this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
-    }
-
-    handleReceiveBytes(info: Event): void {
-        // Registered only for this transport's own "receive" events, which carry the bytes.
-        this.bytesReceived += (info as CustomEvent<Uint8Array>).detail.byteLength;
+        this.handles.delete(path);
+        this.dispatchEvent(new CustomEvent("removedDevice", { detail: this.createPort(device) }));
     }
 
     handleDisconnect(): void {
@@ -237,17 +242,13 @@ class WebSerial extends EventTarget {
         void this.disconnect();
     }
 
-    getConnectedDevice(): WebSerialPort | null {
-        return this.port;
-    }
-
     /**
      * Return the raw W3C SerialPort for a given path, so callers that need direct
      * port access (e.g. esptool-js for ESP32 flashing) can own open/close and signals.
      * @param path - port path (e.g. "serial")
      */
     getNativePort(path: string): WebSerialPort | undefined {
-        return this.ports.find((device) => device.path === path)?.port;
+        return this.handles.get(path);
     }
 
     /**
@@ -272,7 +273,6 @@ class WebSerial extends EventTarget {
             displayName: `Betaflight ${displayName}`,
             vendorId: portInfo.usbVendorId,
             productId: portInfo.usbProductId,
-            port: port,
         };
     }
 
@@ -285,11 +285,11 @@ class WebSerial extends EventTarget {
 
             // A burst of device events starts several refreshes at once, and getPorts() gives
             // no order guarantee. An older call that finishes last must not put its list back.
-            // getDevices() reads this.ports after the await, so it still returns the newest.
+            // getDevices() reads this.handles after the await, so it still returns the newest.
             if (generation !== this.#loadGeneration) {
                 return;
             }
-            this.ports = ports.map((port) => this.createPort(port));
+            this.handles = new Map(ports.map((port) => [this.#getStablePortId(port), port]));
         } catch (error) {
             console.error(`${logHead} Error loading devices:`, error);
         }
@@ -303,8 +303,9 @@ class WebSerial extends EventTarget {
             // Throws inside the try where Web Serial is missing, as `navigator.serial.requestPort()` did.
             const userSelectedPort = await (webSerialApi() as WebSerialApi).requestPort(options);
 
-            newPermissionPort =
-                this.ports.find((port) => port.port === userSelectedPort) ?? this.handleNewDevice(userSelectedPort);
+            newPermissionPort = this.handles.has(this.#getStablePortId(userSelectedPort))
+                ? this.createPort(userSelectedPort)
+                : this.handleNewDevice(userSelectedPort);
             console.info(`${logHead} User selected SERIAL device from permissions:`, newPermissionPort.path);
         } catch (error) {
             console.error(`${logHead} User didn't select any SERIAL device when requesting permission:`, error);
@@ -314,10 +315,13 @@ class WebSerial extends EventTarget {
 
     async getDevices(): Promise<WebSerialDevice[]> {
         await this.loadDevices();
-        return this.ports;
+        return [...this.handles.values()].map((port) => this.createPort(port));
     }
 
-    async connect(path: string, options: WebSerialOptions = DEFAULT_CONNECT_OPTIONS): Promise<boolean> {
+    async connect(path: string, connectOptions: SerialConnectOptions = DEFAULT_CONNECT_OPTIONS): Promise<boolean> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         // Prevent double connections
         if (this.connected) {
             console.log(`${logHead} Already connected, not connecting again`);
@@ -328,15 +332,16 @@ class WebSerial extends EventTarget {
         this.closeRequested = false;
 
         try {
-            const device = this.ports.find((device) => device.path === path);
-            if (!device) {
+            const port = this.handles.get(path);
+            if (!port) {
                 console.error(`${logHead} Device not found:`, path);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
                 return false;
             }
 
-            this.port = device.port;
+            this.port = port;
 
+            const options = webSerialOpenOptions(connectOptions);
             await this.port.open(options);
 
             const connectionInfo = this.port.getInfo();
@@ -354,7 +359,6 @@ class WebSerial extends EventTarget {
                 this.bitrate = options.baudRate;
                 this.bytesReceived = 0;
                 this.bytesSent = 0;
-                this.failed = 0;
                 this.openRequested = false;
 
                 this.port.addEventListener("disconnect", this.handleDisconnect);
@@ -408,11 +412,21 @@ class WebSerial extends EventTarget {
             if (this.connected) {
                 void this.disconnect();
             }
+        } finally {
+            // The loop released the reader. A cancel of a released reader throws, so the close
+            // must not cancel it.
+            if (this.reader === reader) {
+                this.reader = null;
+            }
         }
     }
 
-    // Update disconnect method
-    async disconnect(): Promise<boolean> {
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<boolean> {
         // If already disconnected, just return
         if (!this.connected) {
             return true;
@@ -476,7 +490,7 @@ class WebSerial extends EventTarget {
                 `${logHead} Connection with ID: ${this.connectionId} closed, Sent: ${this.bytesSent} bytes, Received: ${this.bytesReceived} bytes`,
             );
 
-            this.connectionId = false;
+            this.connectionId = null;
             this.bitrate = 0;
             this.connectionInfo = null; // Reset connectionInfo
             this.closeRequested = false;
@@ -557,7 +571,7 @@ class WebSerial extends EventTarget {
 
         this.closeRequested = false;
         this.connectionInfo = null;
-        this.connectionId = false;
+        this.connectionId = null;
     }
 
     checkIsNeedBatchWrite(): boolean {

@@ -22,6 +22,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { serialDevices, vendorIdNames } from "./devices";
 import { useAppInfoStore } from "../../stores/appInfo";
+import { SerialTransport, NO_CAPABILITIES, serialLineOptions, type TransportCapabilities } from "./SerialTransport";
 
 const logHead = "[TAURI SERIAL]";
 
@@ -45,7 +46,6 @@ export interface TauriSerialPort {
     displayName: string;
     vendorId: number | undefined;
     productId: number | undefined;
-    serialNumber: string | undefined;
 }
 
 /** What `connect` records for the open session; a fresh object per session (see `send`). */
@@ -58,28 +58,45 @@ export interface TauriSerialConnectionInfo {
 }
 
 /**
- * Options `connect` accepts. Everything but `baudRate` is forwarded to the
- * plugin unchanged when present; the flasher sends `parityBit` and `stopBits`
- * for the STM32 bootloader.
+ * Options `connect` accepts. The flasher sends `parityBit` and `stopBits` for the STM32
+ * bootloader.
  */
 export interface TauriSerialConnectOptions {
     baudRate?: number;
-    dataBits?: number | string;
     parityBit?: string;
-    parity?: string;
     stopBits?: number | string;
-    flowControl?: string;
 }
 
 /** The payload of the plugin's `open` command. A type alias, so it satisfies `invoke`'s `InvokeArgs` record. */
 type PluginOpenOptions = {
     path: string;
     baudRate: number;
-    dataBits?: number | string;
-    parity?: string;
-    stopBits?: number | string;
-    flowControl?: string;
+    parity?: "None" | "Odd" | "Even";
+    stopBits?: "One" | "Two";
 };
+
+// The plugin reads its Parity and StopBits enums by their Rust variant names.
+const PLUGIN_PARITY = { none: "None", odd: "Odd", even: "Even" } as const;
+const PLUGIN_STOP_BITS = { 1: "One", 2: "Two" } as const;
+
+/**
+ * The payload of the plugin's `open` command for the options that callers give.
+ * @param path - the port path
+ * @param options - the options from the caller
+ * @returns the payload for `plugin:serialplugin|open`
+ * @throws Error when a line option has a value that the plugin cannot use
+ */
+function tauriOpenOptions(path: string, options: TauriSerialConnectOptions): PluginOpenOptions {
+    const openOptions: PluginOpenOptions = { path, baudRate: options.baudRate ?? 115200 };
+    const line = serialLineOptions(options);
+    if (line.parity) {
+        openOptions.parity = PLUGIN_PARITY[line.parity];
+    }
+    if (line.stopBits) {
+        openOptions.stopBits = PLUGIN_STOP_BITS[line.stopBits];
+    }
+    return openOptions;
+}
 
 /** A `PortListEvent` from the plugin's port-list monitor. */
 type PortListEvent =
@@ -215,21 +232,22 @@ function parseId(value: unknown): number | undefined {
  * Used on desktop (Linux/macOS/Windows) when the frontend is wrapped in a
  * Tauri shell. The plugin exposes a stable command interface via `invoke`.
  */
-class TauriSerial extends EventTarget {
-    connected: boolean;
+class TauriSerial extends SerialTransport {
+    readonly capabilities: TransportCapabilities = {
+        ...NO_CAPABILITIES,
+        permissionPrompt: true,
+        serialOptions: true,
+        backupSupported: true,
+    };
+
     openRequested: boolean;
     openCanceled: boolean;
     closeRequested: boolean;
     transmitting: boolean;
     connectionInfo: TauriSerialConnectionInfo | null;
 
-    bitrate: number;
-    bytesSent: number;
-    bytesReceived: number;
-    failed: number;
-
-    ports: TauriSerialPort[];
-    connectionId: string | null;
+    /** The known-device ports, by path, in plugin order. A refresh replaces the whole map. */
+    private handles = new Map<string, PluginPortInfo>();
 
     isNeedBatchWrite: boolean;
 
@@ -248,24 +266,14 @@ class TauriSerial extends EventTarget {
         super();
 
         this.monitorDevices = options.monitorDevices ?? true;
-        this.connected = false;
         this.openRequested = false;
         this.openCanceled = false;
         this.closeRequested = false;
         this.transmitting = false;
         this.connectionInfo = null;
 
-        this.bitrate = 0;
-        this.bytesSent = 0;
-        this.bytesReceived = 0;
-        this.failed = 0;
-
-        this.ports = [];
-        this.connectionId = null;
-
         this.connect = this.connect.bind(this);
         this.disconnect = this.disconnect.bind(this);
-        this.handleReceiveBytes = this.handleReceiveBytes.bind(this);
 
         // macOS AT32 batch-write workaround flag (driver quirk).
         this.isNeedBatchWrite = false;
@@ -289,15 +297,6 @@ class TauriSerial extends EventTarget {
         this.loadDevices()
             .then(() => this.startDeviceMonitoring())
             .catch((error) => console.error(`${logHead} Bootstrap failed:`, error));
-    }
-
-    handleReceiveBytes(info: Event): void {
-        // Registered only for this transport's own "receive" events, which carry the bytes.
-        this.bytesReceived += (info as CustomEvent<Uint8Array>).detail.byteLength;
-    }
-
-    getConnectedDevice(): string | null {
-        return this.connectionId;
     }
 
     handleFatalSerialError(): void {
@@ -388,36 +387,44 @@ class TauriSerial extends EventTarget {
     private _handlePortListEvent(event: PortListEvent): void {
         switch (event?.kind) {
             case "snapshot":
-                this._reconcilePorts(this._filterToKnownDevices(this._convertPortsMapToArray(event.ports ?? {})));
+                this._reconcilePorts(this._knownPorts(event.ports ?? {}));
                 break;
-            case "added":
-                this._reconcilePorts([
-                    ...this.ports.filter((port) => port.path !== event.path),
-                    ...this._filterToKnownDevices(this._convertPortsMapToArray({ [event.path]: event.info ?? {} })),
-                ]);
+            case "added": {
+                const next = new Map(this.handles);
+                next.delete(event.path);
+                for (const [path, info] of this._knownPorts({ [event.path]: event.info ?? {} })) {
+                    next.set(path, info);
+                }
+                this._reconcilePorts(next);
                 break;
-            case "removed":
-                this._reconcilePorts(this.ports.filter((port) => port.path !== event.path));
+            }
+            case "removed": {
+                const next = new Map(this.handles);
+                next.delete(event.path);
+                this._reconcilePorts(next);
                 break;
+            }
             default:
                 console.warn(`${logHead} Unknown port list event:`, event);
         }
     }
 
     /**
-     * Diff `currentPorts` against the cached list and emit the difference.
+     * Diff `currentPorts` against the cached map by path and emit the difference.
      *
      * Kept as a diff rather than trusting each event verbatim so a duplicate
      * `added` or a `removed` for a path already gone stays silent.
-     * @param currentPorts - The known-device ports as they now stand.
+     * @param currentPorts - The known-device ports as they now stand, by path.
      */
-    private _reconcilePorts(currentPorts: TauriSerialPort[]): void {
-        const removedPorts = this.ports.filter(
-            (oldPort) => !currentPorts.some((newPort) => newPort.path === oldPort.path),
-        );
-        const addedPorts = currentPorts.filter((newPort) => !this.ports.some((old) => old.path === newPort.path));
+    private _reconcilePorts(currentPorts: Map<string, PluginPortInfo>): void {
+        const removedPorts = [...this.handles]
+            .filter(([path]) => !currentPorts.has(path))
+            .map(([path, info]) => this._toEntry(path, info));
+        const addedPorts = [...currentPorts]
+            .filter(([path]) => !this.handles.has(path))
+            .map(([path, info]) => this._toEntry(path, info));
 
-        this.ports = currentPorts;
+        this.handles = currentPorts;
 
         for (const removed of removedPorts) {
             this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
@@ -431,44 +438,49 @@ class TauriSerial extends EventTarget {
     }
 
     /**
-     * Convert the raw portsMap from the plugin into our standardized port
-     * objects.
+     * Build a new port entry from the plugin's port record. A caller can change
+     * the entry and the map stays the same.
      */
-    private _convertPortsMapToArray(portsMap: PluginPortsMap): TauriSerialPort[] {
-        return Object.entries(portsMap).map(([path, info]) => {
-            const vendorId = parseId(info.vid);
-            const productId = parseId(info.pid);
+    private _toEntry(path: string, info: PluginPortInfo): TauriSerialPort {
+        const vendorId = parseId(info.vid);
+        const productId = parseId(info.pid);
+        return { path, displayName: this.getDisplayName(path, vendorId, productId), vendorId, productId };
+    }
 
-            return {
-                path,
-                displayName: this.getDisplayName(path, vendorId, productId),
-                vendorId,
-                productId,
-                serialNumber: info.serial_number,
-            };
-        });
+    /** New entries for the ports in the map, in plugin order. */
+    private _entries(): TauriSerialPort[] {
+        return [...this.handles].map(([path, info]) => this._toEntry(path, info));
     }
 
     /**
-     * Filter ports to only include known Betaflight-compatible devices.
+     * Keep only the ports of known Betaflight-compatible devices, by path, in
+     * plugin order.
      */
-    private _filterToKnownDevices(ports: TauriSerialPort[]): TauriSerialPort[] {
-        return ports.filter((port) => {
-            if (!port.vendorId || !port.productId) {
-                return false;
+    private _knownPorts(portsMap: PluginPortsMap): Map<string, PluginPortInfo> {
+        const known = new Map<string, PluginPortInfo>();
+        for (const [path, info] of Object.entries(portsMap)) {
+            const vendorId = parseId(info.vid);
+            const productId = parseId(info.pid);
+            if (
+                vendorId &&
+                productId &&
+                serialDevices.some((d) => d.vendorId === vendorId && d.productId === productId)
+            ) {
+                known.set(path, info);
             }
-            return serialDevices.some((d) => d.vendorId === port.vendorId && d.productId === port.productId);
-        });
+        }
+        return known;
     }
 
     async loadDevices(): Promise<TauriSerialPort[]> {
         try {
             const portsMap = await invoke<PluginPortsMap>("plugin:serialplugin|available_ports");
-            const allPorts = this._convertPortsMapToArray(portsMap);
-            this.ports = this._filterToKnownDevices(allPorts);
+            this.handles = this._knownPorts(portsMap);
 
-            console.log(`${logHead} Found ${this.ports.length} serial ports (filtered from ${allPorts.length})`);
-            return this.ports;
+            console.log(
+                `${logHead} Found ${this.handles.size} serial ports (filtered from ${Object.keys(portsMap).length})`,
+            );
+            return this._entries();
         } catch (error) {
             console.error(`${logHead} Error loading devices:`, error);
             return [];
@@ -547,10 +559,10 @@ class TauriSerial extends EventTarget {
         return path;
     }
 
-    async connect(
-        path: string,
-        { baudRate = 115200, dataBits, parityBit, parity, stopBits, flowControl }: TauriSerialConnectOptions = {},
-    ): Promise<boolean> {
+    async connect(path: string, options: TauriSerialConnectOptions = {}): Promise<boolean> {
+        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
+            return false;
+        }
         if (this.openRequested) {
             console.log(`${logHead} Connection already requested`);
             return false;
@@ -569,21 +581,8 @@ class TauriSerial extends EventTarget {
         }
 
         try {
-            const openOptions: PluginOpenOptions = { path, baudRate };
-            // Forward optional serial settings when callers supply them (e.g.
-            // the flasher uses parity / stopBits for STM32 bootloader comms).
-            if (dataBits != null) {
-                openOptions.dataBits = dataBits;
-            }
-            if (parityBit != null || parity != null) {
-                openOptions.parity = parityBit ?? parity;
-            }
-            if (stopBits != null) {
-                openOptions.stopBits = stopBits;
-            }
-            if (flowControl != null) {
-                openOptions.flowControl = flowControl;
-            }
+            const openOptions = tauriOpenOptions(path, options);
+            const { baudRate } = openOptions;
 
             console.log(`${logHead} Opening port ${path} at ${baudRate} baud`);
 
@@ -596,7 +595,7 @@ class TauriSerial extends EventTarget {
                 return await this._abortOpen(path);
             }
 
-            const activePort = this.ports.find((p) => p.path === path);
+            const activePort = this.handles.get(path);
             this.connected = true;
             this.connectionId = path;
             this.bitrate = baudRate;
@@ -605,9 +604,9 @@ class TauriSerial extends EventTarget {
             this.connectionInfo = {
                 connectionId: path,
                 bitrate: this.bitrate,
-                vendorId: activePort?.vendorId,
-                productId: activePort?.productId,
-                serialNumber: activePort?.serialNumber,
+                vendorId: parseId(activePort?.vid),
+                productId: parseId(activePort?.pid),
+                serialNumber: activePort?.serial_number,
             };
 
             this.isNeedBatchWrite = this.checkIsNeedBatchWrite();
@@ -687,7 +686,7 @@ class TauriSerial extends EventTarget {
      */
     async requestPermissionDevice(): Promise<TauriSerialPort | null> {
         await this.loadDevices();
-        const port = this.ports[0] ?? null;
+        const port = this._entries()[0] ?? null;
         if (port) {
             console.info(`${logHead} Selected port from refresh:`, port.path);
         }
@@ -849,7 +848,12 @@ class TauriSerial extends EventTarget {
         }
     }
 
-    async disconnect(): Promise<boolean> {
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
+    private async closeLink(): Promise<boolean> {
         // If an open is in flight (still awaiting the plugin), signal
         // cancellation so the connect() coroutine aborts after its current
         // await and closes the port it just opened — rather than letting it
@@ -914,7 +918,7 @@ class TauriSerial extends EventTarget {
 
     async getDevices(): Promise<TauriSerialPort[]> {
         await this.loadDevices();
-        return this.ports;
+        return this._entries();
     }
 }
 

@@ -23,15 +23,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
 // A CLI save/exit has already rebooted the FC, so the wait that follows is the same one a
-// Save & Reboot runs. These pin that it IS the same one: scheduleReconnect hands every
-// transport to serial_backend's reconnect cycle, and cancelScheduledReconnect abandons it.
+// Save & Reboot runs. These pin that it IS the same one: a CLI reboot hands every
+// transport to the session's reconnect cycle (connection_session). The tab does not own that cycle: when the
+// reboot closes the link, the teardown unmounts the tab, and the cycle must continue.
 //
 // It used to split by transport — serial got a private 500 ms one-shot and a RECONNECTING
 // phase with no window, so a device that never came back left the phase there for good;
 // only BLE/manual reached the cycle.
 // ---------------------------------------------------------------------------
 
-const { timers, connectDisconnect, disconnect, scheduleRebootReconnect, cancelRebootReconnect } = vi.hoisted(() => {
+const {
+    timers,
+    connectDisconnect,
+    disconnect,
+    prepareRebootReconnect,
+    scheduleRebootReconnect,
+    cancelRebootReconnect,
+} = vi.hoisted(() => {
     return {
         timers: {
             // Minimal name-keyed timeout registry mirroring js/timers addTimeout/removeTimeout.
@@ -56,6 +64,7 @@ const { timers, connectDisconnect, disconnect, scheduleRebootReconnect, cancelRe
         },
         connectDisconnect: vi.fn(),
         disconnect: vi.fn(),
+        prepareRebootReconnect: vi.fn(),
         scheduleRebootReconnect: vi.fn(),
         cancelRebootReconnect: vi.fn(),
     };
@@ -67,10 +76,11 @@ vi.mock("../../src/js/timers", () => ({
     removeTimeout: timers.removeTimeout,
 }));
 
-vi.mock("../../src/js/serial_backend", () => ({
+vi.mock("../../src/js/connection_session", () => ({
     __esModule: true,
     connectDisconnect,
     disconnect,
+    prepareRebootReconnect,
     scheduleRebootReconnect,
     cancelRebootReconnect,
 }));
@@ -81,63 +91,65 @@ vi.mock("../../src/js/msp", () => ({
     default: { send_cli_command: vi.fn() },
 }));
 
-import { scheduleReconnect, cancelScheduledReconnect, saveAndReconnect } from "../../src/composables/useMspCliSession";
-import MSP from "../../src/js/msp";
-import DeviceHandler from "../../src/js/device_handler";
-import { __resetConnectionStateForTests } from "../../src/js/connection_state";
+vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
+vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 
-describe("useMspCliSession.scheduleReconnect", () => {
+import { exitAndReconnect, saveAndLogFailure, saveAndReconnect } from "../../src/composables/useMspCliSession";
+import { gui_log } from "../../src/js/gui_log";
+import MSP from "../../src/js/msp";
+import { createPinia, setActivePinia } from "pinia";
+import { useDevicesStore } from "../../src/stores/devices";
+
+describe("useMspCliSession reconnect after a CLI reboot", () => {
     beforeEach(() => {
         vi.useFakeTimers();
         vi.clearAllMocks();
+        setActivePinia(createPinia());
         timers._timers.clear();
-        __resetConnectionStateForTests();
         // Auto-Connect on is the reconnect path these cases characterize; the off case is
         // covered explicitly below. A real selected port is needed for the reconnect window.
-        DeviceHandler.devicePicker.selectedDevice = "serial_0";
-        DeviceHandler.devicePicker.autoConnect = true;
+        useDevicesStore().select({ type: "serial", id: "serial_0" });
+        useDevicesStore().autoConnect = true;
     });
 
     afterEach(() => {
         vi.useRealTimers();
     });
 
-    it.each(["serial_0", "bluetooth_x81jPGap0DdYcGTJyKZWyw==", "manual"])(
-        "hands %s to the one reconnect cycle",
-        (target) => {
-            DeviceHandler.devicePicker.selectedDevice = target;
+    it.each([
+        { type: "serial", id: "serial_0" },
+        { type: "bluetooth", id: "bluetooth_x81jPGap0DdYcGTJyKZWyw==" },
+        { type: "manual" },
+    ] as const)("hands %o to the one reconnect cycle", async (target) => {
+        useDevicesStore().select(target);
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
 
-            scheduleReconnect();
+        await exitAndReconnect();
 
-            expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
-            // No private timer of its own: the cycle owns the drop and the retries.
-            vi.advanceTimersByTime(10000);
-            expect(disconnect).not.toHaveBeenCalled();
-            expect(connectDisconnect).not.toHaveBeenCalled();
-        },
-    );
+        expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
+        // No private timer of its own: the cycle owns the drop and the retries.
+        vi.advanceTimersByTime(10000);
+        expect(disconnect).not.toHaveBeenCalled();
+        expect(connectDisconnect).not.toHaveBeenCalled();
+    });
 
-    it("hands over with Auto-Connect off too — the cycle reads it live and ends the window", () => {
+    it("hands over with Auto-Connect off too — the cycle reads it live and ends the window", async () => {
         // Previously this path skipped the window entirely when Auto-Connect was off, which
         // left the dialog and selectActivePort with nothing to settle them.
-        DeviceHandler.devicePicker.autoConnect = false;
+        useDevicesStore().autoConnect = false;
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
 
-        scheduleReconnect();
+        await exitAndReconnect();
 
         expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
     });
 
-    it("cancelScheduledReconnect abandons the cycle", () => {
-        scheduleReconnect();
-        cancelScheduledReconnect();
-
-        expect(cancelRebootReconnect).toHaveBeenCalledTimes(1);
-        vi.advanceTimersByTime(10000);
-        expect(disconnect).not.toHaveBeenCalled();
-    });
-
     it("treats a save-reboot connection-closed drain as success, not an error", async () => {
-        DeviceHandler.devicePicker.autoConnect = false;
+        useDevicesStore().autoConnect = false;
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         // `save` reboots the FC: the port closes before it replies, so the in-flight command is
         // drained with the tagged connection-closed error.
@@ -152,8 +164,30 @@ describe("useMspCliSession.scheduleReconnect", () => {
         errSpy.mockRestore();
     });
 
+    // The save closes the port. The reboot window must be open before that, so the close cannot
+    // move the selection to a fallback, and the target is recorded while the link is open.
+    it("opens the reboot window before it sends save, and starts the cycle after", async () => {
+        useDevicesStore().autoConnect = false;
+        const order: string[] = [];
+        prepareRebootReconnect.mockImplementation(() => {
+            order.push("prepare");
+            return 7;
+        });
+        scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
+        vi.mocked(MSP.send_cli_command).mockImplementation((command, cb) => {
+            order.push(command);
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
+
+        await saveAndReconnect();
+
+        expect(order).toEqual(["prepare", "save", "schedule"]);
+        // The cycle gets the token of the window that the save opened.
+        expect(scheduleRebootReconnect).toHaveBeenCalledWith(7);
+    });
+
     it("still reports a genuine save failure", async () => {
-        DeviceHandler.devicePicker.autoConnect = false;
+        useDevicesStore().autoConnect = false;
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
             cb?.([], new Error("###ERROR: bad command"));
@@ -163,6 +197,68 @@ describe("useMspCliSession.scheduleReconnect", () => {
 
         expect(result.ok).toBe(false);
         expect(errSpy).toHaveBeenCalled();
+        errSpy.mockRestore();
+    });
+
+    // The FC refuses the save (a CLI batch with errors). It does not write the EEPROM and does
+    // not reboot: the save is a failure, and the reboot window closes with no reconnect.
+    it("reports a refused save, and closes the reboot window with no reconnect", async () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        prepareRebootReconnect.mockReturnValueOnce(5);
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.(["###ERROR IN save: PLEASE FIX ERRORS THEN 'SAVE'"], null);
+        });
+
+        const result = await saveAndReconnect();
+
+        expect(result.ok).toBe(false);
+        expect(String(result.error)).toContain("PLEASE FIX ERRORS");
+        expect(prepareRebootReconnect).toHaveBeenCalledTimes(1);
+        expect(cancelRebootReconnect).toHaveBeenCalledTimes(1);
+        expect(cancelRebootReconnect).toHaveBeenCalledWith(5);
+        expect(scheduleRebootReconnect).not.toHaveBeenCalled();
+        errSpy.mockRestore();
+    });
+
+    // Presets and Backups show a failed save in the log; a save that reboots logs nothing.
+    it("logs a failed save, and does not log a save that reboots", async () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.(["###ERROR IN save: PLEASE FIX ERRORS THEN 'SAVE'"], null);
+        });
+        await saveAndLogFailure();
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("configurationSaveFailed");
+
+        vi.mocked(gui_log).mockClear();
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
+        await saveAndLogFailure();
+        expect(gui_log).not.toHaveBeenCalled();
+        errSpy.mockRestore();
+    });
+
+    // `exit` drops the changes that are not saved and reboots the FC. The reboot window opens
+    // before it, the reconnect starts after it, and the port closing is not an error.
+    it("leaves the CLI through the reboot window", async () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        const order: string[] = [];
+        prepareRebootReconnect.mockImplementation(() => {
+            order.push("prepare");
+            return 9;
+        });
+        scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
+        vi.mocked(MSP.send_cli_command).mockImplementation((command, cb) => {
+            order.push(command);
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
+
+        await exitAndReconnect();
+
+        expect(order).toEqual(["prepare", "exit", "schedule"]);
+        // The cycle gets the token of the window that `exit` opened.
+        expect(scheduleRebootReconnect).toHaveBeenCalledWith(9);
+        expect(errSpy).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });
 });

@@ -20,12 +20,11 @@
  */
 
 import CapacitorDfu, {
-    type CapacitorDfuPort,
     type NativeDfuDevice,
     type NativeFunctionalDescriptor,
     type NativeInterfaceDescriptor,
 } from "./CapacitorDfu";
-import type { DfuControlSetup, DfuTransport } from "./usbdfu";
+import type { DfuControlSetup, DfuPort, DfuTransport } from "./usbdfu";
 
 /**
  * Capacitor DFU transport for Android.
@@ -38,24 +37,20 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
     logHead: string;
     adapter: CapacitorDfu;
     currentDeviceId: string | null;
-    currentPortPath: string | null;
 
     constructor() {
         super();
         this.logHead = "[Capacitor DFU Transport]";
         this.adapter = new CapacitorDfu();
         this.currentDeviceId = null;
-        this.currentPortPath = null;
 
         // Forward device events from the adapter
         this.adapter.addEventListener("addedDevice", (e) => {
-            this.dispatchEvent(new CustomEvent("addedDevice", { detail: (e as CustomEvent<CapacitorDfuPort>).detail }));
+            this.dispatchEvent(new CustomEvent("addedDevice", { detail: (e as CustomEvent<DfuPort>).detail }));
         });
 
         this.adapter.addEventListener("removedDevice", (e) => {
-            this.dispatchEvent(
-                new CustomEvent("removedDevice", { detail: (e as CustomEvent<CapacitorDfuPort>).detail }),
-            );
+            this.dispatchEvent(new CustomEvent("removedDevice", { detail: (e as CustomEvent<DfuPort>).detail }));
         });
     }
 
@@ -69,26 +64,26 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
         return true;
     }
 
-    createPort(device: NativeDfuDevice): CapacitorDfuPort {
+    createPort(device: NativeDfuDevice): DfuPort {
         return this.adapter.createPort(device);
     }
 
-    getDevices(): Promise<CapacitorDfuPort[]> {
+    getDevices(): Promise<DfuPort[]> {
         return this.adapter.getDevices();
     }
 
-    requestPermission(): Promise<CapacitorDfuPort | null> {
+    requestPermission(): Promise<DfuPort | null> {
         return this.adapter.requestPermission();
     }
 
-    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<CapacitorDfuPort | null> {
+    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<DfuPort | null> {
         const start = Date.now();
 
         while (Date.now() - start < timeout) {
             try {
                 const devices = await this.adapter.getDevices();
                 if (devices.length > 0) {
-                    // Dispatch addedDevice so the DeviceHandler event chain fires.
+                    // Dispatch addedDevice so the Discovery event chain fires.
                     // The native USB_DEVICE_ATTACHED broadcast may have been
                     // consumed before Android granted permission, so the normal
                     // deviceAttached → addedDevice path can be missed.
@@ -107,16 +102,22 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
 
     // ===== Device Lifecycle =====
 
-    /** Opens one of the adapter's own ports, whose `port` is the native device info. */
-    async open(devicePort: CapacitorDfuPort): Promise<void> {
-        const nativeDevice = devicePort.port;
-        this.currentDeviceId = nativeDevice.deviceId;
-        this.currentPortPath = devicePort.path;
-        const result = await this.adapter.openDevice(this.currentDeviceId);
+    /** Opens the first device with this path in a fresh enumeration of the adapter. */
+    async open(path: string): Promise<void> {
+        await this.adapter.loadDevices();
+        const device = this.adapter.handles.get(path);
+        if (!device) {
+            throw new Error(`DFU device not found: ${path}`);
+        }
+        const { deviceId } = device;
+        const result = await this.adapter.openDevice(deviceId);
 
         if (!result.success) {
             throw new Error("Failed to open DFU device");
         }
+
+        // Only an open device is reported, as in the Tauri and WebUSB transports.
+        this.currentDeviceId = deviceId;
 
         console.log(`${this.logHead} DFU Device opened: ${result.productName}`);
     }
@@ -146,7 +147,6 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
             console.warn(`${this.logHead} Error closing device:`, error);
         }
         this.currentDeviceId = null;
-        this.currentPortPath = null;
     }
 
     async reset(): Promise<void> {
@@ -156,10 +156,6 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
         } catch (error) {
             console.warn(`${this.logHead} Error resetting device:`, error);
         }
-    }
-
-    getConnectedDevice(): string | null {
-        return this.currentPortPath;
     }
 
     // ===== Control Transfers =====

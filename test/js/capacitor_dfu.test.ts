@@ -93,13 +93,13 @@ describe("CapacitorDfu construction", () => {
         const adapter = await loadAdapter(plugin);
 
         expect(plugin.addListener.mock.calls.map(([name]) => name)).toEqual(["deviceAttached", "deviceDetached"]);
-        expect(adapter.ports.map((p) => p.path)).toEqual(["usb_3276"]);
+        expect([...adapter.handles.keys()]).toEqual(["usb_3276"]);
     });
 
     it("does nothing without the native plugin", async () => {
         const adapter = await loadAdapter(undefined);
 
-        expect(adapter.ports).toBeUndefined();
+        expect(adapter.handles.size).toBe(0);
         expect(console.error).toHaveBeenCalledWith("[CAPACITOR DFU] Native BetaflightDfu plugin is not available");
     });
 });
@@ -113,9 +113,6 @@ describe("CapacitorDfu.createPort", () => {
             displayName: "Betaflight STM32 BOOTLOADER",
             vendorId: 0x0483,
             productId: 0xdf11,
-            manufacturerName: "STMicroelectronics",
-            productName: "STM32 BOOTLOADER",
-            port: DEVICE,
         });
         const bare = adapter.createPort({ deviceId: "1:2:3", vendorId: 1, productId: 2 });
         expect([bare.path, bare.displayName]).toEqual(["usb_1:2:3", "Betaflight DFU Device"]);
@@ -132,7 +129,7 @@ describe("CapacitorDfu attach and detach", () => {
 
         expect(port?.path).toBe("usb_3276");
         expect(again).toBeUndefined();
-        expect(adapter.ports).toHaveLength(1);
+        expect(adapter.handles.size).toBe(1);
         expect(added).toEqual([port]);
     });
 
@@ -145,8 +142,29 @@ describe("CapacitorDfu attach and detach", () => {
         expect(removed).toEqual([]);
 
         adapter.handleDeviceDetached(DEVICE);
-        expect(adapter.ports).toEqual([]);
+        expect(adapter.handles.size).toBe(0);
         expect(removed).toEqual([port]);
+    });
+
+    it("gives entries with no native device info, and a change to them does not change the next list", async () => {
+        plugin.getDevices.mockResolvedValue({
+            devices: [DEVICE, { ...DEVICE, deviceId: "1:2:3", serialNumber: "AAAA" }],
+        });
+        const adapter = await loadAdapter(plugin);
+
+        const first = await adapter.getDevices();
+        expect(first[0]).not.toHaveProperty("port");
+        first.sort((a, b) => a.path.localeCompare(b.path));
+        first[0].path = "changed";
+
+        expect((await adapter.getDevices()).map((p) => p.path)).toEqual(["usb_3276", "usb_AAAA"]);
+    });
+
+    it("keeps the first device with a path, as the old list lookup did", async () => {
+        plugin.getDevices.mockResolvedValue({ devices: [DEVICE, { ...DEVICE, deviceId: "1155:57105:2001" }] });
+        const adapter = await loadAdapter(plugin);
+
+        expect(adapter.handles.get("usb_3276")?.deviceId).toBe("1155:57105:1003");
     });
 
     it("clears the list when loading fails", async () => {
@@ -177,7 +195,7 @@ describe("CapacitorDfu.requestPermission", () => {
         const port = await adapter.requestPermission();
 
         expect(port?.path).toBe("usb_3276");
-        expect(adapter.ports).toEqual([port]);
+        expect(adapter.handles.get("usb_3276")).toBe(DEVICE);
         expect(added).toEqual([port]);
     });
 
@@ -187,7 +205,7 @@ describe("CapacitorDfu.requestPermission", () => {
         plugin.requestPermission.mockResolvedValue({ devices: [DEVICE] });
         const added = eventDetails(adapter, "addedDevice");
 
-        expect(await adapter.requestPermission()).toBe(listed);
+        expect(await adapter.requestPermission()).toEqual(listed);
         expect(added).toEqual([]);
     });
 });

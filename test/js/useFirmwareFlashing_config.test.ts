@@ -26,16 +26,21 @@ const { dfuConnect } = vi.hoisted(() => ({ dfuConnect: vi.fn() }));
 
 vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({}) }));
 vi.mock("../../src/js/Analytics", () => ({ getTracking: () => null }));
-vi.mock("../../src/js/device_handler", () => ({
+vi.mock("../../src/js/discovery", () => ({
     default: {
-        devicePicker: { selectedDevice: "usb_1" },
-        dfuProtocol: { connect: dfuConnect },
-        isSerialDevicePath: () => false,
+        isListedDevice: () => false,
     },
+}));
+vi.mock("../../src/js/platform", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../src/js/platform")>()),
+    // addEventListener: the serial facade subscribes to the device events of the DFU protocol.
+    getDfuProtocol: () => ({ connect: dfuConnect, addEventListener: vi.fn() }),
 }));
 
 import { useFirmwareFlashing } from "../../src/composables/useFirmwareFlashing";
+import { useDevicesStore } from "../../src/stores/devices";
 import type { ParsedHex } from "../../src/js/workers/hex_parser";
+import { getConnectionManager } from "../../src/stores/connectionInstances";
 
 const POINTER_ADDRESS = 0x08002800;
 const AREA_START = 0x08010000;
@@ -54,6 +59,11 @@ function firmwareWithDefaultsArea(): ParsedHex {
         bytes_total: data.length,
         start_linear_address: 0,
     };
+}
+
+/** The operation lease that the tab takes at the Flash click. */
+function flashLease() {
+    return getConnectionManager().acquireOperation("firmware_flasher");
 }
 
 function flasher(firmware: ParsedHex) {
@@ -78,6 +88,7 @@ function flasher(firmware: ParsedHex) {
 describe("useFirmwareFlashing board config insertion", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
+        useDevicesStore().select({ type: "usb", id: "usb_1" });
         dfuConnect.mockReset();
     });
 
@@ -85,7 +96,7 @@ describe("useFirmwareFlashing board config insertion", () => {
         const firmware = firmwareWithDefaultsArea();
         const clearBoardConfig = vi.fn();
 
-        flasher(firmware).startFlashing({ config: "set x = 1", clearBoardConfig });
+        flasher(firmware).startFlashing({ config: "set x = 1", clearBoardConfig, lease: flashLease() });
 
         const text = "# Betaflight\nset x = 1\0";
         expect(firmware.data[1]).toEqual({
@@ -103,9 +114,114 @@ describe("useFirmwareFlashing board config insertion", () => {
         const before = structuredClone(firmware);
 
         // FirmwareFlasherTab holds `{}` until a config is loaded.
-        flasher(firmware).startFlashing({ config: {} });
+        flasher(firmware).startFlashing({ config: {}, lease: flashLease() });
 
         expect(firmware).toEqual(before);
         expect(dfuConnect).toHaveBeenCalledWith("usb_1", firmware, expect.anything());
+    });
+});
+
+describe("useFirmwareFlashing refused start", () => {
+    beforeEach(() => {
+        setActivePinia(createPinia());
+        useDevicesStore().select({ type: "usb", id: "usb_1" });
+        dfuConnect.mockReset();
+    });
+
+    it("does not start when another operation holds the link", () => {
+        const probe = getConnectionManager().acquireOperation("AutoDetect");
+        const resetFlashingState = vi.fn();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        flasher(firmwareWithDefaultsArea()).startFlashing({ resetFlashingState, lease: null });
+
+        expect(resetFlashingState).toHaveBeenCalledTimes(1);
+        expect(dfuConnect).not.toHaveBeenCalled();
+        expect(getConnectionManager().operation).toBe(probe);
+    });
+
+    it("does not start with a flash lease that has ended", () => {
+        const lease = flashLease();
+        lease?.release();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+
+        flasher(firmwareWithDefaultsArea()).startFlashing({ lease });
+
+        expect(dfuConnect).not.toHaveBeenCalled();
+    });
+
+    it("ends the flash when no firmware is loaded", () => {
+        const flashing = flasher(firmwareWithDefaultsArea());
+        flashing.firmwareState.parsedHex = null;
+        const resetFlashingState = vi.fn();
+
+        flashing.startFlashing({ resetFlashingState, lease: flashLease() });
+
+        expect(resetFlashingState).toHaveBeenCalledTimes(1);
+        expect(getConnectionManager().busy.value).toBe(false);
+    });
+
+    it("keeps the lease for the protocol, which ends the flash", () => {
+        flasher(firmwareWithDefaultsArea()).startFlashing({ lease: flashLease() });
+
+        expect(dfuConnect).toHaveBeenCalledTimes(1);
+        expect(getConnectionManager().busy.value).toBe(true);
+        expect(dfuConnect.mock.calls[0][2].lease).toBe(getConnectionManager().operation);
+    });
+
+    it("does not run the workflow without its flash lease", async () => {
+        const saveFirmware = vi.fn(async () => true);
+
+        await flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
+            lease: null,
+            firmwareType: "UF2",
+            saveFirmware,
+            initiateFlashing: vi.fn(async () => {}),
+        });
+
+        expect(saveFirmware).not.toHaveBeenCalled();
+    });
+
+    it.each([true, false])("ends the flash lease when a UF2 file is saved (saved=%s)", async (saved) => {
+        const lease = flashLease();
+
+        await flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
+            lease,
+            firmwareType: "UF2",
+            saveFirmware: vi.fn(async () => saved),
+            initiateFlashing: vi.fn(async () => {}),
+        });
+
+        expect(lease?.released).toBe(true);
+    });
+
+    it("ends the flash lease when the UF2 save throws", async () => {
+        const lease = flashLease();
+
+        await expect(
+            flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
+                lease,
+                firmwareType: "UF2",
+                saveFirmware: vi.fn(async () => {
+                    throw new Error("disk full");
+                }),
+                initiateFlashing: vi.fn(async () => {}),
+            }),
+        ).rejects.toThrow("disk full");
+
+        expect(lease?.released).toBe(true);
+    });
+
+    it("ends the flash lease when an ESP32 flash ends", async () => {
+        const lease = flashLease();
+
+        // No ESP32 image is loaded, so the flash fails at once.
+        await flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
+            lease,
+            firmwareType: "BIN",
+            initiateFlashing: vi.fn(async () => {}),
+        });
+
+        expect(lease?.released).toBe(true);
     });
 });

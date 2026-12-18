@@ -60,6 +60,7 @@ describe("useMotorOutputReordering", () => {
         });
 
         it("saves and reboots only once the FC acknowledges, with no arguments", () => {
+            saveAndReboot.mockResolvedValue(undefined);
             useMotorOutputReordering().saveMotorOutputOrder([0, 1]);
             expect(saveAndReboot).not.toHaveBeenCalled();
 
@@ -67,6 +68,20 @@ describe("useMotorOutputReordering", () => {
             onReply("reply-data");
 
             expect(saveAndReboot).toHaveBeenCalledExactlyOnceWith();
+        });
+
+        it("logs a save that fails, so the rejection is handled", async () => {
+            const error = new Error("timeout");
+            saveAndReboot.mockRejectedValue(error);
+            const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+            useMotorOutputReordering().saveMotorOutputOrder([0, 1]);
+
+            const onReply = vi.mocked(MSP.send_message).mock.calls[0][3] as (...args: unknown[]) => void;
+            onReply("reply-data");
+            await Promise.resolve();
+
+            expect(consoleError).toHaveBeenCalledWith("Motor output order save failed:", error);
+            consoleError.mockRestore();
         });
     });
 });

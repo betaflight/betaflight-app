@@ -22,8 +22,10 @@
 import { ref, type Ref } from "vue";
 import semver from "semver";
 import MSP from "../js/msp";
+import { gui_log } from "../js/gui_log";
+import { i18n } from "../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
-import { cancelRebootReconnect, scheduleRebootReconnect } from "../js/serial_backend";
+import { cancelRebootReconnect, prepareRebootReconnect, scheduleRebootReconnect } from "../js/connection_session";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 const SAVE_COMMAND_TIMEOUT_MS = 5000;
@@ -80,7 +82,6 @@ export interface BatchResult {
 export interface MspCliSession {
     isBatchRunning: Ref<boolean>;
     send: typeof send;
-    sendSave: typeof sendSave;
     readDumpAll: typeof readDumpAll;
     runBatch: (commands: string[], options?: BatchOptions) => Promise<BatchResult>;
     cancel: () => void;
@@ -106,7 +107,8 @@ function shouldSkip(line: string): boolean {
     return !trimmed || trimmed.startsWith("#");
 }
 
-function parseErrors(lines: readonly string[]): string[] {
+/** The `###ERROR` lines of a CLI reply. */
+export function parseErrors(lines: readonly string[]): string[] {
     return lines.filter((line) => line.startsWith(ERROR_PREFIX));
 }
 
@@ -141,34 +143,14 @@ export function send(command: string, { timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS }
     });
 }
 
-export function sendSave(): Promise<string[]> {
-    return send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
-}
-
 export function readDumpAll(): Promise<string[]> {
     return send("diff all", { timeoutMs: DUMP_READ_TIMEOUT_MS });
 }
 
-/**
- * A CLI `save`/`exit` has already rebooted the FC. Hand the wait to serial_backend's reconnect
- * cycle — the same one a Save & Reboot uses, minus the reboot command it does not need to send.
- * The cycle drops the stale link, retries while Auto-Connect is on, and ends the window on a
- * deadline. Previously this path ran its own 500 ms timeout and put the connection state into
- * RECONNECTING with no window, so a device that never came back left the phase there for good.
- */
-export function scheduleReconnect(): void {
-    scheduleRebootReconnect();
-}
-
-/** Abandon that wait (a tab unmounting mid-reconnect). */
-export function cancelScheduledReconnect(): void {
-    cancelRebootReconnect();
-}
-
-// A `save`/`exit` reboots the FC, so the port closes before the command can reply and its
-// in-flight promise is drained with a connection-closed error (tagged in MSP.disconnect_cleanup).
-// That is the EXPECTED successful outcome — the config is saved and the board is restarting — not
-// a failure, so callers should not surface it as an error.
+// A `save`/`exit` reboots the FC. The reply ends on the "Rebooting" line (MSP decoder). If the port
+// closes before that line arrives, the command is drained with a connection-closed error (tagged in
+// MSP.disconnect_cleanup). That is also a successful outcome: the config is saved and the board is
+// restarting. Callers must not show it as an error.
 export function isConnectionClosedError(error: unknown): boolean {
     return (
         typeof error === "object" && error !== null && "connectionClosed" in error && error.connectionClosed === true
@@ -226,22 +208,69 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
     return null;
 }
 
+/**
+ * Save and reconnect. A CLI `save` reboots the FC. The reboot window opens before the save, while
+ * the link is open, so that the reboot target is recorded. After the save, the session's reconnect
+ * cycle (the one a Save & Reboot uses) drops the stale link, retries while Auto-Connect is on, and
+ * ends the window on a deadline.
+ */
 export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     let saveError: unknown = null;
+    let response: string[] = [];
+    // The token identifies the window that the save opens. A user disconnect during the save
+    // closes that window, and the reconnect then does not start.
+    const rebootToken = prepareRebootReconnect();
     try {
-        await sendSave();
+        response = await send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
     } catch (error) {
         if (isConnectionClosedError(error)) {
             // Save accepted; the FC is rebooting (the port closed before it could reply).
             console.debug("Save reboot: connection closed before response (expected).");
         } else {
             saveError = error;
-            console.error("sendSave failed:", error);
+            console.error("The save failed:", error);
+        }
+    }
+
+    // The FC refused the save (for example, a CLI batch with errors). It did not write the
+    // EEPROM and does not reboot, so close the reboot window and start no reconnect.
+    const refusal = findCliError(response);
+    if (refusal) {
+        cancelRebootReconnect(rebootToken);
+        const error = new Error(refusal);
+        console.error("The FC refused the save:", error);
+        return { ok: false, error };
+    }
+
+    scheduleRebootReconnect(rebootToken);
+    return { ok: saveError === null, error: saveError };
+}
+
+/** saveAndReconnect() for a tab that does not handle the failure itself: it shows the failure in the log. */
+export async function saveAndLogFailure(): Promise<void> {
+    const { ok } = await saveAndReconnect();
+    if (!ok) {
+        gui_log(i18n.getMessage("configurationSaveFailed"));
+    }
+}
+
+/**
+ * Leave the CLI with no save. The FC drops the changes that are not saved and reboots. As for
+ * saveAndReconnect(), the reboot window opens before `exit`, and the reconnect starts after it.
+ */
+export async function exitAndReconnect(): Promise<void> {
+    // As for saveAndReconnect(): no reconnect if a user disconnect closes this window.
+    const rebootToken = prepareRebootReconnect();
+    try {
+        await send("exit");
+    } catch (error) {
+        // `exit` reboots the FC; the port closing before it replies is expected, not a failure.
+        if (!isConnectionClosedError(error)) {
+            console.error("Failed to send exit:", error);
         }
     } finally {
-        scheduleReconnect();
+        scheduleRebootReconnect(rebootToken);
     }
-    return { ok: saveError === null, error: saveError };
 }
 
 export function useMspCliSession(): MspCliSession {
@@ -311,7 +340,6 @@ export function useMspCliSession(): MspCliSession {
     return {
         isBatchRunning,
         send,
-        sendSave,
         readDumpAll,
         runBatch,
         cancel,

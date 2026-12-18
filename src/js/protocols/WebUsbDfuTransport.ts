@@ -29,7 +29,6 @@ export interface WebUsbDevice {
     readonly productId: number;
     readonly serialNumber?: string;
     readonly productName?: string;
-    readonly manufacturerName?: string;
     readonly deviceVersionMajor: number;
     readonly deviceVersionMinor: number;
     readonly deviceVersionSubminor: number;
@@ -57,14 +56,15 @@ interface WebUsbConnectionEvent extends Event {
     readonly device: WebUsbDevice;
 }
 
-/** A DFU device as this transport lists it: the port is the WebUSB device itself. */
-export interface WebUsbDfuPort extends DfuPort {
-    port: WebUsbDevice;
-}
-
 /** `navigator.usb`, absent where the browser has no WebUSB. */
 function webUsb(): WebUsbApi | undefined {
     return (navigator as (Navigator & { usb?: WebUsbApi }) | undefined)?.usb;
+}
+
+/** The path of a device in the device list. open() finds the device by this path. */
+function portPath(device: WebUsbDevice): string {
+    const identifier = device.serialNumber ?? `${device.vendorId}_${device.productId}`;
+    return `usb_${identifier}`;
 }
 
 /**
@@ -118,28 +118,29 @@ class WebUsbDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         return !!webUsb();
     }
 
-    createPort(device: WebUsbDevice): WebUsbDfuPort {
-        const identifier = device.serialNumber ?? `${device.vendorId}_${device.productId}`;
+    createPort(device: WebUsbDevice): DfuPort {
         return {
-            path: `usb_${identifier}`,
+            path: portPath(device),
             displayName: `Betaflight ${device.productName}`,
             vendorId: device.vendorId,
             productId: device.productId,
-            manufacturerName: device.manufacturerName,
-            productName: device.productName,
-            port: device,
         };
     }
 
-    async getDevices(): Promise<WebUsbDfuPort[]> {
+    /** The granted devices that match the USB filters, enumerated fresh. */
+    private async _dfuDevices(): Promise<WebUsbDevice[]> {
         const filters = usbDevices?.filters || [];
         const ports = await webUsb()!.getDevices();
-        return ports
-            .filter((port) => filters.some((f) => port.vendorId === f.vendorId && port.productId === f.productId))
-            .map((port) => this.createPort(port));
+        return ports.filter((port) =>
+            filters.some((f) => port.vendorId === f.vendorId && port.productId === f.productId),
+        );
     }
 
-    async requestPermission(): Promise<WebUsbDfuPort> {
+    async getDevices(): Promise<DfuPort[]> {
+        return (await this._dfuDevices()).map((port) => this.createPort(port));
+    }
+
+    async requestPermission(): Promise<DfuPort> {
         const userSelectedPort = await webUsb()!.requestDevice(usbDevices);
         console.log(
             `${this.logHead} WebUSB Version: ${userSelectedPort.deviceVersionMajor}.${userSelectedPort.deviceVersionMinor}.${userSelectedPort.deviceVersionSubminor}`,
@@ -147,7 +148,7 @@ class WebUsbDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         return this.createPort(userSelectedPort);
     }
 
-    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<WebUsbDfuPort | null> {
+    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<DfuPort | null> {
         const start = Date.now();
         const filters = usbDevices?.filters || [];
         const isDfuDevice = (device: WebUsbDevice) =>
@@ -191,9 +192,15 @@ class WebUsbDfuTransport extends UsbDfuDescriptors implements DfuTransport {
 
     // ===== Device Lifecycle =====
 
-    /** Opens one of this transport's own ports, whose `port` is the WebUSB device. */
-    async open(devicePort: WebUsbDfuPort): Promise<void> {
-        const device = devicePort.port;
+    /**
+     * Opens the first granted DFU device with this path. Two identical boards with no serial
+     * number have the same path; the first one is opened.
+     */
+    async open(path: string): Promise<void> {
+        const device = (await this._dfuDevices()).find((port) => portPath(port) === path);
+        if (!device) {
+            throw new Error(`DFU device not found: ${path}`);
+        }
         await device.open();
         if (device.configuration === null) {
             await device.selectConfiguration(1);
@@ -247,14 +254,6 @@ class WebUsbDfuTransport extends UsbDfuDescriptors implements DfuTransport {
             await this.usbDevice.reset();
             console.log(`${this.logHead} Reset Device`);
         }
-    }
-
-    getConnectedDevice(): string | null {
-        if (!this.usbDevice) {
-            return null;
-        }
-        const identifier = this.usbDevice.serialNumber ?? `${this.usbDevice.vendorId}_${this.usbDevice.productId}`;
-        return `usb_${identifier}`;
     }
 
     // ===== Control Transfers =====

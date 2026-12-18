@@ -22,14 +22,15 @@
 /**
  * connection_state.ts — connection-status holder.
  *
- * Tracks the current lifecycle PHASE plus the operational flags serial_backend reads
- * (linkOpen, intentionalDisconnect, the attempt's origin). Read by the serial, reboot and
- * flashing paths — serial_backend, device_handler, useMspCliSession, useFirmwareFlashing,
- * webstm32; the UI reads the connection store's connectionValid, not this. State lives in Vue
- * `ref`s, so a `computed` over a getter would track it if a consumer ever needs that. Leaf
- * module: at runtime it imports only `vue` (no Pinia, no serial_backend; the device_handler
- * import is type-only), so the serial/port layer can import it without a cycle or an
- * active-pinia requirement.
+ * Tracks the current lifecycle PHASE plus the operational flags the session reads (linkOpen,
+ * intentionalDisconnect, the attempt's origin). Read by the serial and reboot paths —
+ * connection_session, serial_backend, discovery. FLASHING is not stored: the state shows it
+ * while the flash lease of the connection manager is held. The UI reads the connection store's
+ * connectionValid, not this. State lives in Vue `ref`s, so a `computed` over a getter would track
+ * it if a consumer ever needs that. Leaf module: at runtime it imports only `vue` (no Pinia, no
+ * serial_backend or connection_session; the discovery import is type-only), so the
+ * serial/port layer can import it without a cycle or an active-pinia requirement. The app instance
+ * is in the Pinia store src/stores/connectionInstances.ts (getConnectionState()).
  *
  * There is no transition table and no reconnect token. A reconnect uses the port from the last
  * selection. selectActivePort() reads isReconnecting and keeps that selection. It does not
@@ -38,7 +39,9 @@
  * loop then uses the new selection.
  */
 import { ref } from "vue";
-import type { DeviceDescriptor } from "./device_handler";
+import type { ConnectionManager } from "./connection_manager";
+import type { DeviceDescriptor } from "./discovery";
+import type { ResolvedAddress } from "./device_address";
 
 /** Lifecycle phases (read-model values). */
 export const State = Object.freeze({
@@ -55,11 +58,28 @@ export const State = Object.freeze({
 
 export type Phase = (typeof State)[keyof typeof State];
 
+/**
+ * The device that a reboot waits for, recorded when the reboot starts. The reboot rules read this
+ * record and not the live selection: the selection can change, and the device can leave the list,
+ * before the rules run.
+ */
+export interface RebootTarget {
+    /** The address of the link that reboots: its type tells how the link behaves across the reboot. */
+    address: ResolvedAddress | null;
+    /**
+     * The USB ids find a device that comes back on a new path. Null when the address is not a listed
+     * serial or Bluetooth device (for example a manual, network or virtual link).
+     */
+    device: DeviceDescriptor | null;
+}
+
 /** The open reboot reconnect window; see ConnectionState.requestReboot. */
 interface RebootWindow {
     startedAt: number;
     durationMs: number;
-    target: DeviceDescriptor | null;
+    target: RebootTarget | null;
+    /** Identifies this window; see ConnectionState.rebootWindowId. */
+    id: number;
 }
 
 /**
@@ -87,26 +107,33 @@ function rebootOwns(phase: Phase): boolean {
 }
 
 export class ConnectionState {
+    /** The manager whose session lease ends when the session is over, and whose flash lease shows FLASHING. */
+    constructor(private readonly manager: Pick<ConnectionManager, "endSession" | "operation">) {}
+
     private readonly _state = ref<Phase>(State.IDLE);
     // The next close is user-initiated (so the disconnect handler doesn't run
     // the unexpected-disconnect teardown on top of the intentional one).
     private readonly _intentionalDisconnect = ref(false);
-    // A transport link is currently open (was serial_backend's `isConnected`).
+    // A transport link is currently open (was the `isConnected` of serial_backend, now of the session).
     private readonly _linkOpen = ref(false);
     // The reboot reconnect window: { startedAt, durationMs, target } while a reboot is in
     // progress, null otherwise. Single source of truth for how long the reconnect
     // may take — the retry loop and the reboot dialog read the same snapshot, taken
     // once per reboot.
     private readonly _rebootWindow = ref<RebootWindow | null>(null);
+    // Counts the reboot windows that requestReboot opened. It identifies the open window, so that a
+    // caller can see that the window it opened has closed or was opened again.
+    private _rebootWindowCount = 0;
     // The attempt in flight was started by the app, not the user.
     private readonly _automaticAttempt = ref(false);
 
+    /**
+     * The phase. FLASHING while a flash lease is held, else the stored phase. The decisions in
+     * this class read the stored phase: a flash lease, which has no parent, cannot be held with a
+     * session lease, so a flash is never in a reboot window or a handshake.
+     */
     get state(): Phase {
-        return this._state.value;
-    }
-
-    get isFlashing(): boolean {
-        return this._state.value === State.FLASHING;
+        return this.manager.operation?.flash ? State.FLASHING : this._state.value;
     }
 
     /** A connect/reconnect attempt is in flight — keep the current port selected, no fallback. */
@@ -134,9 +161,28 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
-    /** Set the lifecycle phase. */
+    /** Set the lifecycle phase. See endSessionIfOver() for the end of the session lease. */
     setPhase(phase: Phase): void {
         this._state.value = phase;
+        this.endSessionIfOver();
+    }
+
+    /**
+     * Ends the session lease when the session is over: the phase has settled to IDLE or FAILED,
+     * no reboot window is open, and the link is closed. All three are necessary:
+     * - A user disconnect settles the phase before the close completes. The link is still open
+     *   then, so the lease stays until the close starts. finishClose clears linkOpen when it starts
+     *   the transport close, not when that close completes.
+     * - Inside the reboot window, a failed retry and the close after it keep the lease, because
+     *   the reboot reconnect runs under it. concludeReboot() removes the window first.
+     * - A reboot reconnect that is in its handshake when the window ends keeps the lease. If it
+     *   completes, the session continues under the same lease; if it fails, its close ends it.
+     */
+    private endSessionIfOver(): void {
+        const phase = this._state.value;
+        if ((phase === State.IDLE || phase === State.FAILED) && !this.isRebootWindowOpen && !this._linkOpen.value) {
+            this.manager.endSession();
+        }
     }
 
     // ---- Reboot / reconnect window ----------------------------------------
@@ -147,11 +193,12 @@ export class ConnectionState {
      * refreshed — a second save inside the window restarts the clock, matching the
      * retry loop's own restart.
      * @param windowMs - how long the reconnect may take
-     * @param target - which device is coming back (device_handler's describeDevice output).
-     *   Held opaquely: this module knows the window, not devices.
+     * @param target - which device is coming back. Held opaquely: this module knows the window,
+     *   not devices.
      */
-    requestReboot(windowMs = 10000, target: DeviceDescriptor | null = null): void {
-        this._rebootWindow.value = { startedAt: Date.now(), durationMs: windowMs, target };
+    requestReboot(windowMs = 10000, target: RebootTarget | null = null): void {
+        this._rebootWindowCount += 1;
+        this._rebootWindow.value = { startedAt: Date.now(), durationMs: windowMs, target, id: this._rebootWindowCount };
         if (this.isReconnecting) {
             return;
         }
@@ -169,7 +216,7 @@ export class ConnectionState {
     }
 
     /** The device the open window is waiting for (null if none, or if it was not identified). */
-    get rebootTarget(): DeviceDescriptor | null {
+    get rebootTarget(): RebootTarget | null {
         return this._rebootWindow.value?.target ?? null;
     }
 
@@ -178,10 +225,26 @@ export class ConnectionState {
         return this._rebootWindow.value?.startedAt ?? 0;
     }
 
+    /**
+     * The identifier of the open reboot window (0 if none). Each requestReboot gives a new value, so
+     * the value is different after the window closes or opens again.
+     */
+    get rebootWindowId(): number {
+        return this._rebootWindow.value?.id ?? 0;
+    }
+
     /** The open reboot window has run past its duration. False when no window is open. */
     get rebootWindowExpired(): boolean {
+        return this.rebootWindowOverrun(0);
+    }
+
+    /**
+     * The open reboot window has run past its duration plus `graceMs`. False when no window is open.
+     * @param graceMs - the time after the deadline that a handshake can use to complete
+     */
+    rebootWindowOverrun(graceMs: number): boolean {
         const window = this._rebootWindow.value;
-        return window !== null && Date.now() - window.startedAt > window.durationMs;
+        return window !== null && Date.now() - window.startedAt > window.durationMs + graceMs;
     }
 
     /** Enter the reconnect-wait phase (from a reboot, or a CLI save-and-reconnect). */
@@ -206,20 +269,6 @@ export class ConnectionState {
             return;
         }
         this.setPhase(State.IDLE);
-    }
-
-    // ---- Flashing ----------------------------------------------------------
-
-    /** Stand the reconnect down and hand the raw port to the flasher (enter FLASHING). */
-    beginDeviceReplacement(): void {
-        this.setPhase(State.FLASHING);
-    }
-
-    /** Leave FLASHING back to IDLE. */
-    endFlashing(): void {
-        if (this._state.value === State.FLASHING) {
-            this.setPhase(State.IDLE);
-        }
     }
 
     // ---- Operational flags -------------------------------------------------
@@ -250,27 +299,15 @@ export class ConnectionState {
 
     setLinkOpen(open: boolean): void {
         this._linkOpen.value = Boolean(open);
+        if (!open) {
+            this.endSessionIfOver();
+        }
     }
 
     /** Hard shutdown for page unload (pagehide): collapse to IDLE, ungated. */
     shutdown(): void {
         this._linkOpen.value = false;
         this._rebootWindow.value = null;
-        if (this._state.value !== State.IDLE) {
-            this.setPhase(State.IDLE);
-        }
+        this.setPhase(State.IDLE);
     }
-}
-
-// Lazily-constructed singleton (no module-init-order hazard).
-let _instance: ConnectionState | null = null;
-
-export function getConnectionState(): ConnectionState {
-    _instance ??= new ConnectionState();
-    return _instance;
-}
-
-/** Test helper: drop the singleton so each test starts clean. */
-export function __resetConnectionStateForTests(): void {
-    _instance = null;
 }
