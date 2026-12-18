@@ -804,13 +804,10 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         const onDeviceRemoved = async (devicePath: unknown) => {
             console.log(`${logHead} Device removed:`, devicePath);
 
-            // The backup taken before a flash ends with "exit", which reboots the board; the firmware about to be
-            // flashed must stay loaded
-            if (
-                connectionStore.connectLock ||
-                connectionStore.bootloaderRebootMode ||
-                connectionStore.flashingInProgress
-            ) {
+            // The backup taken before a flash ends with "exit", which reboots the board. The firmware about to be
+            // flashed must stay loaded. The flash lease is held from the Flash click through the backup, so
+            // connectLock is true during that reboot.
+            if (connectionStore.connectLock || connectionStore.bootloaderRebootMode) {
                 return;
             }
 

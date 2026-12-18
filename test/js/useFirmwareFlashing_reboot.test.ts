@@ -118,13 +118,14 @@ describe("useFirmwareFlashing reboot to bootloader", () => {
     });
 
     it("keeps the firmware loaded when the board is removed while a flash is under way", async () => {
+        const { getConnectionManager } = await import("../../src/stores/connectionInstances");
         const { onDeviceRemoved, options } = listeners();
-        const connectionStore = useConnectionStore();
-        connectionStore.connectLock = false;
-        connectionStore.flashingInProgress = true;
+        // The flash lease is held from the Flash click through the backup and its "exit" reboot.
+        const flash = getConnectionManager().acquireOperation("firmware_flasher", { flash: true });
+        expect(flash).not.toBeNull();
         await onDeviceRemoved("serial_1");
         expect(options.clearBufferedFirmware).not.toHaveBeenCalled();
-        connectionStore.flashingInProgress = false;
+        flash?.release();
         await onDeviceRemoved("serial_1");
         expect(options.clearBufferedFirmware).toHaveBeenCalledOnce();
     });
