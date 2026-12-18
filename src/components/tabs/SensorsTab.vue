@@ -166,7 +166,14 @@
                         <UButton
                             v-if="isApi146"
                             :label="$t('boardAlignmentWizard-Launch')"
-                            :disabled="!hasAccSensor || accNeedsCalibration || !mixerMotorConfigReady"
+                            :disabled="
+                                !hasAccSensor ||
+                                accNeedsCalibration ||
+                                !mixerMotorConfigReady ||
+                                isSaving ||
+                                isSavingCal ||
+                                launchingWizard
+                            "
                             size="xs"
                             class="w-fit"
                             @click="openBoardAlignmentWizard"
@@ -661,7 +668,7 @@
                                             size="xs"
                                             :label="$t('magCalibrationFullApply')"
                                             @click="applyFullCal"
-                                            :disabled="isSavingCal"
+                                            :disabled="isSavingCal || launchingWizard"
                                             :loading="isSavingCal"
                                         />
                                         <UButton
@@ -797,7 +804,12 @@
             </UiBox>
 
             <div class="content_toolbar toolbar_fixed_bottom">
-                <UButton :label="$t('saveAndReboot')" :disabled="!canSave" :loading="isSaving" @click="saveConfig" />
+                <UButton
+                    :label="$t('saveAndReboot')"
+                    :disabled="!canSave || launchingWizard"
+                    :loading="isSaving"
+                    @click="saveConfig"
+                />
             </div>
 
             <!-- MANUAL LOCATION FALLBACK DIALOG -->
@@ -958,6 +970,7 @@ const isApi147 = computed(() => fcStore.config?.apiVersion && semver.gte(fcStore
 const isApi146 = computed(() => fcStore.config?.apiVersion && semver.gte(fcStore.config.apiVersion, API_VERSION_1_46));
 const {
     loadSensorsConfig,
+    loadBoardAlignment,
     sendSensorsConfig,
     loadGpsData,
     startAccCalibration,
@@ -1104,14 +1117,34 @@ const boardAlignment = reactive({
 
 const dialog = useDialog();
 
-function openBoardAlignmentWizard() {
+const launchingWizard = ref(false);
+
+async function openBoardAlignmentWizard() {
+    // The read rewrites fcStore.boardAlignment, which a running save has copied from the form
+    // and is yet to encode. A full magnetometer Apply runs a save of its own after its offset write.
+    if (launchingWizard.value || isSaving.value || isSavingCal.value) {
+        return;
+    }
+    launchingWizard.value = true;
+    // The FC rotates its IMU data by the alignment it is applying, not by unsaved form edits.
+    // The store can hold a failed save's attempt, so re-read what the FC reports.
+    try {
+        await loadBoardAlignment();
+    } catch (e) {
+        console.error("Failed to read board alignment", e);
+        gui_log(i18n.getMessage("boardAlignmentWizard-AlignmentReadFailed"));
+        return;
+    } finally {
+        launchingWizard.value = false;
+    }
+
     dialog.open(
         "BoardAlignmentWizardDialog",
         {
             currentAlignment: {
-                roll: boardAlignment.roll,
-                pitch: boardAlignment.pitch,
-                yaw: boardAlignment.yaw,
+                roll: fcStore.boardAlignment.roll,
+                pitch: fcStore.boardAlignment.pitch,
+                yaw: fcStore.boardAlignment.yaw,
             },
         },
         {
@@ -1848,7 +1881,8 @@ function copyFullCalCli() {
 
 async function applyFullCal() {
     const r = fullCalResult.value;
-    if (!r) {
+    // Its save would be refused while the wizard's alignment read is pending.
+    if (!r || launchingWizard.value) {
         return;
     }
     if (r.preset === 9 && !isFirmwareCustomMagAlignCapable(fcStore.config?.flightControllerVersion)) {
@@ -1885,7 +1919,10 @@ async function applyFullCal() {
         magNeedsCalibration.value = false;
 
         // Persist alignment + declination to EEPROM and reboot (standard save flow).
-        await saveConfig();
+        if (!(await saveConfig())) {
+            gui_log(i18n.getMessage("magCalibrationSaveError"));
+            return;
+        }
         gui_log(i18n.getMessage("magCalibrationFullApplied"));
     } catch (e) {
         gui_log(i18n.getMessage("magCalibrationSaveError"));
@@ -2416,9 +2453,14 @@ const loadConfig = async () => {
 // --- Save ---
 
 const saveConfig = async () => {
+    // The wizard's alignment read would overwrite the store copy this save is about to encode.
+    if (launchingWizard.value) {
+        return false;
+    }
+
     // Warn before a pick that would take a port from another feature; a cancel here leaves the
     // save untouched, before anything has been written to the FC, and counts as not saved.
-    if (!(await confirmPortConflicts())) {
+    if (!(await confirmPortConflicts()) || launchingWizard.value) {
         return false;
     }
 
