@@ -39,8 +39,8 @@ type VersionOps = {
 
 // Entries present in every firmware that logs INFLIGHT_ADJUSTMENT (Betaflight,
 // Cleanflight, iNav). ID 0..20 — the table as it stood before Betaflight started
-// extending it; iNav still assigns these same IDs, and ID 21 is its own
-// ADJUSTMENT_YAW_FF (not Betaflight's RC Rate Yaw).
+// extending it. iNav keeps IDs 0..8 only: from ID 9 (ADJUSTMENT_PITCH_ROLL_FF) its
+// IDs differ, so non-Betaflight logs decode as they did before this change.
 const INFLIGHT_ADJUSTMENT_FUNCTIONS_BASE: readonly InflightAdjustmentFunction[] = [
     { name: "None" },
     { name: "RC Rate", scale: 0.01 },
