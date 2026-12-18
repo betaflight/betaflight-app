@@ -1057,6 +1057,20 @@ OSD.loadDisplayFields = function () {
                 );
             },
         },
+        DECIMAL_COMPASS_BAR: {
+            name: "DECIMAL_COMPASS_BAR",
+            text: "osdTextElementDecimalCompassBar",
+            desc: "osdDescElementDecimalCompassBar",
+            defaultPosition: -1,
+            draw_order: 315,
+            positionable: true,
+            /** @returns {string} North-facing nine-column bar, with edge labels shifted inward. */
+            preview() {
+                const line = FONT.symbol(SYM.HEADING_LINE);
+                const dividedLine = FONT.symbol(SYM.HEADING_DIVIDED_LINE);
+                return `270${line}0${line}${dividedLine}90`;
+            },
+        },
         WARNINGS: {
             name: "WARNINGS",
             text: "osdTextElementWarnings",
@@ -1861,8 +1875,11 @@ function decodeWarnings(view: OsdDataView, d: OsdData) {
     }
 }
 
-// Pick display fields by version, order matters, so these are going in an array... pry could iterate the example map instead
-OSD.chooseFields = function () {
+/**
+ * @param {number} [displayItemsCount] Element count reported by MSP, omitted before receiving a response.
+ * @returns {void} Selects the positional MSP field layout for the connected firmware.
+ */
+OSD.chooseFields = function (displayItemsCount) {
     const fcStore = useFlightControllerStore();
     chooseDisplayFields(fcStore);
     chooseStatisticFields(fcStore);
@@ -2035,6 +2052,7 @@ function buildGatedDisplayFields(fcStore: FcStore, F: typeof OSD.ALL_DISPLAY_FIE
         if (hasPitot) {
             fields = fields.concat([F.PITOT_AIRSPEED]);
         }
+        OSD.constants.DISPLAY_FIELDS.push(F.DECIMAL_COMPASS_BAR);
     }
 
     return fields;
