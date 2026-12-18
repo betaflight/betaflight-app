@@ -149,22 +149,22 @@ const INFLIGHT_ADJUSTMENT_FUNCTIONS_BEFORE_2025_12: readonly InflightAdjustmentF
     },
     {
         name: "RC Rate Roll",
-        scale: 1,
+        scale: 0.01,
         scalef: 1,
     },
     {
         name: "RC Rate Pitch",
-        scale: 1,
+        scale: 0.01,
         scalef: 1,
     },
     {
         name: "RC Expo Roll",
-        scale: 1,
+        scale: 0.01,
         scalef: 1,
     },
     {
         name: "RC Expo Pitch",
-        scale: 1,
+        scale: 0.01,
         scalef: 1,
     },
     {
