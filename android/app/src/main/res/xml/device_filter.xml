@@ -47,4 +47,7 @@
     <!-- UM32 devices -->
     <usb-device vendor-id="14698" product-id="4096" /> <!-- UM32 VCP -->
     <usb-device vendor-id="14698" product-id="57088" /> <!-- UM32 DFU Bootloader -->
+
+    <!-- NXP i.MX RT devices -->
+    <usb-device vendor-id="8137" product-id="33649" /> <!-- Betaflight i.MX RT VCP -->
 </resources>
