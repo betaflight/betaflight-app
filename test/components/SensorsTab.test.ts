@@ -287,7 +287,10 @@ describe("SensorsTab board alignment wizard", () => {
 
         expect(data.loadBoardAlignment).toHaveBeenCalledOnce();
         expect(dialogOpen).toHaveBeenCalledOnce();
-        expect(dialogOpen.mock.calls[0][1]).toEqual({ currentAlignment: { roll: 0, pitch: 0, yaw: 90 } });
+        expect(dialogOpen.mock.calls[0][1]).toEqual({
+            currentAlignment: { roll: 0, pitch: 0, yaw: 90 },
+            pendingAlignment: { roll: 45, pitch: 180, yaw: 270 },
+        });
     });
 
     it("does not launch the wizard when the alignment cannot be read from the FC", async () => {
@@ -395,7 +398,11 @@ describe("SensorsTab board alignment wizard", () => {
             cal: { writeCalValues: unknown };
             applyFullCal: () => Promise<void>;
         };
-        vm.fullCalResult = { preset: 1, offsets: { x: 1, y: 2, z: 3 } };
+        vm.fullCalResult = {
+            preset: 1,
+            offsets: { x: 1, y: 2, z: 3 },
+            capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
+        };
         // a wizard launch that lands while the offset write is pending makes saveConfig() refuse
         vm.cal.writeCalValues = vi.fn(async () => {
             vm.launchingWizard = true;
