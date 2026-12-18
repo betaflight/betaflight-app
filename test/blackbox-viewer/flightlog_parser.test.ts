@@ -20,7 +20,9 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { FlightLogParser } from "../../src/blackbox-viewer/flightlog_parser";
+import { FlightLogParser, type LogEvent } from "../../src/blackbox-viewer/flightlog_parser";
+import { FlightLogEvent } from "../../src/blackbox-viewer/flightlog_fielddefs";
+import { headerBytes, inflightAdjustmentEvent, signedVB, START_MARKER, unsignedVB } from "./syntheticLog";
 
 // A minimal log: two fields, an I-frame at iteration 0 and a P-frame after it. The P-frame's
 // iteration is predicted from the sampling interval, which is what these tests vary.
@@ -87,5 +89,85 @@ describe("FlightLogParser sampling interval", () => {
 
     it("still clamps an I interval below 1", () => {
         expect(parse("H I interval:0").parser.sysConfig.frameIntervalI).toBe(1);
+    });
+});
+
+/** A minimal I/P-only header with the given Firmware revision line. */
+function minimalHeader(firmwareRevision: string): string[] {
+    return [
+        START_MARKER,
+        "H Data version:2",
+        `H Firmware revision:${firmwareRevision}`,
+        "H Field I name:loopIteration,time",
+        "H Field I signed:0,0",
+        "H Field I predictor:0,0",
+        "H Field I encoding:1,1",
+        "H Field P predictor:6,2",
+        "H Field P encoding:9,0",
+    ];
+}
+
+describe("FlightLogParser INFLIGHT_ADJUSTMENT event", () => {
+    /**
+     * Parse a minimal log with the given firmware revision and one INFLIGHT_ADJUSTMENT
+     * event, returning the parsed event. Goes through parseHeader → parseInflightAdjustment,
+     * so it catches a missing or misplaced getInflightAdjustmentFunctions() call in
+     * parseHeader().
+     */
+    function parseAdjustment(firmwareRevision: string, func: number, value: number) {
+        // Log: I-frame at iteration 0, time 1000; event after it; P-frame.
+        const header = headerBytes(minimalHeader(firmwareRevision));
+        const iFrame = [
+            "I".codePointAt(0)!,
+            ...unsignedVB(0), // loopIteration
+            ...unsignedVB(1000), // time
+        ];
+        const event = inflightAdjustmentEvent(func, value);
+        const pFrame = ["P".codePointAt(0)!, ...signedVB(0)]; // time delta (straight-line, previous step 0)
+        const bytes = new Uint8Array([...header, ...iFrame, ...event, ...pFrame]);
+
+        const parser = new FlightLogParser(bytes);
+        const events: LogEvent[] = [];
+        parser.onFrameReady = (_valid, frame, frameType, _offset, _size) => {
+            if (frameType === "E") {
+                events.push(frame as LogEvent);
+            }
+        };
+        parser.parseHeader(0, bytes.length);
+        parser.parseLogData(false, undefined, bytes.length);
+
+        const adjust = events.find((e) => e.event === FlightLogEvent.INFLIGHT_ADJUSTMENT);
+        if (!adjust) {
+            throw new Error("INFLIGHT_ADJUSTMENT event was not parsed");
+        }
+        return { parser, adjust };
+    }
+
+    it("resolves func 25 to RC Rate Roll and scales by 0.01 on Betaflight 4.5.0", () => {
+        // 2025.12 and 2026.6 changes must not apply yet.
+        const { parser, adjust } = parseAdjustment("Betaflight 4.5.0 (abcdef) STM32F405", 25, 100);
+
+        expect(adjust.data.name).toBe("RC Rate Roll");
+        expect(adjust.data.value).toBeCloseTo(1, 9); // 100 * 0.01
+        expect(parser.sysConfig.firmwareVersion).toBe("4.5.0");
+    });
+
+    it("resolves func 25 to PID Audio on Betaflight 2026.6.0", () => {
+        // 2026.6.0 removed RC Rate Roll / RC Rate Pitch / RC Expo Roll / RC Expo Pitch,
+        // shifting index 25 to PID Audio (which was index 29 in 2025.12).
+        const { adjust } = parseAdjustment("Betaflight 2026.6.0 (abcdef) STM32F405", 25, 100);
+
+        expect(adjust.data.name).toBe("PID Audio");
+        // PID Audio has scale 1 / scalef 1: value is not rescaled.
+        expect(adjust.data.value).toBeCloseTo(100, 9);
+    });
+
+    it("leaves func 25 as Unknown on non-Betaflight firmware", () => {
+        // Fallback returns only IDs 0..8; ID 25 must not resolve, so the value
+        // comes through unscaled and the name stays "Unknown".
+        const { adjust } = parseAdjustment("INAV 7.1.0", 25, 100);
+
+        expect(adjust.data.name).toBe("Unknown");
+        expect(adjust.data.value).toBeCloseTo(100, 9);
     });
 });
