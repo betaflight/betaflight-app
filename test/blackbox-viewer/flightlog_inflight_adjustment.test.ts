@@ -64,7 +64,7 @@ describe("getInflightAdjustmentFunctions", () => {
         }
     });
 
-    it("falls back to the base table when the version cannot be coerced", () => {
+    it("uses the pre-2025.12 Betaflight table when the version is missing or cannot be coerced", () => {
         // A log without a Firmware revision header gives "0.0.0" (parseFirmwareRevision),
         // and semver.coerce("") is null: neither must throw.
         for (const version of ["0.0.0", "", "not-a-version", "garbage"]) {
