@@ -37,166 +37,61 @@ type VersionOps = {
     append?: InflightAdjustmentFunction[];
 };
 
+// Entries present in every firmware that logs INFLIGHT_ADJUSTMENT (Betaflight,
+// Cleanflight, iNav). ID 0..20 — the table as it stood before Betaflight started
+// extending it; iNav still assigns these same IDs, and ID 21 is its own
+// ADJUSTMENT_YAW_FF (not Betaflight's RC Rate Yaw).
+const INFLIGHT_ADJUSTMENT_FUNCTIONS_BASE: readonly InflightAdjustmentFunction[] = [
+    { name: "None" },
+    { name: "RC Rate", scale: 0.01 },
+    { name: "RC Expo", scale: 0.01 },
+    { name: "Throttle Expo", scale: 0.01 },
+    { name: "Pitch & Roll Rate", scale: 0.01 },
+    { name: "Yaw rate", scale: 0.01 },
+    { name: "Pitch & Roll P", scale: 0.1, scalef: 1 },
+    { name: "Pitch & Roll I", scale: 0.001, scalef: 0.1 },
+    { name: "Pitch & Roll D", scalef: 1000 },
+    { name: "Yaw P", scale: 0.1, scalef: 1 },
+    { name: "Yaw I", scale: 0.001, scalef: 0.1 },
+    { name: "Yaw D", scalef: 1000 },
+    { name: "Rate Profile" },
+    { name: "Pitch Rate", scale: 0.01 },
+    { name: "Roll Rate", scale: 0.01 },
+    { name: "Pitch P", scale: 0.1, scalef: 1 },
+    { name: "Pitch I", scale: 0.001, scalef: 0.1 },
+    { name: "Pitch D", scalef: 1000 },
+    { name: "Roll P", scale: 0.1, scalef: 1 },
+    { name: "Roll I", scale: 0.001, scalef: 0.1 },
+    { name: "Roll D", scalef: 1000 },
+];
+
+// Betaflight-only extensions layered on top of BASE. Non-Betaflight firmware must
+// not see these: iNav assigns its own meanings to the IDs from 21 up (e.g.
+// ADJUSTMENT_YAW_FF at 21 on 7.1.0), so resolving them with these names and
+// scales would show the wrong function and scale its value.
+const INFLIGHT_ADJUSTMENT_FUNCTIONS_BETAFLIGHT_PRE_2025_12: readonly InflightAdjustmentFunction[] = [
+    { name: "RC Rate Yaw", scale: 0.01 },
+    { name: "Pitch & Roll F", scale: 1, scalef: 1 },
+    { name: "F Transition", scale: 1, scalef: 1 },
+    { name: "Horizon Strength", scale: 1, scalef: 1 },
+    { name: "RC Rate Roll", scale: 0.01, scalef: 1 },
+    { name: "RC Rate Pitch", scale: 0.01, scalef: 1 },
+    { name: "RC Expo Roll", scale: 0.01, scalef: 1 },
+    { name: "RC Expo Pitch", scale: 0.01, scalef: 1 },
+    { name: "PID Audio", scale: 1, scalef: 1 },
+    { name: "PITCH_F", scale: 1, scalef: 1 },
+    { name: "ROLL_F", scale: 1, scalef: 1 },
+    { name: "YAW_F", scale: 1, scalef: 1 },
+    { name: "OSD Profile", scale: 1, scalef: 1 },
+    { name: "LED Profile", scale: 1, scalef: 1 },
+];
+
+// Betaflight's pre-2025.12 table = BASE + Betaflight extensions. This is what
+// VERSION_CHANGES below operates on, so the ops' indexes (25..28, and the
+// 2025.12 append) refer to this combined list, exactly as before this change.
 const INFLIGHT_ADJUSTMENT_FUNCTIONS_BEFORE_2025_12: readonly InflightAdjustmentFunction[] = [
-    {
-        name: "None",
-    },
-    {
-        name: "RC Rate",
-        scale: 0.01,
-    },
-    {
-        name: "RC Expo",
-        scale: 0.01,
-    },
-    {
-        name: "Throttle Expo",
-        scale: 0.01,
-    },
-    {
-        name: "Pitch & Roll Rate",
-        scale: 0.01,
-    },
-    {
-        name: "Yaw rate",
-        scale: 0.01,
-    },
-    {
-        name: "Pitch & Roll P",
-        scale: 0.1,
-        scalef: 1,
-    },
-    {
-        name: "Pitch & Roll I",
-        scale: 0.001,
-        scalef: 0.1,
-    },
-    {
-        name: "Pitch & Roll D",
-        scalef: 1000,
-    },
-    {
-        name: "Yaw P",
-        scale: 0.1,
-        scalef: 1,
-    },
-    {
-        name: "Yaw I",
-        scale: 0.001,
-        scalef: 0.1,
-    },
-    {
-        name: "Yaw D",
-        scalef: 1000,
-    },
-    {
-        name: "Rate Profile",
-    },
-    {
-        name: "Pitch Rate",
-        scale: 0.01,
-    },
-    {
-        name: "Roll Rate",
-        scale: 0.01,
-    },
-    {
-        name: "Pitch P",
-        scale: 0.1,
-        scalef: 1,
-    },
-    {
-        name: "Pitch I",
-        scale: 0.001,
-        scalef: 0.1,
-    },
-    {
-        name: "Pitch D",
-        scalef: 1000,
-    },
-    {
-        name: "Roll P",
-        scale: 0.1,
-        scalef: 1,
-    },
-    {
-        name: "Roll I",
-        scale: 0.001,
-        scalef: 0.1,
-    },
-    {
-        name: "Roll D",
-        scalef: 1000,
-    },
-    {
-        name: "RC Rate Yaw",
-        scale: 0.01,
-    },
-    {
-        name: "Pitch & Roll F",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "F Transition",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "Horizon Strength",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "RC Rate Roll",
-        scale: 0.01,
-        scalef: 1,
-    },
-    {
-        name: "RC Rate Pitch",
-        scale: 0.01,
-        scalef: 1,
-    },
-    {
-        name: "RC Expo Roll",
-        scale: 0.01,
-        scalef: 1,
-    },
-    {
-        name: "RC Expo Pitch",
-        scale: 0.01,
-        scalef: 1,
-    },
-    {
-        name: "PID Audio",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "PITCH_F",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "ROLL_F",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "YAW_F",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "OSD Profile",
-        scale: 1,
-        scalef: 1,
-    },
-    {
-        name: "LED Profile",
-        scale: 1,
-        scalef: 1,
-    },
+    ...INFLIGHT_ADJUSTMENT_FUNCTIONS_BASE,
+    ...INFLIGHT_ADJUSTMENT_FUNCTIONS_BETAFLIGHT_PRE_2025_12,
 ];
 
 const VERSION_CHANGES: { from: string; ops: VersionOps }[] = [
@@ -249,7 +144,11 @@ export function getInflightAdjustmentFunctions(
     firmwareVersion: string,
 ): readonly InflightAdjustmentFunction[] {
     if (firmwareType !== FIRMWARE_TYPE_BETAFLIGHT) {
-        return INFLIGHT_ADJUSTMENT_FUNCTIONS_BEFORE_2025_12;
+        // Only the IDs shared with other firmware. Betaflight-only entries
+        // (ID 21+) would mislabel iNav's own functions there — e.g. iNav
+        // 7.1.0's ADJUSTMENT_YAW_FF at ID 21 would resolve to "RC Rate Yaw"
+        // with scale 0.01, showing the wrong name and dividing the value by 100.
+        return INFLIGHT_ADJUSTMENT_FUNCTIONS_BASE;
     }
 
     const v = semver.coerce(firmwareVersion);

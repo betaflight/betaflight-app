@@ -38,19 +38,29 @@ const namesFor = (version: string, firmwareType: number = BF) =>
     getInflightAdjustmentFunctions(firmwareType, version).map((f) => f.name);
 
 describe("getInflightAdjustmentFunctions", () => {
-    it("returns the base table for non-Betaflight firmware", () => {
-        // The 2025.12 and 2026 changes are Betaflight's; other firmware must not
-        // pick them up even when its version string happens to look newer.
+    it("returns only the shared base table for non-Betaflight firmware", () => {
+        // ID 21 is iNav 7.1.0's ADJUSTMENT_YAW_FF, not Betaflight's RC Rate Yaw.
+        // The fallback must stop at ID 20 so the parser leaves the event as
+        // Unknown with its unscaled value, as it did before Betaflight extended
+        // the table; showing "RC Rate Yaw" with scale 0.01 would also divide
+        // the logged value by 100.
         for (const firmwareType of [
             FIRMWARE_TYPE_CLEANFLIGHT,
             FIRMWARE_TYPE_INAV,
             FIRMWARE_TYPE_BASEFLIGHT,
             FIRMWARE_TYPE_UNKNOWN,
         ]) {
-            expect(namesFor("2026.5.0", firmwareType)).not.toContain("LED Dimmer");
-            expect(namesFor("2026.5.0", firmwareType)).not.toContain("Battery Profile");
-            // "RC Rate Roll" is dropped only in Betaflight 2026.
-            expect(namesFor("2026.5.0", firmwareType)).toContain("RC Rate Roll");
+            const table = getInflightAdjustmentFunctions(firmwareType, "2026.5.0");
+            expect(table).toHaveLength(21);
+            expect(table.at(-1)?.name).toBe("Roll D");
+            // Betaflight-only entries, present at ID 21+ in Betaflight, must not
+            // leak into the fallback.
+            expect(table.map((f) => f.name)).not.toContain("RC Rate Yaw");
+            expect(table.map((f) => f.name)).not.toContain("LED Dimmer");
+            expect(table.map((f) => f.name)).not.toContain("Battery Profile");
+            // ID 21 is not resolved at all for non-BF: the parser falls through
+            // to Unknown and keeps the raw value.
+            expect(table[21]).toBeUndefined();
         }
     });
 
@@ -144,5 +154,26 @@ describe("getInflightAdjustmentFunctions", () => {
         expect(after).not.toBe(before);
         expect(after.map((f) => f.name)).toEqual(before.map((f) => f.name));
         expect(after).not.toContainEqual({ name: "Battery Profile", scale: 1, scalef: 1 });
+    });
+
+    it("keeps scale 0.01 on RC Rate Roll and RC Expo Roll in 2025.12.0", () => {
+        // Same scaling as RC Rate / RC Expo in the base table and RC Rate Yaw
+        // above: the per-axis variants of the same adjustment. A missing or
+        // wrong scale here would make the parser divide the logged value by
+        // the wrong factor.
+        const v2025 = getInflightAdjustmentFunctions(BF, "2025.12.0");
+
+        for (const name of ["RC Rate Roll", "RC Expo Roll"]) {
+            expect(v2025.find((f) => f.name === name)).toEqual({ name, scale: 0.01, scalef: 1 });
+        }
+    });
+
+    it("drops RC Rate Roll and RC Expo Roll completely in 2026.0.0", () => {
+        // Removed, not zeroed: the parser must fall through to Unknown and keep
+        // the raw value, rather than resolve the ID to a stale entry with no scale.
+        const v2026 = getInflightAdjustmentFunctions(BF, "2026.0.0");
+        for (const name of ["RC Rate Roll", "RC Expo Roll"]) {
+            expect(v2026.find((f) => f.name === name)).toBeUndefined();
+        }
     });
 });
