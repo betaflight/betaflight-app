@@ -20,8 +20,11 @@ import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -32,6 +35,10 @@ import java.util.concurrent.ConcurrentHashMap;
 public class BetaflightFilePlugin extends Plugin {
 
     private static final String TAG = "BetaflightFile";
+    static final int READ_CHUNK_BYTES = 65536;
+    static final int MAX_DIRECT_ALLOC_BYTES = 64 * 1024 * 1024;
+    private static final byte[] HEX_ASCII_BYTES =
+            "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
 
     /**
      * Tracks an open file: its content:// URI, display name, and optional
@@ -307,6 +314,9 @@ public class BetaflightFilePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("data", text);
             call.resolve(ret);
+        } catch (OutOfMemoryError oom) {
+            Log.e(TAG, "readFile ran out of memory", oom);
+            call.reject("File is too large to read into memory");
         } catch (Exception e) {
             Log.e(TAG, "readFile failed", e);
             call.reject("Failed to read file: " + e.getMessage());
@@ -332,6 +342,9 @@ public class BetaflightFilePlugin extends Plugin {
             JSObject ret = new JSObject();
             ret.put("data", hex);
             call.resolve(ret);
+        } catch (OutOfMemoryError oom) {
+            Log.e(TAG, "readFileAsBlob ran out of memory", oom);
+            call.reject("File is too large to read into memory");
         } catch (Exception e) {
             Log.e(TAG, "readFileAsBlob failed", e);
             call.reject("Failed to read file as blob: " + e.getMessage());
@@ -505,20 +518,83 @@ public class BetaflightFilePlugin extends Plugin {
     }
 
     /**
-     * Read all bytes from a content:// URI.
+     * Read all bytes from a content:// URI, pre-sizing the target buffer when
+     * {@link OpenableColumns#SIZE} is available to avoid buffer-doubling spikes.
      */
-    private byte[] readAllBytes(Uri uri) throws Exception {
+    private byte[] readAllBytes(Uri uri) throws IOException {
+        long knownSize = queryFileSize(uri);
         ContentResolver resolver = getContext().getContentResolver();
         try (InputStream is = resolver.openInputStream(uri)) {
-            if (is == null) throw new Exception("Could not open input stream for " + uri);
-            ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-            byte[] chunk = new byte[8192];
-            int bytesRead;
-            while ((bytesRead = is.read(chunk)) != -1) {
-                buffer.write(chunk, 0, bytesRead);
+            if (is == null) {
+                throw new IOException("Could not open input stream for " + uri);
             }
-            return buffer.toByteArray();
+            return readStreamToBytes(is, knownSize);
         }
+    }
+
+    /**
+     * Drain {@code is} into a byte array, reading directly into a single exact-sized
+     * buffer when {@code knownSize} is valid to eliminate {@link ByteArrayOutputStream}
+     * doubling and {@code toByteArray()} copy overhead.
+     */
+    static byte[] readStreamToBytes(InputStream is, long knownSize) throws IOException {
+        if (knownSize > 0 && knownSize <= MAX_DIRECT_ALLOC_BYTES) {
+            return readKnownSizeStream(is, (int) knownSize);
+        }
+        int initialCapacity = knownSize == 0 ? 0 : READ_CHUNK_BYTES;
+        return drainUnknownSizeStream(is, new ByteArrayOutputStream(initialCapacity));
+    }
+
+    private static byte[] readKnownSizeStream(InputStream is, int expectedSize) throws IOException {
+        byte[] exact = new byte[expectedSize];
+        int totalRead = 0;
+        while (totalRead < expectedSize) {
+            int bytesRead = is.read(exact, totalRead, expectedSize - totalRead);
+            if (bytesRead == -1) {
+                return Arrays.copyOf(exact, totalRead);
+            }
+            totalRead += bytesRead;
+        }
+        int overflowByte = is.read();
+        if (overflowByte == -1) {
+            return exact;
+        }
+        int spilloverCapacity = expectedSize > Integer.MAX_VALUE - READ_CHUNK_BYTES
+                ? expectedSize
+                : expectedSize + READ_CHUNK_BYTES;
+        ByteArrayOutputStream spillover = new ByteArrayOutputStream(spilloverCapacity);
+        spillover.write(exact);
+        spillover.write(overflowByte);
+        return drainUnknownSizeStream(is, spillover);
+    }
+
+    private static byte[] drainUnknownSizeStream(InputStream is, ByteArrayOutputStream buffer)
+            throws IOException {
+        byte[] chunk = new byte[READ_CHUNK_BYTES];
+        int bytesRead;
+        while ((bytesRead = is.read(chunk)) != -1) {
+            buffer.write(chunk, 0, bytesRead);
+        }
+        return buffer.toByteArray();
+    }
+
+    /**
+     * Query the byte size for a document URI via {@link OpenableColumns#SIZE},
+     * returning {@code -1} if the provider does not report a valid size.
+     */
+    private long queryFileSize(Uri uri) {
+        try (Cursor cursor = getContext().getContentResolver()
+                .query(uri, new String[]{OpenableColumns.SIZE}, null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) {
+                int idx = cursor.getColumnIndex(OpenableColumns.SIZE);
+                if (idx >= 0 && !cursor.isNull(idx)) {
+                    return cursor.getLong(idx);
+                }
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "Could not query file size", e);
+        }
+        return -1L;
     }
 
     /**
@@ -558,7 +634,7 @@ public class BetaflightFilePlugin extends Plugin {
      * Convert hex string to byte array.
      * Example: "24580000fb" -> [0x24, 0x58, 0x00, 0x00, 0xfb]
      */
-    private byte[] hexStringToByteArray(String hexString) {
+    static byte[] hexStringToByteArray(String hexString) {
         int len = hexString.length();
         if ((len & 1) != 0) {
             throw new IllegalArgumentException("Hex string has odd length: " + len);
@@ -577,18 +653,19 @@ public class BetaflightFilePlugin extends Plugin {
     }
 
     /**
-     * Convert byte array to hex string.
+     * Convert byte array to lowercase hex string using a single pre-sized ASCII byte buffer.
      * Example: [0x24, 0x58, 0x00, 0x00, 0xfb] -> "24580000fb"
      */
-    private String byteArrayToHexString(byte[] bytes) {
-        StringBuilder hexString = new StringBuilder();
-        for (byte b : bytes) {
-            String hex = Integer.toHexString(0xFF & b);
-            if (hex.length() == 1) {
-                hexString.append('0');
-            }
-            hexString.append(hex);
+    static String byteArrayToHexString(byte[] bytes) {
+        if (bytes.length > Integer.MAX_VALUE / 2) {
+            throw new OutOfMemoryError("Input exceeds maximum hex string length");
         }
-        return hexString.toString();
+        byte[] hexBytes = new byte[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int unsignedByte = bytes[i] & 0xFF;
+            hexBytes[i * 2] = HEX_ASCII_BYTES[unsignedByte >>> 4];
+            hexBytes[i * 2 + 1] = HEX_ASCII_BYTES[unsignedByte & 0x0F];
+        }
+        return new String(hexBytes, StandardCharsets.US_ASCII);
     }
 }
