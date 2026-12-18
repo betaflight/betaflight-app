@@ -65,7 +65,7 @@ describe("getInflightAdjustmentFunctions", () => {
         // and semver.coerce("") is null: neither must throw.
         for (const version of ["0.0.0", "", "not-a-version", "garbage"]) {
             expect(() => getInflightAdjustmentFunctions(BF, version)).not.toThrow();
-            expect(namesFor(version)).not.toContain("LED Dimmer");
+            expect(namesFor(version)).toEqual(namesFor("4.5.0"));
         }
     });
 
