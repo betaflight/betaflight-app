@@ -422,6 +422,26 @@ export interface LedConfigValues {
     brightness?: number;
     rainbow_delta?: number;
     rainbow_freq?: number;
+    larson_step?: number;
+    blink_pattern?: number;
+    blink_flash_ms?: number;
+    blink_gap_ms?: number;
+    blink_pause_ms?: number;
+}
+
+export interface LedStripProfile {
+    strip: LedStripEntry[];
+    colors: LedColor[];
+    modeColors: LedModeColor[];
+    brightness: number;
+    larsonStep: number;
+    rainbowDelta: number;
+    rainbowFreq: number;
+    blinkPattern: number;
+    blinkFlashMs: number;
+    blinkGapMs: number;
+    blinkPauseMs: number;
+    renderer: number;
 }
 
 export interface McuInfo {
@@ -824,6 +844,11 @@ export interface FcState {
     ledStrip: LedStripEntry[];
     ledStripAdvanced: boolean | null;
     ledStripProfile: number | null;
+    ledStripProfiles: LedStripProfile[];
+    ledStripProfileCount: number;
+    ledStripProfileNames: string[];
+    ledStripProfileNameRequest: number;
+    ledStripMultiProfileSupported: boolean;
     ledConfigValues: LedConfigValues;
     ledConfigValuesLoaded: boolean;
     mcuInfo: McuInfo;
