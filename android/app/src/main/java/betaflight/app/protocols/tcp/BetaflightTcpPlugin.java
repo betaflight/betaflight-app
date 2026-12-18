@@ -7,12 +7,15 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.Socket;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
@@ -49,7 +52,7 @@ public class BetaflightTcpPlugin extends Plugin {
     private static final int MIN_PORT = 1;
     private static final int MAX_PORT = 65535;
 
-    private enum ConnectionState {
+    enum ConnectionState {
         DISCONNECTED,
         CONNECTING,
         CONNECTED,
@@ -58,13 +61,13 @@ public class BetaflightTcpPlugin extends Plugin {
     }
 
     /** One link's socket, streams, reader thread, state and locks. */
-    private static final class Connection {
+    static final class Connection {
         final String link;
         final AtomicReference<ConnectionState> state = new AtomicReference<>(ConnectionState.DISCONNECTED);
         final ReentrantLock socketLock = new ReentrantLock();
         final ReentrantLock writerLock = new ReentrantLock();
 
-        Socket socket;
+        volatile Socket socket;
         InputStream input;
         OutputStream output;
         Thread readerThread;
@@ -75,14 +78,33 @@ public class BetaflightTcpPlugin extends Plugin {
         }
     }
 
+    @FunctionalInterface
+    interface SocketFactory {
+        Socket create();
+    }
+
     private final Map<String, Connection> connections = new ConcurrentHashMap<>();
+    private final SocketFactory socketFactory;
+    private volatile boolean destroyed = false;
+
+    public BetaflightTcpPlugin() {
+        this(Socket::new);
+    }
+
+    BetaflightTcpPlugin(SocketFactory socketFactory) {
+        this.socketFactory = socketFactory;
+    }
+
+    boolean isDestroyed() {
+        return destroyed;
+    }
 
     private static String linkOf(PluginCall call) {
         String link = call.getString("link");
         return (link == null || link.isEmpty()) ? DEFAULT_LINK : link;
     }
 
-    private Connection connectionFor(String link) {
+    Connection connectionFor(String link) {
         return connections.computeIfAbsent(link, Connection::new);
     }
 
@@ -100,6 +122,12 @@ public class BetaflightTcpPlugin extends Plugin {
             return;
         }
 
+        if (destroyed) {
+            call.reject("Connection cancelled");
+            call.setKeepAlive(false);
+            return;
+        }
+
         final Connection conn = connectionFor(linkOf(call));
 
         if (!conn.state.compareAndSet(ConnectionState.DISCONNECTED, ConnectionState.CONNECTING)) {
@@ -109,17 +137,20 @@ public class BetaflightTcpPlugin extends Plugin {
         }
 
         new Thread(() -> {
-            conn.socketLock.lock();
             try {
-                conn.socket = new Socket();
-                InetSocketAddress address = new InetSocketAddress(ip, port);
-                conn.socket.connect(address, CONNECT_TIMEOUT_MS);
-                conn.socket.setSoTimeout(DEFAULT_TIMEOUT_MS);
+                Socket connected = openSocket(conn, ip, port);
+                if (connected == null) {
+                    if (!destroyed) {
+                        call.reject("Connection cancelled");
+                    }
+                    return;
+                }
 
-                conn.input = conn.socket.getInputStream();
-                conn.output = conn.socket.getOutputStream();
+                if (destroyed) {
+                    abortPendingSocket(conn, connected);
+                    return;
+                }
 
-                conn.state.set(ConnectionState.CONNECTED);
                 JSObject result = new JSObject();
                 result.put("success", true);
                 call.resolve(result);
@@ -127,16 +158,74 @@ public class BetaflightTcpPlugin extends Plugin {
 
                 startReaderThread(conn);
             } catch (Exception e) {
-                conn.state.set(ConnectionState.ERROR);
-                closeResourcesInternal(conn);
-                conn.state.set(ConnectionState.DISCONNECTED);
-                call.reject("Connection failed: " + e.getMessage());
-                Log.e(TAG, "[" + conn.link + "] Connection failed", e);
+                if (!destroyed) {
+                    call.reject("Connection failed: " + e.getMessage());
+                    Log.e(TAG, "[" + conn.link + "] Connection failed", e);
+                }
             } finally {
-                conn.socketLock.unlock();
                 call.setKeepAlive(false);
             }
         }).start();
+    }
+
+    /**
+     * Performs the blocking TCP handshake outside {@code conn.socketLock} so
+     * {@link #disconnect} and {@link #handleOnDestroy} can abort it promptly via
+     * {@link Socket#close()} without stalling the caller or main thread.
+     */
+    Socket openSocket(Connection conn, String ip, int port) throws IOException {
+        Socket pendingSocket = socketFactory.create();
+        conn.socketLock.lock();
+        try {
+            if (destroyed || conn.state.get() != ConnectionState.CONNECTING) {
+                closeQuietly(pendingSocket);
+                conn.state.compareAndSet(ConnectionState.CONNECTING, ConnectionState.DISCONNECTED);
+                return null;
+            }
+            conn.socket = pendingSocket;
+        } finally {
+            conn.socketLock.unlock();
+        }
+
+        try {
+            InetSocketAddress address = new InetSocketAddress(ip, port);
+            pendingSocket.connect(address, CONNECT_TIMEOUT_MS);
+            pendingSocket.setSoTimeout(DEFAULT_TIMEOUT_MS);
+
+            conn.socketLock.lock();
+            try {
+                if (destroyed || conn.state.get() != ConnectionState.CONNECTING || conn.socket != pendingSocket) {
+                    closeQuietly(pendingSocket);
+                    if (conn.socket == pendingSocket) {
+                        conn.socket = null;
+                    }
+                    conn.state.compareAndSet(ConnectionState.CONNECTING, ConnectionState.DISCONNECTED);
+                    return null;
+                }
+                conn.input = pendingSocket.getInputStream();
+                conn.output = pendingSocket.getOutputStream();
+                conn.state.set(ConnectionState.CONNECTED);
+                return pendingSocket;
+            } finally {
+                conn.socketLock.unlock();
+            }
+        } catch (IOException | RuntimeException e) {
+            abortPendingSocket(conn, pendingSocket);
+            throw e;
+        }
+    }
+
+    void abortPendingSocket(Connection conn, Socket pendingSocket) {
+        closeQuietly(pendingSocket);
+        conn.socketLock.lock();
+        try {
+            if (conn.socket == pendingSocket) {
+                closeResourcesInternal(conn);
+                conn.state.compareAndSet(ConnectionState.CONNECTING, ConnectionState.DISCONNECTED);
+            }
+        } finally {
+            conn.socketLock.unlock();
+        }
     }
 
     @PluginMethod
@@ -201,31 +290,41 @@ public class BetaflightTcpPlugin extends Plugin {
         call.setKeepAlive(true);
 
         new Thread(() -> {
-            conn.socketLock.lock();
             try {
-                closeResourcesInternal(conn);
-                conn.state.set(ConnectionState.DISCONNECTED);
-                JSObject result = new JSObject();
-                result.put("success", true);
-                call.resolve(result);
-                Log.d(TAG, "[" + conn.link + "] Disconnected successfully");
+                disconnectConnection(conn);
+                if (!destroyed) {
+                    JSObject result = new JSObject();
+                    result.put("success", true);
+                    call.resolve(result);
+                    Log.d(TAG, "[" + conn.link + "] Disconnected successfully");
+                }
             } catch (Exception e) {
                 conn.state.set(ConnectionState.ERROR);
-                // Ensure cleanup completes even on error
                 try {
-                    closeResourcesInternal(conn);
+                    disconnectConnection(conn);
                 } catch (Exception ce) {
                     Log.e(TAG, "[" + conn.link + "] Cleanup error during disconnect", ce);
                 }
-                call.reject("Disconnect failed: " + e.getMessage());
-                Log.e(TAG, "[" + conn.link + "] Disconnect failed", e);
-                // Reset to a clean disconnected state after handling error
-                conn.state.set(ConnectionState.DISCONNECTED);
+                if (!destroyed) {
+                    call.reject("Disconnect failed: " + e.getMessage());
+                    Log.e(TAG, "[" + conn.link + "] Disconnect failed", e);
+                }
             } finally {
-                conn.socketLock.unlock();
                 call.setKeepAlive(false);
             }
         }).start();
+    }
+
+    void disconnectConnection(Connection conn) {
+        // Close socket before acquiring socketLock to abort any blocking connect().
+        closeQuietly(conn.socket);
+        conn.socketLock.lock();
+        try {
+            closeResourcesInternal(conn);
+            conn.state.set(ConnectionState.DISCONNECTED);
+        } finally {
+            conn.socketLock.unlock();
+        }
     }
 
     @PluginMethod
@@ -240,19 +339,33 @@ public class BetaflightTcpPlugin extends Plugin {
 
     @Override
     protected void handleOnDestroy() {
-        for (Connection conn : connections.values()) {
-            conn.socketLock.lock();
-            try {
-                conn.state.set(ConnectionState.DISCONNECTING);
-                closeResourcesInternal(conn);
-                conn.state.set(ConnectionState.DISCONNECTED);
-            } catch (Exception e) {
-                Log.e(TAG, "[" + conn.link + "] Error cleaning up resources on destroy", e);
-            } finally {
-                conn.socketLock.unlock();
-            }
-        }
+        destroyConnections();
         super.handleOnDestroy();
+    }
+
+    /**
+     * Marks the plugin destroyed and closes all sockets off the main thread so
+     * {@link #handleOnDestroy} never blocks on lock contention or reader joins.
+     */
+    Thread destroyConnections() {
+        destroyed = true;
+        List<Connection> active = new ArrayList<>(connections.values());
+        connections.clear();
+        if (active.isEmpty()) {
+            return null;
+        }
+        for (Connection conn : active) {
+            conn.state.set(ConnectionState.DISCONNECTING);
+            conn.readerRunning = false;
+        }
+        Thread cleanupThread = new Thread(() -> {
+            for (Connection conn : active) {
+                disconnectConnection(conn);
+            }
+        }, "BetaflightTcp-Destroy");
+        cleanupThread.setDaemon(true);
+        cleanupThread.start();
+        return cleanupThread;
     }
 
     private void startReaderThread(final Connection conn) {
@@ -319,7 +432,9 @@ public class BetaflightTcpPlugin extends Plugin {
                 try {
                     reader.interrupt();
                     reader.join(500);
-                } catch (InterruptedException ignored) {}
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
             }
             conn.readerThread = null;
         }
@@ -327,9 +442,23 @@ public class BetaflightTcpPlugin extends Plugin {
 
     private void closeResourcesInternal(Connection conn) {
         stopReaderThread(conn);
-        if (conn.input != null) { try { conn.input.close(); } catch (IOException e) { Log.e(TAG, "Error closing input stream", e); } finally { conn.input = null; } }
-        if (conn.output != null) { try { conn.output.close(); } catch (IOException e) { Log.e(TAG, "Error closing output stream", e); } finally { conn.output = null; } }
-        if (conn.socket != null) { try { conn.socket.close(); } catch (IOException e) { Log.e(TAG, "Error closing socket", e); } finally { conn.socket = null; } }
+        closeQuietly(conn.input);
+        conn.input = null;
+        closeQuietly(conn.output);
+        conn.output = null;
+        closeQuietly(conn.socket);
+        conn.socket = null;
+    }
+
+    static void closeQuietly(Closeable resource) {
+        if (resource == null) {
+            return;
+        }
+        try {
+            resource.close();
+        } catch (IOException ignored) {
+            // Best-effort close during disconnect or destroy cleanup.
+        }
     }
 
     private void handleCommunicationError(Connection conn, Exception error, String message, PluginCall call) {
