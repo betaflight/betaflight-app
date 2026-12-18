@@ -68,7 +68,7 @@ describe("LED tab load failure", () => {
             expect(fc.ledStripAdvanced).toBeNull();
             expect(fc.ledStripProfile).toBeNull();
             expect(wrapper.text()).toContain("ledStripLoadFailed");
-            expect(wrapper.find(".grid-container").attributes("inert")).toBeDefined();
+            expect(wrapper.find(".grid-scroll").attributes("inert")).toBeDefined();
             expect(wrapper.find(".controls").attributes("inert")).toBeDefined();
             const save = wrapper.findAll("button").find((button) => button.text() === "save");
             expect(save).toBeDefined();
