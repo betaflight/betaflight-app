@@ -126,6 +126,7 @@ const altitude = (units: ChartUnits) => altitudeFactor(units.altitudeUnits);
 const distance = (units: ChartUnits) => altitudeFactor(units.distanceUnits);
 const UNIT_FACTORS = new Map<string, (units: ChartUnits) => number>([
     ["GPS_speed", speed],
+    ["pitot[0]", speed],
     ["baroAlt", altitude],
     ["GPS_altitude", altitude],
     ["gpsDistance", distance],
@@ -133,16 +134,31 @@ const UNIT_FACTORS = new Map<string, (units: ChartUnits) => number>([
     ["gpsCartesianCoords[1]", distance],
     ["gpsCartesianCoords[2]", distance],
 ]);
+/** Fields whose bounds older files stored in different units from the rest; migrated before the rescale. */
+export const PITOT_ONLY: ReadonlySet<string> = new Set(["pitot[0]"]);
+
+/** Convert pitot[0] bounds that older versions saved in m/s to `units`. */
+export function migrateLegacyPitotBounds(
+    configs: ReadonlyArray<GraphPanelConfig[] | null | undefined>,
+    units: ChartUnits,
+): void {
+    rescaleGraphBounds(configs, { ...units, speedUnits: 1 }, units, PITOT_ONLY);
+}
 
 /**
  * Graph bounds are stored in chart units, and the grapher turns them back into raw values with the current
  * units. When those change, convert the stored bounds so they keep the raw range they stood for. Configs
  * share field objects (a saved workspace is the active config), so each range is converted only once.
+ *
+ * When `onlyFieldNames` is given, only fields whose names are in the set are rescaled. Used for the
+ * one-time migration of legacy pitot[0] bounds, which older files stored in m/s while charting every
+ * other field in `from`.
  */
 export function rescaleGraphBounds(
     configs: ReadonlyArray<GraphPanelConfig[] | null | undefined>,
     from: ChartUnits,
     to: ChartUnits,
+    onlyFieldNames?: ReadonlySet<string>,
 ): void {
     const seen = new WeakSet<object>();
     const rescale = (range: { min?: number; max?: number } | undefined, ratio: number) => {
@@ -161,6 +177,9 @@ export function rescaleGraphBounds(
     for (const graphs of configs) {
         for (const graph of graphs ?? []) {
             for (const field of graph.fields ?? []) {
+                if (onlyFieldNames && !onlyFieldNames.has(field.name)) {
+                    continue;
+                }
                 const factor = UNIT_FACTORS.get(field.name);
                 if (!factor) {
                     continue;

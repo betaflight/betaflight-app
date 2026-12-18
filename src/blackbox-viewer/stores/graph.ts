@@ -85,6 +85,11 @@ export const useGraphStore = defineStore("graph", () => {
     const graphConfig = ref<GraphPanelConfig[] | null>(null);
     const activeGraphConfig = shallowRef<GraphConfigInstance | null>(null);
     const lastGraphConfig = ref<GraphPanelConfig[] | null>(null);
+    /**
+     * Set once the persisted graphConfig's pitot[0] bounds have been migrated from m/s
+     * to the units chartUnits recorded. Written to localStorage with the config.
+     */
+    const graphConfigPitotBoundsMigrated = ref(false);
     const graphZoom = ref(GRAPH_DEFAULT_ZOOM);
     const lastGraphZoom = ref(GRAPH_DEFAULT_ZOOM);
 
@@ -288,6 +293,7 @@ export const useGraphStore = defineStore("graph", () => {
         graphConfig,
         activeGraphConfig,
         lastGraphConfig,
+        graphConfigPitotBoundsMigrated,
         graphZoom,
         lastGraphZoom,
         hasTableOverlay,
