@@ -359,8 +359,6 @@ class WebSerial extends SerialTransport {
                 this.openRequested = false;
 
                 this.port.addEventListener("disconnect", this.handleDisconnect);
-                this.addEventListener("receive", this.handleReceiveBytes);
-
                 console.log(`${logHead} Connection opened with ID: ${this.connectionId}, Baud: ${options.baudRate}`);
 
                 this.dispatchEvent(new CustomEvent("connect", { detail: connectionInfo }));
@@ -402,7 +400,7 @@ class WebSerial extends SerialTransport {
         const reader = this.reader as ReadableStreamDefaultReader<Uint8Array>;
         try {
             for await (const value of streamAsyncIterable(reader, () => this.reading)) {
-                this.dispatchEvent(new CustomEvent("receive", { detail: value }));
+                this.emitReceive(value);
             }
         } catch (error) {
             console.error(`${logHead} Error reading:`, error);
@@ -418,12 +416,7 @@ class WebSerial extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         // If already disconnected, just return
         if (!this.connected) {
             return true;
@@ -445,8 +438,6 @@ class WebSerial extends SerialTransport {
 
         try {
             // Remove event listeners first
-            this.removeEventListener("receive", this.handleReceiveBytes);
-
             // Small delay to allow ongoing operations to notice connection state change
             await new Promise((resolve) => setTimeout(resolve, 50));
 
@@ -520,8 +511,6 @@ class WebSerial extends SerialTransport {
         this.connected = false;
         this.transmitting = false;
         this.reading = false;
-
-        this.removeEventListener("receive", this.handleReceiveBytes);
 
         const reader = this.reader;
         const writer = this.writer;

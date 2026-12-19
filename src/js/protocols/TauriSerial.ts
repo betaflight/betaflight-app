@@ -611,8 +611,6 @@ class TauriSerial extends SerialTransport {
                 console.log(`${logHead} Enabling batch write mode for AT32 on macOS`);
             }
 
-            this.addEventListener("receive", this.handleReceiveBytes);
-
             // Enumeration has no job while a port is open. Loss of the device is
             // noticed by the read and write paths instead, which is quicker (see
             // _disconnectIfPortGone for the errors they cannot classify).
@@ -659,7 +657,6 @@ class TauriSerial extends SerialTransport {
      * @param path - The port to close again.
      */
     private async _abortConnect(path: string): Promise<false> {
-        this.removeEventListener("receive", this.handleReceiveBytes);
         this.connected = false;
         this.connectionId = null;
         this.connectionInfo = null;
@@ -747,7 +744,7 @@ class TauriSerial extends SerialTransport {
 
         switch (event?.kind) {
             case "data":
-                this.dispatchEvent(new CustomEvent("receive", { detail: new Uint8Array(event.data) }));
+                this.emitReceive(new Uint8Array(event.data));
                 break;
             case "disconnect":
                 console.error(`${logHead} Port ${this.connectionId} disconnected: ${event.reason}`);
@@ -845,12 +842,7 @@ class TauriSerial extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         // If an open is in flight (still awaiting the plugin), signal
         // cancellation so the connect() coroutine aborts after its current
         // await and closes the port it just opened — rather than letting it
@@ -875,8 +867,6 @@ class TauriSerial extends SerialTransport {
         this.transmitting = false;
 
         try {
-            this.removeEventListener("receive", this.handleReceiveBytes);
-
             await this._stopWatch();
 
             if (this.connectionId) {

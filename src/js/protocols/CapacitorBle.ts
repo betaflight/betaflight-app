@@ -111,8 +111,7 @@ class CapacitorBle extends SerialTransport {
         this._listening = registerListeners([
             native.addListener("dataReceived", (event) => {
                 const data = base64ToUint8Array(event?.data);
-                this.bytesReceived += data.byteLength;
-                this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: data }));
+                this.emitReceive(data);
             }),
             native.addListener("disconnected", () => {
                 this.connected = false;
@@ -203,12 +202,7 @@ class CapacitorBle extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         if (!plugin) return false;
         if (!this.connected) return true;
 

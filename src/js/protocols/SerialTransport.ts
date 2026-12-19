@@ -97,12 +97,6 @@ export function serialLineOptions(options: { parityBit?: string; stopBits?: numb
     return line;
 }
 
-/**
- * A "receive" event, or the same shape built by a transport that counts its own bytes. The Event
- * member lets the handler be an event listener; direct callers pass a plain { detail } object.
- */
-type ReceivedBytes = Event | { detail: { byteLength: number } };
-
 /** The longest time that a close can take. Then the transport logs it and treats the link as closed. */
 export const CLOSE_TIMEOUT_MS = 5000;
 
@@ -123,12 +117,13 @@ export abstract class SerialTransport extends EventTarget {
     readonly capabilities: TransportCapabilities = NO_CAPABILITIES;
 
     /**
-     * Counts the bytes of a "receive" event. A transport adds it as a listener for its own
-     * "receive" events, or calls it with the bytes that it dispatches.
+     * Counts the bytes and sends them in a "receive" event.
+     * @param bytes - the bytes that the link received
      */
-    protected readonly handleReceiveBytes = (info: ReceivedBytes): void => {
-        this.bytesReceived += (info as CustomEvent<{ byteLength: number }>).detail.byteLength;
-    };
+    protected emitReceive(bytes: Uint8Array): void {
+        this.bytesReceived += bytes.byteLength;
+        this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: bytes }));
+    }
 
     /**
      * Whether a frame with a bad checksum is accepted. Only a link that corrupts the checksum
@@ -209,6 +204,16 @@ export abstract class SerialTransport extends EventTarget {
         });
         this.pendingClose = pending;
         return bounded;
+    }
+
+    /** Closes the link. The facade opens the next link after this close (see trackClose). */
+    disconnect(): Promise<boolean> {
+        return this.trackClose(this.closeLink());
+    }
+
+    /** Closes the link of the transport. The default has no link to close. */
+    protected closeLink(): Promise<boolean> {
+        return Promise.resolve(true);
     }
 
     /**

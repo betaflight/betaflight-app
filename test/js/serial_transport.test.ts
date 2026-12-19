@@ -53,13 +53,7 @@ class ClosingTransport extends SerialTransport {
 
 class TestTransport extends SerialTransport {
     receive(bytes: Uint8Array) {
-        this.dispatchEvent(new CustomEvent("receive", { detail: bytes }));
-    }
-    listen() {
-        this.addEventListener("receive", this.handleReceiveBytes);
-    }
-    count(bytes: Uint8Array) {
-        this.handleReceiveBytes({ detail: bytes });
+        this.emitReceive(bytes);
     }
 }
 
@@ -76,18 +70,14 @@ describe("SerialTransport — the state every transport shares", () => {
         });
     });
 
-    it("counts the bytes of its own receive events", () => {
+    it("counts the bytes that it sends in receive events", () => {
         const transport = new TestTransport();
-        transport.listen();
+        const received = vi.fn();
+        transport.addEventListener("receive", (e) => received((e as CustomEvent<Uint8Array>).detail));
         transport.receive(new Uint8Array(3));
         transport.receive(new Uint8Array(4));
         expect(transport.bytesReceived).toBe(7);
-    });
-
-    it("counts bytes that a transport passes in", () => {
-        const transport = new TestTransport();
-        transport.count(new Uint8Array(5));
-        expect(transport.bytesReceived).toBe(5);
+        expect(received).toHaveBeenCalledTimes(2);
     });
 
     it("does not bypass the checksum by default", () => {

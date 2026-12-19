@@ -182,7 +182,7 @@ class TauriBle extends SerialTransport {
 
             const dataUnlisten = await listen<number[]>("ble-data", (event) => {
                 const bytes = new Uint8Array(event.payload);
-                this.dispatchEvent(new CustomEvent("receive", { detail: bytes }));
+                this.emitReceive(bytes);
             });
             const closedUnlisten = await listen("ble-disconnected", () => {
                 this.handleDisconnect();
@@ -207,8 +207,6 @@ class TauriBle extends SerialTransport {
             this.bytesReceived = 0;
             this.bytesSent = 0;
 
-            this.addEventListener("receive", this.handleReceiveBytes);
-
             gui_log(i18n.getMessage("bluetoothConnected", [this._connectedDevice.displayName]));
             this.dispatchEvent(new CustomEvent("connect", { detail: true }));
             return true;
@@ -221,12 +219,7 @@ class TauriBle extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         this.connected = false;
         this.bytesReceived = 0;
         this.bytesSent = 0;
@@ -234,7 +227,6 @@ class TauriBle extends SerialTransport {
         try {
             await invoke("ble_disconnect");
             await this._teardownListeners();
-            this.removeEventListener("receive", this.handleReceiveBytes);
             this.deviceDescription = null;
             this._connectedDevice = null;
             this.connectionId = null;

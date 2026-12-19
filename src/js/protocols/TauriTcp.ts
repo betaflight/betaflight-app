@@ -240,8 +240,7 @@ class TauriTcp extends SerialTransport {
                     return;
                 }
                 const bytes = new Uint8Array(event.payload.data);
-                this.handleReceiveBytes({ detail: bytes });
-                this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: bytes }));
+                this.emitReceive(bytes);
             });
             const closedUnlisten = await listen<TcpClosedPayload>("tcp-closed", (event) => {
                 if (event.payload.link !== this.link) {
@@ -271,12 +270,7 @@ class TauriTcp extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

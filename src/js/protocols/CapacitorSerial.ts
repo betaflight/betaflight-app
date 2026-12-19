@@ -240,10 +240,7 @@ class CapacitorSerial extends SerialTransport {
         }
         // Convert hex string to Uint8Array
         const data = hexStringToUint8Array(event.data);
-        this.bytesReceived += data.length;
-
-        // Dispatch receive event with the data
-        this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: data }));
+        this.emitReceive(data);
     }
 
     handleConnectionClosed(event: NativeSerialClosedEvent): void {
@@ -476,12 +473,7 @@ class CapacitorSerial extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         if (!this.connected) {
             return true;
         }

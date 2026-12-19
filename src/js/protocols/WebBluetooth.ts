@@ -338,8 +338,6 @@ class WebBluetooth extends SerialTransport {
             this.openRequested = false;
 
             this.device!.addEventListener("disconnect", this.handleDisconnect);
-            this.addEventListener("receive", this.handleReceiveBytes);
-
             console.log(`${this.logHead} Connection opened with ID: ${this.connectionId}, Baud: ${options.baudRate}`);
 
             this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: connectionInfo }));
@@ -530,7 +528,7 @@ class WebBluetooth extends SerialTransport {
         );
 
         // Dispatch immediately instead of using setTimeout to avoid race conditions
-        this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: buffer }));
+        this.emitReceive(buffer);
     }
 
     startNotifications(): Promise<unknown> {
@@ -545,12 +543,7 @@ class WebBluetooth extends SerialTransport {
         return this.readCharacteristic.startNotifications();
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         // If a GATT connect is still in flight, signal cancellation so the
         // connect() coroutine tears down on completion instead of resurrecting a
         // closed session with a late `connect` event (mirrors TauriSerial). Do
@@ -581,8 +574,6 @@ class WebBluetooth extends SerialTransport {
 
     async _performTeardown(): Promise<boolean> {
         const doCleanup = async (): Promise<void> => {
-            this.removeEventListener("receive", this.handleReceiveBytes);
-
             if (this.device) {
                 this.device.removeEventListener("disconnect", this.handleDisconnect);
                 this.device.removeEventListener("gattserverdisconnected", this.handleDisconnect);

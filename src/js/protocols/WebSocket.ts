@@ -116,8 +116,7 @@ class Websocket extends SerialTransport {
             if (this.ws !== ws) {
                 return;
             }
-            this.handleReceiveBytes({ detail: uint8Chunk });
-            this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: uint8Chunk }));
+            this.emitReceive(uint8Chunk);
         };
 
         let opened = false;
@@ -156,12 +155,7 @@ class Websocket extends SerialTransport {
         });
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> /* NOSONAR: async, so that disconnect() always gets a promise */ {
+    protected async closeLink(): Promise<boolean> /* NOSONAR: async, so that disconnect() always gets a promise */ {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;

@@ -129,9 +129,7 @@ class CapacitorTcp extends SerialTransport {
                     return;
                 }
                 const bytes = base64ToUint8Array(ev.data);
-                this.handleReceiveBytes({ detail: bytes });
-                // Forward raw bytes as detail; Serial/port_usage consume TypedArray.byteLength.
-                this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: bytes }));
+                this.emitReceive(bytes);
             }),
             plugin.addListener("dataReceivedError", (ev) => {
                 if (!this._isOwnLink(ev)) {
@@ -225,12 +223,7 @@ class CapacitorTcp extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<boolean> {
-        return this.trackClose(this.closeLink());
-    }
-
-    /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<boolean> {
+    protected async closeLink(): Promise<boolean> {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;
