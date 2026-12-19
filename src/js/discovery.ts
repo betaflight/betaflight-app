@@ -170,7 +170,7 @@ class Discovery {
     }
 
     sortPorts(ports: SerialDevice[]) {
-        // Sort a copy. The list can belong to the transport.
+        // Sort a copy: the list can belong to a transport.
         return [...ports].sort(function (a, b) {
             const locale = typeof window !== "undefined" && window.navigator ? window.navigator.language : "en";
 

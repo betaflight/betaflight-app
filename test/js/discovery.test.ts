@@ -517,6 +517,19 @@ describe("Discovery.selectActivePort — recognising a flight controller", () =>
     });
 });
 
+// The list can belong to a transport.
+describe("Discovery.sortPorts", () => {
+    it("sorts by path and does not change the given list", () => {
+        const ports = [
+            { path: "COM10", displayName: "B" },
+            { path: "COM9", displayName: "A" },
+        ];
+
+        expect(Discovery.sortPorts(ports).map((port) => port.path)).toEqual(["COM9", "COM10"]);
+        expect(ports.map((port) => port.path)).toEqual(["COM10", "COM9"]);
+    });
+});
+
 describe("Discovery.isListedDevice", () => {
     beforeEach(() => {
         resetPortHandler();
