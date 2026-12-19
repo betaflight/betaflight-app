@@ -20,36 +20,15 @@
  */
 
 /**
- * connection_manager.ts: who owns the link to the flight controller (#5889 task 9).
- *
- * An owner holds a lease. There are two kinds:
- * - The session lease. The interactive MSP session holds it from its connect until it ends. A
- *   reboot and its reconnect run under the lease that the session already holds. It does not
- *   make the manager busy.
- * - An operation lease. An exclusive operation holds it: a flash, a board probe, an OSD font
- *   upload. It makes the manager busy. Only one operation lease exists at a time. An operation
- *   inside the session (the OSD upload) takes a child lease of the session lease. A child lease
- *   ends when the session lease ends, and when the session UI ends (endSessionOperation(), at a
- *   disconnect or a link drop). The session lease itself stays held through a reboot window.
- *
+ * Who owns the link to the flight controller. The interactive session holds the session lease
+ * through its reboots. An exclusive operation (a flash, a board probe, an OSD font upload) holds
+ * the one operation lease. An operation inside the session takes a child lease of the session.
  * There is no takeover: a lease is refused while a lease that blocks it is held.
- * - A session lease is refused while any lease is held.
- * - An operation lease is refused while another operation lease is held. Without a parent, it
- *   is also refused while the session lease is held.
  *
- * The link calls go through a lease: lease.connect(), lease.disconnect(), lease.cancelPendingOpen()
- * and lease.takeNativePort(). No other module calls them on the serial facade.
- * - A lease opens the link, or takes the native port, only while it is held.
- * - A lease closes the link while it is held, and also after it ended while no other lease is
- *   held: the serial flash ends its lease before it closes the link. A lease that ended cannot
- *   close the link of a later owner.
- * - A refused connect returns false and sends a "connect" event with false, as a failed open
- *   does, so an owner that waits for that event does not wait forever.
- * - forceClose() on the manager closes the link at a page unload, whoever holds it.
+ * All link calls go through a lease. A lease that ended can still close the link while no other
+ * lease is held (the serial flash ends its lease first), but never the link of a later owner.
  *
- * This is a leaf module: at run time it imports only vue, so any module can use it without an
- * import cycle and without an active Pinia. The serial facade registers itself as the link
- * (registerLeaseLink()); this module does not import it.
+ * Leaf module: at run time it imports only vue. The serial facade registers itself as the link.
  */
 import { computed, shallowRef, type ComputedRef, type ShallowRef } from "vue";
 import type { ConnectableAddress, ResolvedAddress } from "./device_address";
@@ -72,39 +51,30 @@ export interface LeaseLink {
 }
 
 export interface Lease {
-    /** Who holds the lease. For logs and tests. */
     readonly owner: string;
     readonly kind: LeaseKind;
     /** True for the lease of a firmware flash. The connection state shows FLASHING while it is held. */
     readonly flash: boolean;
-    /** True after release(). A released lease cannot be used again. */
     readonly released: boolean;
     /**
-     * The address of the link that the lease has open, or null. Not reactive: Discovery reads it
-     * imperatively to keep the selection on the device. connect() sets it when the open does not
-     * fail and disconnect() clears it. The DFU flash, which opens no serial link, sets it itself.
-     * Discovery reads it on the operation lease only; for a session it reads connectedTo.
+     * The address of the open link. Not reactive. Discovery reads it on an operation lease to keep
+     * the selection on the device. The DFU flash, which opens no serial link, sets it itself.
      */
     linkAddress: ResolvedAddress | null;
-    /** Ends the lease, and the child lease that it has. Calling it again does nothing. */
+    /** Ends the lease and its child lease. Calling it again does nothing. */
     release(): void;
     /**
-     * Opens the link, as serial.connect() does. The lease must be held.
-     * @returns the result of the open; false when the lease is not held
+     * A refused connect also sends a "connect" event with false, as a failed open does, so an
+     * owner that waits for that event does not wait forever.
      */
     connect(address: ConnectableAddress, options?: SerialConnectOptions, callback?: LinkCallback): Promise<boolean>;
-    /**
-     * Closes the link, as serial.disconnect() does. The lease must be held, or no lease is held.
-     * @returns the result of the close; false when it is refused
-     */
+    /** Allowed while the lease is held, or while no lease is held. */
     disconnect(callback?: LinkCallback): Promise<boolean>;
-    /** Gives up a pending open, as serial.cancelPendingOpen() does. The same rule as disconnect(). */
+    /** The same rule as disconnect(). */
     cancelPendingOpen(): void;
     /**
-     * Raw mode: closes the link and hands the native port to a tool that drives it itself
-     * (esptool-js). Only a held operation lease can take it. The tool must close the port before
-     * the lease ends.
-     * @returns the native port, or undefined when the address has none or the lease cannot take it
+     * Raw mode for a tool that drives the port itself (esptool-js). Only a held operation lease
+     * can take it. The tool must close the port before the lease ends.
      */
     takeNativePort(address: ConnectableAddress): Promise<WebSerialPort | undefined>;
 }
@@ -116,17 +86,13 @@ export interface OperationOptions {
     flash?: boolean;
 }
 
-/** The result of withLease(): the value of the function, or no lease. */
 export type LeaseResult<T> = { acquired: true; value: T } | { acquired: false };
 
 const LOG_HEAD = "[CONNECTION_MANAGER]";
 
 let leaseLink: LeaseLink | null = null;
 
-/**
- * Sets the link that leases open and close. The serial facade calls it when it loads. A test that
- * replaces the facade registers its own link.
- */
+/** The serial facade calls it when it loads. A test can register its own link. */
 export function registerLeaseLink(link: LeaseLink | null): void {
     leaseLink = link;
 }
@@ -138,7 +104,6 @@ function link(): LeaseLink {
     return leaseLink;
 }
 
-/** What a lease asks its manager. */
 interface LeaseHost {
     /** True while the lease is the live session lease or the live operation lease. */
     isLive(lease: OwnedLease): boolean;
@@ -168,8 +133,7 @@ class OwnedLease implements Lease {
             return;
         }
         this._released = true;
-        // child.release() removes the child from this set. Removing the visited entry during a
-        // Set iteration is safe, and nothing adds a child during a release.
+        // child.release() removes the visited entry, which is safe during a Set iteration.
         for (const child of this.children) {
             child.release();
         }
@@ -221,7 +185,6 @@ class OwnedLease implements Lease {
         return link().takeNativePort(address);
     }
 
-    /** A held lease closes the link. A lease that ended closes it only while no lease is held. */
     private mayClose(): boolean {
         return this.host.isLive(this) || !this.host.isHeld();
     }
@@ -243,30 +206,20 @@ export class ConnectionManager {
         () => this._session.value !== null || this._operation.value !== null,
     );
 
-    /** The session lease, or null when no session is held. */
     get session(): Lease | null {
         return this._session.value;
     }
 
-    /** The operation lease, or null when no operation is running. */
     get operation(): Lease | null {
         return this._operation.value;
     }
 
-    /**
-     * Whether a lease is the live operation lease. An owner that keeps its lease across a wait (a
-     * flash across the reboot to the bootloader) checks it before it continues. Reactive.
-     * @param lease - the lease of the owner, or nothing
-     */
+    /** An owner that waits (a flash across the reboot to the bootloader) checks it before it continues. */
     holdsOperation(lease: Lease | null | undefined): boolean {
         return !!lease && this._operation.value === lease;
     }
 
-    /**
-     * Takes the session lease.
-     * @param owner - who takes it
-     * @returns the lease, or null while any lease is held
-     */
+    /** @returns the lease, or null while any lease is held */
     acquireSession(owner: string): Lease | null {
         if (this.held.value) {
             return null;
@@ -281,12 +234,8 @@ export class ConnectionManager {
     }
 
     /**
-     * Takes an operation lease.
-     * @param owner - who takes it
-     * @param options - parent: the live session lease, for an operation inside the session;
-     *   flash: the lease of a firmware flash
-     * @returns the lease, or null when a lease that blocks it is held, or the parent is not the
-     *   live session lease
+     * Without a parent, the session lease also blocks it.
+     * @returns null when another operation lease is held, or the parent is not the live session lease
      */
     acquireOperation(owner: string, { parent, flash = false }: OperationOptions = {}): Lease | null {
         if (this._operation.value) {
@@ -313,14 +262,7 @@ export class ConnectionManager {
         return lease;
     }
 
-    /**
-     * Runs a function under an operation lease, and ends the lease when the function ends, also
-     * when it throws.
-     * @param owner - who takes the lease
-     * @param fn - the operation
-     * @param options - as for acquireOperation()
-     * @returns the value of fn, or acquired false when the lease was refused (fn did not run)
-     */
+    /** Runs fn under an operation lease and always ends the lease. fn does not run when refused. */
     async withLease<T>(
         owner: string,
         fn: (lease: Lease) => T | Promise<T>,
@@ -337,23 +279,16 @@ export class ConnectionManager {
         }
     }
 
-    /**
-     * Closes the link at once, whoever holds it. Only for a page unload: the app ends, so no owner
-     * continues. Every other close goes through a lease.
-     */
+    /** Closes the link whoever holds it. Only for a page unload. */
     forceClose(): void {
         link().forceClose();
     }
 
     /**
-     * Ends the child lease of the session lease, and keeps the session lease. The session calls it
-     * when its link and its UI end (a disconnect, or a link drop): an operation inside the session
-     * (the OSD font upload) cannot continue without the link. The session lease stays held through
-     * a reboot window, so the reconnect runs under it.
+     * Ends the child lease when the link of the session ends. The session lease stays for the
+     * reconnect of a reboot window.
      */
     endSessionOperation(): void {
-        // child.release() removes the child from this set. Removing the visited entry during a Set
-        // iteration is safe.
         for (const child of this._session.value?.children ?? []) {
             child.release();
         }

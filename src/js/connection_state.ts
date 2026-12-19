@@ -20,17 +20,11 @@
  */
 
 /**
- * connection_state.ts — connection-status holder.
- *
- * Tracks the current lifecycle PHASE plus the operational flags the session reads (linkOpen,
- * intentionalDisconnect, the attempt's origin). Read by the serial and reboot paths —
- * connection_session, serial_backend, discovery. FLASHING is not stored: the state shows it
- * while the isFlashing getter that the owner gives in is true. The UI reads the connection store's
- * connectionValid, not this. State lives in Vue `ref`s, so a `computed` over a getter would track
- * it if a consumer ever needs that. Leaf module: at runtime it imports only `vue` (no Pinia, no
- * serial_backend or connection_session; the discovery import is type-only), so the
- * serial/port layer can import it without a cycle or an active-pinia requirement. The app instance
- * is in the Pinia store src/stores/connectionInstances.ts (getConnectionState()).
+ * The lifecycle phase and the operational flags of the session (linkOpen, intentionalDisconnect,
+ * the origin of the attempt). FLASHING is not stored: the isFlashing getter supplies it. The UI
+ * reads connectionValid of the connection store, not this. Leaf module: at run time it imports
+ * only `vue`, so the serial layer can import it without a cycle. getConnectionState() is in
+ * src/stores/connectionInstances.ts.
  *
  * There is no transition table and no reconnect token. A reconnect uses the port from the last
  * selection. selectActivePort() reads isReconnecting and keeps that selection. It does not
@@ -58,17 +52,12 @@ export const State = Object.freeze({
 export type Phase = (typeof State)[keyof typeof State];
 
 /**
- * The device that a reboot waits for, recorded when the reboot starts. The reboot rules read this
- * record and not the live selection: the selection can change, and the device can leave the list,
- * before the rules run.
+ * The device that a reboot waits for, recorded when the reboot starts. The selection can change,
+ * and the device can leave the list, before the reboot rules run.
  */
 export interface RebootTarget {
-    /** The address of the link that reboots: its type tells how the link behaves across the reboot. */
     address: ResolvedAddress | null;
-    /**
-     * The USB ids find a device that comes back on a new path. Null when the address is not a listed
-     * serial or Bluetooth device (for example a manual, network or virtual link).
-     */
+    /** Finds a device that comes back on a new path. Null for a manual, network or virtual link. */
     device: DeviceDescriptor | null;
 }
 
@@ -111,7 +100,7 @@ export class ConnectionState {
     // The next close is user-initiated (so the disconnect handler doesn't run
     // the unexpected-disconnect teardown on top of the intentional one).
     private readonly _intentionalDisconnect = ref(false);
-    // A transport link is currently open (was the `isConnected` of serial_backend, now of the session).
+    // A transport link is currently open.
     private readonly _linkOpen = ref(false);
     // The reboot reconnect window: { startedAt, durationMs, target } while a reboot is in
     // progress, null otherwise. Single source of truth for how long the reconnect
@@ -121,7 +110,7 @@ export class ConnectionState {
     // The attempt in flight was started by the app, not the user.
     private readonly _automaticAttempt = ref(false);
 
-    /** The phase: FLASHING during a flash, else the stored phase. The decisions here read the stored phase. */
+    /** The decisions in this class read the stored phase, not this getter. */
     get state(): Phase {
         return this.isFlashing() ? State.FLASHING : this._state.value;
     }
@@ -151,7 +140,6 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
-    /** The app started the last connect attempt, not the user. */
     get automaticAttempt(): boolean {
         return this._automaticAttempt.value;
     }
