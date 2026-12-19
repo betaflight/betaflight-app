@@ -530,6 +530,34 @@ describe("useCli", () => {
             expect(endSessionForModeReboot).toHaveBeenCalledOnce();
             expect(reinitializeConnection).not.toHaveBeenCalled();
         });
+
+        // A pasted "bl" ends with a blank line, and more lines can follow it.
+        it.each(["bl\n", "bl\nstatus\n"])("sends nothing after bl in a paste of %j", (paste) => {
+            const send = vi.mocked(serial.send);
+            cli.state.commandInput = paste;
+            cli.handleCommandKeyDown(key(ENTER));
+            send.mock.calls[0][1]?.({ bytesSent: 1 });
+            vi.advanceTimersByTime(10000);
+
+            expect(send).toHaveBeenCalledOnce();
+            cli.read({ data: new TextEncoder().encode("\r\nRebooting").buffer });
+            expect(endSessionForModeReboot).toHaveBeenCalledOnce();
+            expect(reinitializeConnection).not.toHaveBeenCalled();
+        });
+
+        it("keeps bl as the command after the user sends a blank line", () => {
+            const send = vi.mocked(serial.send);
+            cli.state.commandInput = "bl";
+            cli.handleCommandKeyDown(key(ENTER));
+            send.mock.calls[0][1]?.({ bytesSent: 1 });
+            cli.state.commandInput = "";
+            cli.handleCommandKeyDown(key(ENTER));
+            expect(send).toHaveBeenCalledTimes(2);
+            cli.read({ data: new TextEncoder().encode("\r\nRebooting").buffer });
+
+            expect(endSessionForModeReboot).toHaveBeenCalledOnce();
+            expect(reinitializeConnection).not.toHaveBeenCalled();
+        });
     });
 
     describe("loadFile", () => {

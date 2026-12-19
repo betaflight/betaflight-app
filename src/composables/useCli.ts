@@ -368,7 +368,8 @@ export function useCli(): Cli {
             if (execution !== commandExecution) return;
             pendingCommands = null;
             const command = outputArray.shift()!.trim();
-            lastCommand = command;
+            // A blank line does not replace the command that the FC answers with "Rebooting".
+            if (command) lastCommand = command;
             const line = isFirstLine && cliBufferIsEditLine && cliBuffer ? getCliCommand(command, cliBuffer) : command;
             isFirstLine = false;
             const processingDelay = command.toLowerCase().startsWith("profile")
@@ -381,7 +382,8 @@ export function useCli(): Cli {
                 commandWritePending = false;
                 if (execution !== commandExecution) {
                     pendingCommands?.();
-                } else if (bytesSent > 0 && outputArray.length > 0) {
+                } else if (bytesSent > 0 && outputArray.length > 0 && cliRebootReturnsToFirmware(command)) {
+                    // After bl or msc the FC has no CLI, so the rest of the paste stays unsent.
                     addTimeout("CLI_send_slowly", sendCommandIterative, processingDelay);
                 }
             });

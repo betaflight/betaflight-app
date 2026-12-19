@@ -1036,15 +1036,15 @@ export default defineComponent({
             });
         };
 
-        const startBackup = async (callback: () => void) => {
-            const aborted = function (message: string) {
-                endFlash();
-                enableFlashButton(true);
-                enableLoadRemoteFileButton(true);
-                enableLoadFileButton(true);
-                flashingMessage($t(message), FLASH_MESSAGE_TYPES.INVALID);
-            };
+        const abortBackup = (message: string) => {
+            endFlash();
+            enableFlashButton(true);
+            enableLoadRemoteFileButton(true);
+            enableLoadFileButton(true);
+            flashingMessage($t(message), FLASH_MESSAGE_TYPES.INVALID);
+        };
 
+        const startBackup = async (callback: () => void) => {
             const callBackWhenPortAvailable = function () {
                 const startTime = Date.now();
                 const interval = setInterval(() => {
@@ -1053,21 +1053,21 @@ export default defineComponent({
                         callback();
                     } else if (Date.now() - startTime > 5000) {
                         clearInterval(interval);
-                        aborted("portsSelectNone");
+                        abortBackup("portsSelectNone");
                     }
                 }, 100);
             };
 
             const lease = flashLease.value;
             if (!lease) {
-                aborted("firmwareFlasherCanceledBackup");
+                abortBackup("firmwareFlasherCanceledBackup");
                 return;
             }
             AutoBackup.execute(lease, (result) => {
                 if (result) {
                     callBackWhenPortAvailable();
                 } else {
-                    aborted("firmwareFlasherCanceledBackup");
+                    abortBackup("firmwareFlasherCanceledBackup");
                 }
             });
         };

@@ -357,13 +357,18 @@ function releaseKeptRebootLink() {
     }
 }
 
-/** Ends a reboot window without a reconnect: a user action or a dead link replaces the reboot. */
-function abandonReboot() {
+/**
+ * Ends a reboot window without a reconnect: a user action or a dead link replaces the reboot.
+ * @param keepTab - the user connects to the rebooted device, so its tab after the save stays
+ */
+function abandonReboot({ keepTab = false } = {}) {
     endRebootCycle();
     releaseKeptRebootLink();
     closeRebootDialog();
     getConnectionState().concludeReboot(false);
-    dropTabAfterReconnect();
+    if (!keepTab) {
+        dropTabAfterReconnect();
+    }
 }
 
 // Keeps the BLE link open through the reboot. On Linux/BlueZ a fast close and open gives a
@@ -422,10 +427,11 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     if (!automatic && state.isRebootWindowOpen) {
         // To the rebooted device, the attempt uses the kept BLE link. A close and a fast open
         // give a deaf GATT session on Linux/BlueZ.
-        if (sameAddress(address, state.rebootTarget?.address ?? null)) {
+        const sameTarget = sameAddress(address, state.rebootTarget?.address ?? null);
+        if (sameTarget) {
             rebootLinkKept = false;
         }
-        abandonReboot();
+        abandonReboot({ keepTab: sameTarget });
     }
 
     // A close started but its "disconnect" event can never come: serial.connect drops it, or the
@@ -613,6 +619,7 @@ function abortConnection(messageKey?: string, report = true) {
         state.reconnectStarted();
     } else {
         state.setPhase(ConnPhase.FAILED);
+        dropTabAfterReconnect();
     }
 
     connectionStore.connectedTo = null;

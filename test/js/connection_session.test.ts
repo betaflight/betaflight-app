@@ -1387,6 +1387,53 @@ describe("connection_session reboot target — recorded when the reboot starts",
         expect(infoDialogCount()).toBe(0);
     });
 
+    // A save-then-navigate records a tab. A user connect to the rebooted device keeps it.
+    it("keeps the tab a save was reopening when the user connects to the rebooting device", () => {
+        const navigationStore = useNavigationStore();
+        useDevicesStore().selected = { type: "tcp", id: "tcp://betaflight.local:5761" };
+        useDevicesStore().autoConnect = true;
+        establishConnection();
+        navigationStore.tabAfterReconnect = { tab: "ports", mode: "connected" };
+        const reboot = prepareRebootReconnect();
+        serialHandlers.disconnect({ detail: true });
+        reboot.schedule();
+
+        connectDisconnect();
+        expect(getConnectionState().isRebootWindowOpen).toBe(false);
+        expect(navigationStore.tabAfterReconnect).toEqual({ tab: "ports", mode: "connected" });
+    });
+
+    it("drops the tab a save was reopening when the user connects to another device", () => {
+        const navigationStore = useNavigationStore();
+        useDevicesStore().selected = { type: "tcp", id: "tcp://betaflight.local:5761" };
+        useDevicesStore().autoConnect = true;
+        establishConnection();
+        navigationStore.tabAfterReconnect = { tab: "ports", mode: "connected" };
+        const reboot = prepareRebootReconnect();
+        serialHandlers.disconnect({ detail: true });
+        reboot.schedule();
+
+        useDevicesStore().selected = { type: "tcp", id: "tcp://other.local:5761" };
+        connectDisconnect();
+        expect(navigationStore.tabAfterReconnect).toBeNull();
+    });
+
+    // The reboot window is closed, so only the failed connect can drop the tab.
+    it("drops the tab a save was reopening when the user connect to the rebooting device fails", () => {
+        const navigationStore = useNavigationStore();
+        useDevicesStore().selected = { type: "tcp", id: "tcp://betaflight.local:5761" };
+        useDevicesStore().autoConnect = true;
+        establishConnection();
+        navigationStore.tabAfterReconnect = { tab: "ports", mode: "connected" };
+        const reboot = prepareRebootReconnect();
+        serialHandlers.disconnect({ detail: true });
+        reboot.schedule();
+
+        connectDisconnect();
+        serialHandlers.connect({ detail: false });
+        expect(navigationStore.tabAfterReconnect).toBeNull();
+    });
+
     // A device event can select another recognised device during the window.
     it("reconnects to the recorded device, not to another device that the selection moved to", () => {
         useDevicesStore().selected = { type: "serial", id: "/dev/ttyACM0" };
