@@ -209,14 +209,8 @@ class WebBluetooth extends SerialTransport {
         void this.disconnect();
     }
 
-    // Derive a stable path from the Web Bluetooth device.id. That id is the
-    // browser's persistent per-device identifier, so the SAME device always
-    // yields the SAME path each time getDevices() builds the entries — surviving an FC
-    // reboot that lists the devices again. A bare counter (the old behaviour)
-    // was an ordinal reassigned/reset on every rebuild, so a pinned path could
-    // silently re-map to a different device. Mirrors CapacitorBle's
-    // `bluetooth-${address}`; the `bluetooth` prefix keeps serial.js
-    // selectProtocol routing to the BLE protocol.
+    // The path comes from device.id, the persistent id of the browser, so a device keeps its
+    // path after a reboot.
     createPort(device: BleDevice): WebBluetoothPort {
         return {
             path: `bluetooth_${device.id}`,
@@ -372,12 +366,9 @@ class WebBluetooth extends SerialTransport {
     }
 
     /**
-     * Sets up the link. gatt.disconnect() returns before the OS drops the link. An open soon
-     * after a close can use the old link, and its setup fails when that link drops. So a setup
-     * that fails soon after a close is tried again after a delay.
-     * @param replaced - true when a newer open replaced this open
-     * @param cancelled - true when a close or a cancel came during this open
-     * @returns true when the setup is complete and the link is up; otherwise the last failure
+     * Sets up the link. gatt.disconnect() returns before the OS drops the link, so an open soon
+     * after a close can fail on the old link. Such a setup is tried again after a delay.
+     * Returns true when the link is up, else the last failure.
      */
     private async setUpWithRetries(replaced: () => boolean, cancelled: () => boolean): Promise<unknown> {
         let tries = 1;
@@ -404,10 +395,8 @@ class WebBluetooth extends SerialTransport {
     }
 
     /**
-     * Ends an open that a newer open replaced. The shared state belongs to the newer open, so do
-     * not change it. Drop the link of this open only when the newer open uses another device.
-     * @param device - the device of the replaced open
-     * @returns false, the result of the replaced open
+     * Ends an open that a newer open replaced. Do not change the shared state of the newer open.
+     * Drop the link only when the newer open uses another device.
      */
     private endReplacedOpen(device: BleDevice): false {
         console.log(`${this.logHead} A newer open replaced this open`);
@@ -421,9 +410,8 @@ class WebBluetooth extends SerialTransport {
     }
 
     /**
-     * Connects to the GATT server and sets up the service, the characteristics and the
-     * notifications of this.device.
-     * @returns true when the setup is complete and the link is up; otherwise the failure
+     * Connects to the GATT server and sets up the characteristics and notifications of this.device.
+     * Returns true when the link is up, else the failure.
      */
     private async setUpLink(): Promise<unknown> {
         const device = this.device!;

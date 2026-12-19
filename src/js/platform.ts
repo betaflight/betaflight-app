@@ -20,12 +20,8 @@
  */
 
 /**
- * The platform registry. This is the only module that decides which transports the MSP stack
- * and the DFU flasher use on this runtime. It returns the serial transports, the DFU protocol
- * and the device types the connect menu offers. The device types come from the same decision
- * as the transports, so the menu never offers a type that has no transport.
- *
- * The MAVLink link chooses its own transports (src/js/protocols/mavlink/transport.ts).
+ * The platform registry: the only module that chooses the serial transports, the DFU protocol and
+ * the device types of the connect menu. MAVLink chooses its own transports.
  */
 
 import type { SerialProtocol, SerialProtocolName } from "./serial";
@@ -71,11 +67,8 @@ function shell(): Shell {
 }
 
 /**
- * The Bluetooth transport of the Tauri shell. WebView2 (Windows) has Web Bluetooth. WKWebView
- * (macOS) has none, so macOS uses the native plugin, which is compiled for macOS only. WebKitGTK
- * (Linux) has none either: WebKitGTK 2.52 has no `navigator.bluetooth` and no runtime feature to
- * turn it on (tested 2026-12-08). So Linux has no Bluetooth transport.
- * @returns the transport class, or null when the shell has none
+ * The Bluetooth transport of the Tauri shell. WebView2 (Windows) has Web Bluetooth. macOS uses the
+ * native plugin. WebKitGTK 2.52 (Linux) has no Web Bluetooth, so Linux has none.
  */
 function tauriBluetooth(): TransportClass | null {
     if (hasWebBluetooth()) {
@@ -94,9 +87,7 @@ function transportClasses(): Array<[SerialProtocolName, TransportClass | null]> 
                 ["tcp", CapacitorTcp],
             ];
         case "tauri":
-            // Raw TCP goes through the Rust tcp_* commands, so the Betaflight bridge on 5761
-            // works. WebSocket (ws://, wss://) goes through the webview's WebSocket API. They
-            // are different transports, so each has its own slot.
+            // Raw TCP uses the Rust tcp_* commands. ws:// and wss:// use the WebSocket API.
             return [
                 ["serial", TauriSerial],
                 ["bluetooth", tauriBluetooth()],
@@ -113,11 +104,7 @@ function transportClasses(): Array<[SerialProtocolName, TransportClass | null]> 
     }
 }
 
-/**
- * Makes new instances of the transports this platform has. A slot that the platform has no
- * transport for is left out, and the facade then reports that address type as not available.
- * @returns the slots, with the virtual slot last
- */
+/** Makes new instances of the transports of this platform, with the virtual slot last. */
 export function createSerialTransports(): TransportSlot[] {
     const slots: TransportSlot[] = [];
     for (const [name, Transport] of transportClasses()) {
@@ -154,10 +141,7 @@ function createDfuProtocol(): UsbDfuProtocol {
 
 let dfu: UsbDfuProtocol | null = null;
 
-/**
- * The DFU protocol of this platform. There is one for the app, made on the first call.
- * @returns the DFU protocol
- */
+/** The DFU protocol of this platform. There is one for the app. */
 export function getDfuProtocol(): UsbDfuProtocol {
     dfu ??= createDfuProtocol();
     return dfu;
@@ -165,10 +149,7 @@ export function getDfuProtocol(): UsbDfuProtocol {
 
 let options: PlatformOptions | null = null;
 
-/**
- * The device types this platform offers. They do not change while the app runs.
- * @returns the options
- */
+/** The device types this platform offers. They do not change while the app runs. */
 export function getPlatformOptions(): PlatformOptions {
     if (!options) {
         const slots = new Set(

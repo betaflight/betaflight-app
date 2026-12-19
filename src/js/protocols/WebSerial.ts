@@ -95,14 +95,7 @@ export interface WebSerialSendResult {
 /** The options `connect` opens with when the caller gives none. Read, never written. */
 const DEFAULT_CONNECT_OPTIONS: Readonly<SerialConnectOptions> = Object.freeze({ baudRate: 115200 });
 
-/**
- * The W3C `SerialOptions` for the options that callers give to the facade. The names are not the
- * same: the STM32 flasher gives `parityBit: "even"` and `stopBits: "one"`, and
- * `SerialPort.open()` reads `parity: "even"` and `stopBits: 1`.
- * @param options - the options from the caller
- * @returns the options for SerialPort.open()
- * @throws Error when a line option has a value that Web Serial cannot use
- */
+/** The W3C `SerialOptions` for the facade options. Throws an Error for a value that Web Serial cannot use. */
 export function webSerialOpenOptions(options: SerialConnectOptions): WebSerialOptions {
     return { baudRate: options.baudRate ?? DEFAULT_CONNECT_OPTIONS.baudRate!, ...serialLineOptions(options) };
 }

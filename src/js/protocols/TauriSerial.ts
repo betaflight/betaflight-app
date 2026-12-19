@@ -79,13 +79,7 @@ type PluginOpenOptions = {
 const PLUGIN_PARITY = { none: "None", odd: "Odd", even: "Even" } as const;
 const PLUGIN_STOP_BITS = { 1: "One", 2: "Two" } as const;
 
-/**
- * The payload of the plugin's `open` command for the options that callers give.
- * @param path - the port path
- * @param options - the options from the caller
- * @returns the payload for `plugin:serialplugin|open`
- * @throws Error when a line option has a value that the plugin cannot use
- */
+/** The payload of the plugin `open` command. Throws an Error for a value that the plugin cannot use. */
 function tauriOpenOptions(path: string, options: TauriSerialConnectOptions): PluginOpenOptions {
     const openOptions: PluginOpenOptions = { path, baudRate: options.baudRate ?? 115200 };
     const line = serialLineOptions(options);
