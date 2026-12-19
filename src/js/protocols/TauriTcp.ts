@@ -226,9 +226,6 @@ class TauriTcp extends SerialTransport {
     }
 
     async connect(path: string, _options?: unknown): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         try {
             const { host, port } = this._parseAddress(path);
 

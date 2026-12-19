@@ -215,9 +215,6 @@ export class LoopbackFc extends SerialTransport {
         path: string,
         options?: { baudRate?: number },
     ): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         this.session++;
         this.connected = true;
         this.connectionId = path;

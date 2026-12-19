@@ -159,9 +159,6 @@ class CapacitorBle extends SerialTransport {
     }
 
     async connect(path: string, options?: SerialConnectOptions): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         if (!plugin) return false;
 
         // Ensure latest device list

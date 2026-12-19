@@ -319,9 +319,6 @@ class WebSerial extends SerialTransport {
     }
 
     async connect(path: string, connectOptions: SerialConnectOptions = DEFAULT_CONNECT_OPTIONS): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         // Prevent double connections
         if (this.connected) {
             console.log(`${logHead} Already connected, not connecting again`);

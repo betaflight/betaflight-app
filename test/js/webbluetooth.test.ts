@@ -555,30 +555,12 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
             expect(ffe1.startNotifications).toHaveBeenCalledTimes(2);
         });
 
-        it("does not try again after a cancel that does not come through disconnect()", async () => {
-            const { bt, results, ffe1 } = await connectedThenClosed();
-            ffe1.startNotifications.mockRejectedValueOnce(GATT_ERROR);
-
-            const open = bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
-            await vi.advanceTimersByTimeAsync(100);
-            // What serial.cancelPendingOpen() does when the connection session gives up on the attempt.
-            bt.cancelWaitingOpens();
-            await vi.advanceTimersByTimeAsync(1000);
-            await open;
-
-            expect(results).toEqual([true, false]);
-            expect(bt.connected).toBe(false);
-            expect(ffe1.startNotifications).toHaveBeenCalledTimes(2);
-        });
-
-        it("does not change a newer open when it wakes after a cancel", async () => {
+        it("does not change a newer open when a replaced open wakes", async () => {
             const { bt, results, ffe1, device } = await connectedThenClosed();
             ffe1.startNotifications.mockRejectedValueOnce(GATT_ERROR);
 
             const replacedOpen = bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
             await vi.advanceTimersByTimeAsync(100);
-            // The connection session gives up on the attempt, and the user presses Connect again at once.
-            bt.cancelWaitingOpens();
             await bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
             const linkDrops = device.gatt.disconnect.mock.calls.length;
 
@@ -601,7 +583,7 @@ describe("WebBluetooth characteristic selection on the FFE0 service", () => {
 
             const cancelledOpen = bt.connect("bluetooth_dev-ffe0", { baudRate: 115200 });
             await vi.advanceTimersByTimeAsync(0);
-            bt.cancelWaitingOpens();
+            void bt.disconnect();
             finishSetup();
             // The cancelled open came up. It closes its link after 150 ms.
             await vi.advanceTimersByTimeAsync(0);

@@ -560,9 +560,6 @@ class TauriSerial extends SerialTransport {
     }
 
     async connect(path: string, options: TauriSerialConnectOptions = {}): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         if (this.openRequested) {
             console.log(`${logHead} Connection already requested`);
             return false;

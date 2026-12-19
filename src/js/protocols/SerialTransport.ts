@@ -182,23 +182,16 @@ export abstract class SerialTransport extends EventTarget {
 
     /** The chained closes of this transport that are still running; null when none is. */
     private pendingClose: Promise<void> | null = null;
-    /** Counts the close requests and cancels, so that a waiting open can see one. */
-    private closeRequests = 0;
-    /** Ends the wait of each open that waits for a close. */
-    private readonly endWaits = new Set<() => void>();
-    /** Runs when the running closes end (see whenClosed). */
-    private readonly closedCallbacks: Array<() => void> = [];
     /** When the last tracked closes ended (Date.now()); null before the first close. */
     private lastCloseEndedAt: number | null = null;
 
     /**
-     * Keeps a close of this transport until it ends, so that the next open waits for it. A close
-     * that does not end in CLOSE_TIMEOUT_MS is given up. A transport calls it from disconnect().
+     * Keeps a close of this transport until it ends, so that the facade opens the next link after
+     * it. A close that does not end in CLOSE_TIMEOUT_MS is given up. disconnect() calls it.
      * @param close - the close, which resolves or rejects when it ends
      * @returns the close; false when it was given up
      */
     protected trackClose(close: Promise<boolean>): Promise<boolean> {
-        this.cancelWaitingOpens();
         const bounded = new Promise<boolean>((resolve, reject) => {
             const timer = setTimeout(() => {
                 console.warn(
@@ -212,38 +205,10 @@ export abstract class SerialTransport extends EventTarget {
             if (this.pendingClose === pending) {
                 this.pendingClose = null;
                 this.lastCloseEndedAt = Date.now();
-                for (const callback of this.closedCallbacks.splice(0)) {
-                    callback();
-                }
             }
         });
         this.pendingClose = pending;
         return bounded;
-    }
-
-    /**
-     * Cancels each open that waits for a close of this transport. A cancelled open does not open
-     * and returns false at once. The caller that cancels it owns the result. The close continues.
-     */
-    cancelWaitingOpens(): void {
-        this.closeRequests++;
-        for (const endWait of this.endWaits) {
-            endWait();
-        }
-        this.endWaits.clear();
-    }
-
-    /**
-     * Runs a callback when the running closes of this transport end, before a waiting open
-     * continues. Runs it at once when nothing is closing.
-     * @param callback - runs once
-     */
-    whenClosed(callback: () => void): void {
-        if (this.pendingClose) {
-            this.closedCallbacks.push(callback);
-        } else {
-            callback();
-        }
     }
 
     /**
@@ -253,14 +218,6 @@ export abstract class SerialTransport extends EventTarget {
      */
     protected closedWithin(ms: number): boolean {
         return this.lastCloseEndedAt !== null && Date.now() - this.lastCloseEndedAt < ms;
-    }
-
-    /**
-     * The number of close requests and cancels so far. An open that reads it when it starts, and
-     * finds another value later, was cancelled (for example by serial.cancelPendingOpen()).
-     */
-    protected get closeRequestCount(): number {
-        return this.closeRequests;
     }
 
     /** True while a close of this transport is running. */
@@ -274,26 +231,5 @@ export abstract class SerialTransport extends EventTarget {
             // A new close can start during the wait, so check again after each one.
             await this.pendingClose; // NOSONAR typescript:S9382
         }
-    }
-
-    /**
-     * Waits for the closes of this transport before an open. A transport calls it first in
-     * connect() while `closing` is true, and does not open when it returns false. When nothing is
-     * closing, connect() does not call it, so the open starts in the same tick as before.
-     * @returns false when a close or a cancel came during the wait; the wait then ends at once
-     */
-    protected async waitForCloseBeforeOpen(): Promise<boolean> {
-        const requests = this.closeRequests;
-        let endWait!: () => void;
-        const cancelled = new Promise<void>((resolve) => {
-            endWait = resolve;
-        });
-        this.endWaits.add(endWait);
-        try {
-            await Promise.race([this.waitForClose(), cancelled]);
-        } finally {
-            this.endWaits.delete(endWait);
-        }
-        return this.closeRequests === requests;
     }
 }

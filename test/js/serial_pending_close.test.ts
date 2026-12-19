@@ -23,17 +23,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serial, type SerialProtocol } from "../../src/js/serial";
 import { CLOSE_TIMEOUT_MS } from "../../src/js/protocols/SerialTransport";
 
-// A connect made while the facade still closes a link: the transport opens only after its own
-// close (SerialTransport), and the events of that close do not reach the listeners of the new
-// link, however long the close takes.
+// A connect made while a link still closes: the facade opens the transport after its close, and
+// the events of that close do not reach the listeners of the new link.
 
 const VIRTUAL = { type: "virtual", apiVersion: "1.47.0" } as const;
 
-/** The base-class close tracking, which a real transport uses from connect() and disconnect(). */
-type Tracking = {
-    trackClose<T>(close: Promise<T>): Promise<T>;
-    waitForCloseBeforeOpen(): Promise<boolean>;
-};
+/** The base-class close tracking, which a real transport uses from disconnect(). */
+type Tracking = { trackClose(close: Promise<boolean>): Promise<boolean> };
 
 function virtualSlot(): SerialProtocol {
     return serial._protocols.find((p) => p.name === "virtual")!.instance;
@@ -80,11 +76,7 @@ describe("serial facade — a connect during a close", () => {
         transport = virtualSlot();
         serial._protocol = transport;
         opened = vi.fn<() => void>();
-        // Opens as a real transport does: after its own close, unless a close or cancel came.
         vi.spyOn(transport, "connect").mockImplementation(async () => {
-            if (transport.closing && !(await (transport as unknown as Tracking).waitForCloseBeforeOpen())) {
-                return false;
-            }
             opened();
             transport.dispatchEvent(new CustomEvent("connect", { detail: true }));
             return true;
@@ -97,32 +89,20 @@ describe("serial facade — a connect during a close", () => {
         serial._protocol = null;
     });
 
-    it("calls the transport at once; the transport opens after its close", async () => {
+    it("opens the transport after its close, and drops the event of that close", async () => {
         const finishClose = holdClose(transport);
+        const events = recordLifecycle();
         const closed = serial.disconnect();
-
         const connected = serial.connect(VIRTUAL);
-        expect(transport.connect).toHaveBeenCalledTimes(1);
         await Promise.resolve();
         expect(opened).not.toHaveBeenCalled();
 
         finishClose();
         await closed;
-        await connected;
-        expect(opened).toHaveBeenCalledTimes(1);
-    });
-
-    it("drops the disconnect event of the replaced close, and forwards the new connect", async () => {
-        const finishClose = holdClose(transport);
-        const events = recordLifecycle();
-        const closed = serial.disconnect();
-        const connected = serial.connect(VIRTUAL);
-
-        finishClose();
-        await closed;
-        await connected;
+        await expect(connected).resolves.toBe(true);
         events.stop();
 
+        expect(opened).toHaveBeenCalledTimes(1);
         expect(events.seen).toEqual(["connect"]);
     });
 
@@ -140,25 +120,19 @@ describe("serial facade — a connect during a close", () => {
         expect(opened).toHaveBeenCalledTimes(1);
     });
 
-    it("keeps dropping the events of a slow close when a second close ends first", async () => {
-        const finishSlow = holdClose(transport);
-        const events = recordLifecycle();
-        void serial.disconnect(); // slow close A
-        const first = serial.connect(VIRTUAL); // waits for A
+    it("gives up an open that waits when a new close starts", async () => {
+        const finishFirst = holdClose(transport);
+        void serial.disconnect();
+        const connected = serial.connect(VIRTUAL);
 
-        const finishFast = holdClose(transport);
-        const fast = serial.disconnect(); // close C cancels the waiting open
-        finishFast();
-        await fast;
-        await expect(first).resolves.toBe(false);
+        const finishSecond = holdClose(transport);
+        void serial.disconnect();
 
-        const second = serial.connect(VIRTUAL); // waits for A
-        finishSlow(); // A ends late
-        await second;
-        events.stop();
-
-        expect(events.seen).toEqual(["connect"]);
-        expect(opened).toHaveBeenCalledTimes(1);
+        await expect(connected).resolves.toBe(false);
+        finishFirst();
+        finishSecond();
+        await transport.waitForClose();
+        expect(opened).not.toHaveBeenCalled();
     });
 
     it("cancels an open that waits, at once, also when the close does not end", async () => {
@@ -246,21 +220,6 @@ describe("serial facade — an open that has started and is given up", () => {
         await expect(connected).resolves.toBe(false);
         expect(events.seen).toEqual([]);
         expect(transport.disconnect).not.toHaveBeenCalled();
-    });
-
-    it("forwards the next open normally", async () => {
-        const first = serial.connect(VIRTUAL);
-        serial.cancelPendingOpen();
-        completeOpen(true);
-        await first;
-
-        const events = recordLifecycle();
-        const second = serial.connect(VIRTUAL);
-        completeOpen(true);
-        events.stop();
-
-        await expect(second).resolves.toBe(true);
-        expect(events.seen).toEqual(["connect"]);
     });
 
     // The reboot loop starts a new retry about 1 s after it gives one up.

@@ -172,9 +172,6 @@ class TauriBle extends SerialTransport {
     }
 
     async connect(path: string, _options?: unknown): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         try {
             const device = this.handles.get(path);
             const id = device ? device.id : path.replace(/^bluetooth_/, "");

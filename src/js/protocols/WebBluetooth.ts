@@ -302,13 +302,6 @@ class WebBluetooth extends SerialTransport {
         const generation = ++this.openGeneration;
         const replaced = () => generation !== this.openGeneration;
 
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
-        if (replaced()) {
-            return false;
-        }
-
         this.openRequested = true;
         // A cancel of a replaced open does not apply to this open.
         this.openCanceled = false;
@@ -320,9 +313,8 @@ class WebBluetooth extends SerialTransport {
 
         console.log(`${this.logHead} Opening connection with ID: ${path}, Baud: ${options.baudRate}`);
 
-        // A close or a cancel (serial.cancelPendingOpen()) during the open changes this count.
-        const closeRequests = this.closeRequestCount;
-        const cancelled = () => this.openCanceled || this.closeRequestCount !== closeRequests;
+        // A close during the open cancels it (see closeLink).
+        const cancelled = () => this.openCanceled;
 
         const setup = await this.setUpWithRetries(replaced, cancelled);
 
@@ -337,12 +329,6 @@ class WebBluetooth extends SerialTransport {
             // Without a listener, the drop of a link that a failed setup left is not seen. Close it.
             this.abandonSetup();
         }
-        if (cancelled()) {
-            // Also a cancel that did not come through disconnect(), so that the open does not
-            // complete with nobody listening.
-            this.openCanceled = true;
-        }
-
         if (connectionInfo && !this.openCanceled) {
             this.connected = true;
             this.connectionId = path;

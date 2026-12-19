@@ -20,25 +20,15 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { SerialTransport } from "../../src/js/protocols/SerialTransport";
+import { CLOSE_TIMEOUT_MS, SerialTransport } from "../../src/js/protocols/SerialTransport";
 import WebSerial from "../../src/js/protocols/WebSerial";
 import WebBluetooth from "../../src/js/protocols/WebBluetooth";
 import Websocket from "../../src/js/protocols/WebSocket";
 import VirtualSerial from "../../src/js/protocols/VirtualSerial";
 
-/** A transport whose close the test ends, and whose open records that it ran. */
+/** A transport whose close the test ends. */
 class ClosingTransport extends SerialTransport {
-    opens = 0;
     private finishers: Array<() => void> = [];
-
-    async connect(): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
-        this.opens++;
-        this.connected = true;
-        return true;
-    }
 
     disconnect(): Promise<boolean> {
         return this.trackClose(
@@ -140,30 +130,8 @@ describe("SerialTransport — the time since the last close", () => {
     });
 });
 
-describe("SerialTransport — an open waits for the transport's own close", () => {
-    it("opens at once, in the same tick, when nothing is closing", () => {
-        const transport = new ClosingTransport();
-        void transport.connect();
-        expect(transport.opens).toBe(1);
-        expect(transport.closing).toBe(false);
-    });
-
-    it("opens only after the close ends", async () => {
-        const transport = new ClosingTransport();
-        void transport.disconnect();
-        expect(transport.closing).toBe(true);
-
-        const opened = transport.connect();
-        await Promise.resolve();
-        expect(transport.opens).toBe(0);
-
-        transport.finishClose();
-        await expect(opened).resolves.toBe(true);
-        expect(transport.opens).toBe(1);
-        expect(transport.closing).toBe(false);
-    });
-
-    it("waits for every close that is running", async () => {
+describe("SerialTransport — close tracking", () => {
+    it("is closing until every close ends", async () => {
         const transport = new ClosingTransport();
         void transport.disconnect();
         void transport.disconnect();
@@ -176,43 +144,30 @@ describe("SerialTransport — an open waits for the transport's own close", () =
         expect(transport.closing).toBe(false);
     });
 
-    it("does not open when a close is requested during the wait, and ends the wait at once", async () => {
-        const transport = new ClosingTransport();
-        void transport.disconnect(); // never ends
-        const opened = transport.connect();
-        void transport.disconnect(); // cancels the open
+    it("gives up a close that does not end in time", async () => {
+        vi.useFakeTimers();
+        try {
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            const transport = new ClosingTransport();
+            const closed = transport.disconnect(); // never ends
 
-        await expect(opened).resolves.toBe(false);
-        expect(transport.opens).toBe(0);
+            await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
+
+            await expect(closed).resolves.toBe(false);
+            expect(transport.closing).toBe(false);
+        } finally {
+            vi.useRealTimers();
+            vi.restoreAllMocks();
+        }
     });
 
-    it("does not open when the wait is cancelled, and ends the wait at once", async () => {
+    it("ends the wait after a close that fails", async () => {
         const transport = new ClosingTransport();
-        void transport.disconnect(); // never ends
-        const opened = transport.connect();
-        transport.cancelWaitingOpens();
+        const failed = transport.failClose();
 
-        await expect(opened).resolves.toBe(false);
-        expect(transport.opens).toBe(0);
-        expect(transport.closing).toBe(true);
-    });
-
-    it("runs a whenClosed callback when the closes end, before a waiting open", async () => {
-        const transport = new ClosingTransport();
-        const steps: string[] = [];
-        void transport.disconnect();
-        transport.whenClosed(() => steps.push("closed"));
-        const opened = transport.connect().then(() => steps.push("opened"));
-
-        transport.finishClose();
-        await opened;
-        expect(steps).toEqual(["closed", "opened"]);
-    });
-
-    it("runs a whenClosed callback at once when nothing is closing", () => {
-        const callback = vi.fn();
-        new ClosingTransport().whenClosed(callback);
-        expect(callback).toHaveBeenCalledTimes(1);
+        await expect(failed).rejects.toThrow("close failed");
+        await transport.waitForClose();
+        expect(transport.closing).toBe(false);
     });
 
     it.each([
@@ -227,31 +182,5 @@ describe("SerialTransport — an open waits for the transport's own close", () =
         await closed;
         await transport.waitForClose();
         expect(transport.closing).toBe(false);
-    });
-
-    it.each([
-        ["WebSerial", () => new WebSerial()],
-        ["WebBluetooth", () => new WebBluetooth()],
-        ["WebSocket", () => new Websocket()],
-    ])("%s returns false for an open that is cancelled while it waits", async (_name, create) => {
-        const transport = create();
-        // A close that does not end.
-        (transport as unknown as { trackClose(close: Promise<unknown>): Promise<unknown> }).trackClose(
-            new Promise(() => {}),
-        );
-        const opened = transport.connect("path", { baudRate: 115200 });
-        transport.cancelWaitingOpens();
-
-        await expect(opened).resolves.toBe(false);
-    });
-
-    it("opens after a close that fails", async () => {
-        const transport = new ClosingTransport();
-        const failed = transport.failClose();
-        const opened = transport.connect();
-
-        await expect(failed).rejects.toThrow("close failed");
-        await expect(opened).resolves.toBe(true);
-        expect(transport.opens).toBe(1);
     });
 });

@@ -107,6 +107,8 @@ export interface SerialProtocol extends SerialTransport {
 interface OpenRecord {
     /** Given up by cancelPendingOpen(). When it completes, its link is closed. */
     abandoned: boolean;
+    /** Ends the wait for the close of the transport. */
+    endWait: () => void;
 }
 
 /** The serial facade: it routes each connect to the transport of the address type, and forwards the transport events. */
@@ -118,18 +120,12 @@ class Serial extends EventTarget {
     _protocol: SerialProtocol | null | undefined;
     logHead: string;
     _protocols: TransportSlot[];
-    /**
-     * Transports whose running close a connect replaced. Their lifecycle events are stale until
-     * the close ends (see _isStale).
-     */
-    _replacedCloses: WeakSet<SerialProtocol>;
     /** The open that runs on each transport. See cancelPendingOpen(). */
     _opens: Map<SerialProtocol, OpenRecord>;
 
     constructor() {
         super();
         this._protocol = null;
-        this._replacedCloses = new WeakSet();
         this._opens = new Map();
 
         this.logHead = "[SERIAL]";
@@ -148,11 +144,7 @@ class Serial extends EventTarget {
         // Device-enumeration events come from EVERY transport and from the DFU protocol, so
         // Discovery has one stream to build the device lists from.
         const deviceEvents = ["addedDevice", "removedDevice"];
-        // Connection-lifecycle events must come ONLY from the active transport. A
-        // transport we are no longer connected through can still emit a late event
-        // (e.g. a BLE link's gattserverdisconnected firing after the user switched
-        // to a serial FC); forwarding it would run onClosed/read_serial against the
-        // wrong connection and corrupt the live one.
+        // Lifecycle events are forwarded only when they are about the current link (see _isStale).
         const lifecycleEvents = new Set(["connect", "disconnect", "receive"]);
 
         for (const { name, instance } of this._protocols) {
@@ -162,12 +154,7 @@ class Serial extends EventTarget {
 
             for (const eventType of [...deviceEvents, ...lifecycleEvents]) {
                 instance.addEventListener(eventType, (event: Event) => {
-                    // Nobody waits for the open that was given up. connect() closes its link.
-                    if (eventType === "connect" && this._opens.get(instance)?.abandoned) {
-                        return;
-                    }
-                    // Drop the lifecycle events of a link that is gone.
-                    if (lifecycleEvents.has(eventType) && this._isStale(instance)) {
+                    if (lifecycleEvents.has(eventType) && this._isStale(instance, eventType)) {
                         return;
                     }
 
@@ -196,43 +183,30 @@ class Serial extends EventTarget {
     }
 
     /**
-     * Whether a lifecycle event of a transport is about a link that is gone.
+     * Whether a lifecycle event of a transport is about a link that nobody waits for: the transport
+     * is not current, its open was given up, or an open runs and the close is of the old link.
      * @param instance - the transport that sent the event
+     * @param eventType - the type of the event
      */
-    _isStale(instance: SerialProtocol): boolean {
-        if (instance !== this._protocol) {
-            return true;
-        }
-        return this._replacedCloses.has(instance);
+    _isStale(instance: SerialProtocol, eventType: string): boolean {
+        const open = this._opens.get(instance);
+        return (
+            instance !== this._protocol ||
+            (eventType === "connect" && open?.abandoned === true) ||
+            (eventType === "disconnect" && open !== undefined)
+        );
     }
 
     /**
-     * Marks the running close of the current transport as replaced by a connect, so that its
-     * events are dropped until the close ends (see _isStale). A transport that tracks its closes
-     * (SerialTransport.trackClose) opens only after they end, so no event of its next link is
-     * dropped. VirtualSerial closes at once and is never marked.
-     */
-    _supersedeClose(protocol: SerialProtocol | null | undefined): void {
-        if (protocol?.closing && !this._replacedCloses.has(protocol)) {
-            this._replacedCloses.add(protocol);
-            // Also when more closes follow: the transport ends the mark when all have ended.
-            protocol.whenClosed(() => this._replacedCloses.delete(protocol));
-        }
-    }
-
-    /**
-     * Gives up the open of the current transport. Call it when the connect attempt is given up,
-     * so that the port does not open later with nobody listening (#5889 task 9):
-     * - an open that waits for a close does not open (cancelWaitingOpens);
-     * - an open that has started completes on most transports (WebSocket, WebSerial, TCP do not
-     *   stop it). When it completes, its "connect" event is dropped and its link is closed.
+     * Gives up the open of the current transport, so that the port does not open later with nobody
+     * listening. An open that waits for a close does not open. An open that has started can
+     * complete: its "connect" event is dropped and its link is closed.
      */
     cancelPendingOpen(): void {
-        const protocol = this._protocol;
-        protocol?.cancelWaitingOpens();
-        const open = protocol ? this._opens.get(protocol) : undefined;
+        const open = this._protocol ? this._opens.get(this._protocol) : undefined;
         if (open) {
             open.abandoned = true;
+            open.endWait();
         }
     }
 
@@ -335,12 +309,7 @@ class Serial extends EventTarget {
     ): Promise<boolean> {
         let result = false;
         try {
-            // The transport waits for its own close before it opens. Drop the events of that close.
-            // The transport of the new link can also still close (the facade closes a given-up
-            // open on a transport that is no longer current).
-            this._supersedeClose(this._protocol);
             this._protocol = this.selectProtocol(address);
-            this._supersedeClose(this._protocol);
             const protocol = this._protocol;
             const running = protocol ? this._opens.get(protocol) : undefined;
             if (protocol && running?.abandoned) {
@@ -369,15 +338,26 @@ class Serial extends EventTarget {
     }
 
     /**
-     * Opens a transport. An open that was given up is not a connection: when it opened, close it.
+     * Opens a transport after its running close. An open that was given up is not a connection:
+     * when it opened, close it.
      * @returns true when the link opened and nobody gave the open up
      */
     async _open(protocol: SerialProtocol, path: string, options?: SerialConnectOptions): Promise<boolean> {
-        const open: OpenRecord = { abandoned: false };
+        let endWait!: () => void;
+        const waitEnded = new Promise<void>((resolve) => {
+            endWait = resolve;
+        });
+        const open: OpenRecord = { abandoned: false, endWait };
         this._opens.set(protocol, open);
         let opened = false;
         try {
-            opened = await protocol.connect(path, options);
+            // Wait only when a close runs, so that the open starts in the same tick otherwise.
+            if (protocol.closing) {
+                await Promise.race([protocol.waitForClose(), waitEnded]);
+            }
+            if (!open.abandoned) {
+                opened = await protocol.connect(path, options);
+            }
         } finally {
             if (this._opens.get(protocol) === open) {
                 this._opens.delete(protocol);
@@ -432,6 +412,8 @@ class Serial extends EventTarget {
     async disconnect(callback?: (result: boolean) => void): Promise<boolean> {
         let result = false;
         const protocol = this._protocol;
+        // A close gives up the open that runs.
+        this.cancelPendingOpen();
         try {
             result = (await protocol?.disconnect()) ?? false;
         } catch (error) {

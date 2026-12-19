@@ -378,9 +378,6 @@ class CapacitorSerial extends SerialTransport {
     }
 
     async connect(path: string, options?: SerialConnectOptions): Promise<boolean> {
-        if (this.closing && !(await this.waitForCloseBeforeOpen())) {
-            return false;
-        }
         const baudRate = options?.baudRate ?? 115200;
         // Prevent double connections
         if (this.connected) {
