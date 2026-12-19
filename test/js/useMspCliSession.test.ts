@@ -157,6 +157,29 @@ describe("useMspCliSession", () => {
             expect(sendCliCommandSpy).toHaveBeenCalledTimes(2);
         });
 
+        it("stops at a command that reboots the FC and reports the rest as not sent", async () => {
+            const session = useMspCliSession();
+            const onError = vi.fn();
+            const progress: BatchProgress[] = [];
+            const promise = session.runBatch(["set foo = 1", "defaults", "", "set bar = 2", "save"], {
+                onError,
+                onProgress: (update) => progress.push({ ...update }),
+            });
+
+            await respondTo("set foo = 1", []);
+            await vi.advanceTimersByTimeAsync(20);
+            await respondTo("defaults", ["", "Rebooting"]);
+            await vi.advanceTimersByTimeAsync(100);
+
+            const result = await promise;
+            expect(sendCliCommandSpy).toHaveBeenCalledTimes(2);
+            expect(result.sent).toBe(2);
+            expect(result.errors.map((failure) => failure.command)).toEqual(["set bar = 2", "save"]);
+            expect(result.errors[0].errors).toEqual(["Not sent: the FC is rebooting"]);
+            expect(onError).toHaveBeenCalledTimes(2);
+            expect(progress.at(-1)).toEqual({ index: 5, total: 5, sent: 2, errorCount: 2 });
+        });
+
         it("stops when cancel() is called and reports cancelled=true", async () => {
             const session = useMspCliSession();
             const promise = session.runBatch(["a", "b", "c"]);

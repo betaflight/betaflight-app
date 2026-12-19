@@ -233,6 +233,30 @@ describe("serial facade — an open that has started and is given up", () => {
         expect(transport.disconnect).toHaveBeenCalledTimes(1);
     });
 
+    it("makes serial.disconnect() after cancelPendingOpen() wait for the close that the cancel started", async () => {
+        let finishClose!: (result: boolean) => void;
+        vi.mocked(transport.disconnect).mockImplementationOnce(
+            () => new Promise<boolean>((resolve) => (finishClose = resolve)),
+        );
+        const connected = serial.connect(VIRTUAL);
+        serial.cancelPendingOpen();
+
+        let settled = false;
+        const closed = serial.disconnect().then((result) => {
+            settled = true;
+            return result;
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(settled).toBe(false);
+
+        finishClose(false);
+        await expect(closed).resolves.toBe(false);
+        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+        completeOpen(false);
+        await connected;
+    });
+
     it("does nothing when no open runs", async () => {
         const connected = serial.connect(VIRTUAL);
         completeOpen(true);

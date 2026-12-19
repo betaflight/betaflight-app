@@ -711,7 +711,36 @@ const MSP = {
     },
 };
 
+// The FC ends the reply of a command that reboots it (save, exit, defaults, bl, msc) with this line.
 const CLI_REBOOT_LINE = "Rebooting";
+
+/** The CLI reply ended on the reboot line: the FC reboots, and later commands do not reach it. */
+export function isCliRebootReply(lines: readonly string[]): boolean {
+    return lines.at(-1) === CLI_REBOOT_LINE;
+}
+
+// The CLI commands that reboot the FC into a mode with no MSP: the bootloader and mass storage.
+// The firmware compares the command name with no case.
+const CLI_NON_MSP_REBOOT_COMMANDS: ReadonlySet<string> = new Set(["bl", "msc"]);
+
+/** After the reboot that this CLI command starts, the FC runs the MSP firmware again. */
+export function cliRebootReturnsToFirmware(command: string): boolean {
+    const name = command.trim().split(/\s+/)[0].toLowerCase();
+    return !CLI_NON_MSP_REBOOT_COMMANDS.has(name);
+}
+
+/** Rejects the queued CLI commands, so that none is sent to the rebooting FC. */
+function rejectQueuedCli(msp: typeof MSP): void {
+    // Not tagged connectionClosed: a command that was not sent must not look accepted.
+    const error = new Error("Cancelled: the FC is rebooting");
+    for (const entry of msp.cli_queue.splice(0, msp.cli_queue.length)) {
+        try {
+            entry.callback?.([], error);
+        } catch (callbackError) {
+            console.error("CLI callback threw during reboot:", callbackError);
+        }
+    }
+}
 
 function endCliReply(msp: typeof MSP): void {
     msp.cli_output.push(msp.cli_buffer.join(""));
@@ -738,6 +767,7 @@ const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) =>
                 this.cli_buffer.push(String.fromCodePoint(chunk));
                 // A reboot ends the reply with this line and no ETX, and a BLE link can stay open.
                 if (this.cli_buffer.length === CLI_REBOOT_LINE.length && this.cli_buffer.join("") === CLI_REBOOT_LINE) {
+                    rejectQueuedCli(this);
                     endCliReply(this);
                 }
                 break;

@@ -21,7 +21,7 @@
 
 import { ref, type Ref } from "vue";
 import semver from "semver";
-import MSP from "../js/msp";
+import MSP, { isCliRebootReply } from "../js/msp";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
@@ -33,6 +33,7 @@ const DUMP_READ_TIMEOUT_MS = 10000;
 const LINE_DELAY_MS = 15;
 const PROFILE_COMMAND_DELAY_MS = 100;
 const ERROR_PREFIX = "###ERROR";
+const NOT_SENT_REBOOTING = "Not sent: the FC is rebooting";
 
 export const MIN_FC_VERSION_FOR_MSP_CLI = "4.5.4";
 
@@ -308,6 +309,21 @@ export function useMspCliSession(): MspCliSession {
                     const failure = { command: line, response, errors: commandErrors };
                     errors.push(failure);
                     onError?.(failure);
+                }
+
+                // The command rebooted the FC. The later commands cannot reach it.
+                if (isCliRebootReply(response)) {
+                    for (const rest of commands.slice(index).filter((rest) => !shouldSkip(rest))) {
+                        const failure = {
+                            command: rest.trim(),
+                            response: [NOT_SENT_REBOOTING],
+                            errors: [NOT_SENT_REBOOTING],
+                        };
+                        errors.push(failure);
+                        onError?.(failure);
+                    }
+                    onProgress?.({ index: total, total, sent, errorCount: errors.length });
+                    break;
                 }
 
                 onProgress?.({ index, total, sent, errorCount: errors.length });

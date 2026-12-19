@@ -26,11 +26,10 @@
  * run time it imports only `vue`, so the serial layer can import it without a cycle.
  * getConnectionState() is in src/stores/connectionInstances.ts.
  *
- * There is no transition table and no reconnect token. A reconnect uses the port from the last
- * selection. selectActivePort() reads isReconnecting and keeps that selection. It does not
+ * There is no transition table and no reconnect token. The reboot cycle connects to the device
+ * that the reboot window records (RebootTarget), not to the selection. A device that comes back
+ * with a new id is found by its USB ids. selectActivePort() reads isReconnecting and does not
  * change the selection to the expert-mode virtual or manual device during a reboot.
- * If the device comes back with a new id, the addedDevice event selects it again. The retry
- * loop then uses the new selection.
  */
 import { ref } from "vue";
 import type { DeviceDescriptor } from "./discovery";
@@ -140,10 +139,6 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
-    get automaticAttempt(): boolean {
-        return this._automaticAttempt.value;
-    }
-
     /** Set the lifecycle phase. */
     setPhase(phase: Phase): void {
         this._state.value = phase;
@@ -201,13 +196,8 @@ export class ConnectionState {
 
     /** Settle a reboot/reconnect window: reconnected -> CONNECTED, else -> IDLE. */
     concludeReboot(reconnected: boolean): void {
-        this.closeRebootWindow();
-        this.setPhase(reconnected ? State.CONNECTED : State.IDLE);
-    }
-
-    /** Close the reboot window and keep the phase (a user attempt in its handshake owns it). */
-    closeRebootWindow(): void {
         this._rebootWindow.value = null;
+        this.setPhase(reconnected ? State.CONNECTED : State.IDLE);
     }
 
     /**

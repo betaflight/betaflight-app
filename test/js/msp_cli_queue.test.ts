@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import MSP from "../../src/js/msp";
+import MSP, { cliRebootReturnsToFirmware, isCliRebootReply } from "../../src/js/msp";
 import { serial } from "../../src/js/serial";
 
 const STX = 0x02;
@@ -86,6 +86,34 @@ describe("MSP CLI queue", () => {
         expect(MSP.state).toBe(MSP.decoder_states.IDLE);
         vi.advanceTimersByTime(5000);
         expect(results).toHaveLength(1);
+    });
+
+    it("rejects a queued command when the reply ends on the Rebooting line, and does not send it", () => {
+        const results: { cmd: string; lines?: string[]; error?: Error | null }[] = [];
+        MSP.send_cli_command("save", (lines, error) => results.push({ cmd: "save", lines, error }));
+        MSP.send_cli_command("get gyro_lpf1_static_hz", (lines, error) => results.push({ cmd: "get", lines, error }));
+        expect(serialSendSpy).toHaveBeenCalledTimes(1);
+
+        MSP.read(toReadInfo([STX, ...Array.from("\r\nRebooting", (c) => c.codePointAt(0)!)]));
+
+        expect(serialSendSpy).toHaveBeenCalledTimes(1);
+        expect(MSP.cli_queue).toHaveLength(0);
+        expect(results.map((r) => r.cmd).sort()).toEqual(["get", "save"]);
+        const rejected = results.find((r) => r.cmd === "get")!;
+        expect(rejected.error?.message).toBe("Cancelled: the FC is rebooting");
+        expect(rejected.error).not.toHaveProperty("connectionClosed");
+        expect(results.find((r) => r.cmd === "save")?.error).toBeNull();
+        expect(isCliRebootReply(results.find((r) => r.cmd === "save")!.lines!)).toBe(true);
+        expect(isCliRebootReply(["hello", ""])).toBe(false);
+    });
+
+    it("tells a reboot into the bootloader or mass storage from a reboot into the firmware", () => {
+        for (const command of ["save", "exit", "defaults", " SAVE ", "blackbox"]) {
+            expect(cliRebootReturnsToFirmware(command)).toBe(true);
+        }
+        for (const command of ["bl", "bl rom", " BL flash", "msc", "msc 60"]) {
+            expect(cliRebootReturnsToFirmware(command)).toBe(false);
+        }
     });
 
     it("fires the callback with an error when a command times out", () => {

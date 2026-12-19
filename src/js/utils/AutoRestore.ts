@@ -298,11 +298,16 @@ class AutoRestore {
 
         // The facade limits only the wait for a close, not the open of the transport. Limit the
         // open: at the end of the time, give up the open and end the restore. onConnect replaces
-        // this timeout with the handshake timeout.
+        // this timeout with the handshake timeout. An open that never ends must not hold execute().
+        let giveUp!: () => void;
+        const watchdogFired = new Promise<false>((resolve) => {
+            giveUp = () => resolve(false);
+        });
         addTimeout(
             TIMEOUT_NAME,
             () => {
                 lease.cancelPendingOpen();
+                giveUp();
                 this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
             },
             CONNECT_TIMEOUT_MS,
@@ -310,7 +315,7 @@ class AutoRestore {
 
         let opened = false;
         try {
-            opened = await lease.connect(address, { baudRate: baud });
+            opened = await Promise.race([lease.connect(address, { baudRate: baud }), watchdogFired]);
         } catch (error) {
             console.error("AutoRestore: Connection exception:", error);
         }

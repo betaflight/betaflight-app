@@ -38,6 +38,7 @@ import {
     addressMatchesPath,
     describeAddress,
     isConnectable,
+    isListedAddress,
     isNetworkAddress,
     parseAddress,
     sameAddress,
@@ -376,6 +377,21 @@ function softResetForReboot() {
     rebootLinkKept = true;
 }
 
+/**
+ * Ends the session after a CLI command rebooted the FC into a mode with no MSP (the bootloader or
+ * mass storage). No reconnect can succeed, so no reboot window opens and no failure shows. No
+ * enableArming request: the FC cannot answer it.
+ */
+export function endSessionForModeReboot() {
+    if (useConnectionStore().connectLock || !isConnected()) {
+        return;
+    }
+    console.log(`${logHead} The FC rebooted into a mode with no MSP: ending the session`);
+    prepareDisconnect();
+    abandonReboot();
+    finishClose();
+}
+
 // Unlike connectDisconnect(), this never starts a connect.
 export function disconnect() {
     const connectionStore = useConnectionStore();
@@ -400,10 +416,15 @@ function canStartConnectionAction(address: ResolvedAddress | null): address is C
  */
 function beginConnect(address: ConnectableAddress, automatic: boolean) {
     const connectionStore = useConnectionStore();
-    // A user connect to another device ends the reboot. Else the reboot cycle acts on the new
-    // link. A kept BLE link closes here: serial.connect does not close the old transport.
+    // A user connect ends the reboot. Else the reboot cycle acts on the new link. A kept BLE link
+    // to another device closes here: serial.connect does not close the old transport.
     const state = getConnectionState();
-    if (!automatic && state.isRebootWindowOpen && !sameAddress(address, state.rebootTarget?.address ?? null)) {
+    if (!automatic && state.isRebootWindowOpen) {
+        // To the rebooted device, the attempt uses the kept BLE link. A close and a fast open
+        // give a deaf GATT session on Linux/BlueZ.
+        if (sameAddress(address, state.rebootTarget?.address ?? null)) {
+            rebootLinkKept = false;
+        }
         abandonReboot();
     }
 
@@ -728,7 +749,8 @@ export function reinitializeConnection() {
 }
 
 /**
- * Opens the reboot window before a CLI `save` or `exit`, while the link still records the target.
+ * Opens the reboot window before a CLI `save` or `exit`, or when a CLI reply ends on the reboot
+ * line, while the link still records the target.
  * @returns the cycle: call schedule() after the command, or cancel() when the FC refused it
  */
 export function prepareRebootReconnect(): RebootCycle {
@@ -812,10 +834,7 @@ class RebootCycle {
             return;
         }
 
-        // A user handshake that started before the flush keeps HANDSHAKING.
-        if (getConnectionState().state !== ConnPhase.HANDSHAKING || !isConnected()) {
-            getConnectionState().reconnectStarted();
-        }
+        getConnectionState().reconnectStarted();
 
         this.timer = setInterval(() => this.tick(driven), REBOOT_RECONNECT_RETRY_MS);
     }
@@ -835,9 +854,18 @@ class RebootCycle {
             if (rebootLinkKept && !serial.connected) {
                 rebootLinkKept = false;
             }
+            const address = rebootReconnectAddress(state.rebootTarget);
+            if (!canStartConnectionAction(address)) {
+                return;
+            }
+            // The picker shows the device that the cycle connects to.
+            const devicesStore = useDevicesStore();
+            if (isListedAddress(address) && !sameAddress(devicesStore.selected, address)) {
+                devicesStore.select(address);
+            }
             // Drop the queued resends of the reboot command before the new handshake.
             MSP.disconnect_cleanup();
-            connectDisconnect({ automatic: true });
+            beginConnect(address, true);
         }
     }
 
@@ -845,24 +873,17 @@ class RebootCycle {
     private end(retried: boolean) {
         const state = getConnectionState();
         const valid = useConnectionStore().connectionValid;
+        // A user connect ends the cycle, so an attempt in flight is of the cycle.
         const inFlight = !valid && attemptInFlight();
-        // During the window, only the cycle starts automatic attempts. A user attempt is not ended.
-        const endAttempt = inFlight && state.automaticAttempt;
-        const userAttempt = inFlight && !state.automaticAttempt;
         endRebootCycle();
-        if (userAttempt) {
-            // The user attempt keeps its phase and reports its own result.
-            state.closeRebootWindow();
-        } else {
-            // The window reports the failure once.
-            if (endAttempt) {
-                abortConnection(undefined, false);
-            }
-            state.concludeReboot(valid);
-            if (!valid) {
-                dropTabAfterReconnect();
-                reportRebootFailure(retried);
-            }
+        // The window reports the failure once.
+        if (inFlight) {
+            abortConnection(undefined, false);
+        }
+        state.concludeReboot(valid);
+        if (!valid) {
+            dropTabAfterReconnect();
+            reportRebootFailure(retried);
         }
         releaseKeptRebootLink();
         endSessionIfOver();
@@ -873,6 +894,16 @@ class RebootCycle {
 function attemptInFlight(): boolean {
     const state = getConnectionState();
     return Boolean(useConnectionStore().connectingTo) || (state.linkOpen && state.state === ConnPhase.HANDSHAKING);
+}
+
+/**
+ * The device that the cycle reconnects to: the recorded target, not the selection. A device
+ * event can move the selection to another recognised device during the window.
+ */
+function rebootReconnectAddress(target: RebootTarget | null): ConnectableAddress | null {
+    // A serial device can come back on a new path.
+    const address = Discovery.findDescribedDevice(target?.device) ?? target?.address ?? null;
+    return isConnectable(address) ? address : null;
 }
 
 function rebootDeviceBack(target: RebootTarget | null): boolean {

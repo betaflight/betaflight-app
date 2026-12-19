@@ -79,8 +79,11 @@ export interface SerialProtocol extends SerialTransport {
 
 /** An open of a transport, from connect() until connect() returns. */
 interface OpenRecord {
-    /** Given up by cancelPendingOpen(). When it completes, its link is closed. */
-    abandoned: boolean;
+    /**
+     * The close that the first cancelPendingOpen() or disconnect() started, or null while the open
+     * is not given up. When a given-up open completes, its link is closed.
+     */
+    abandon: Promise<boolean> | null;
     /**
      * Stops the open. Before protocol.connect() starts, it ends the wait for the close. After,
      * it closes the link of the transport. Gives the result of the close.
@@ -151,7 +154,7 @@ class Serial extends EventTarget {
         const open = this._opens.get(instance);
         return (
             instance !== this._protocol ||
-            (eventType === "connect" && open?.abandoned === true) ||
+            (eventType === "connect" && open !== undefined && open.abandon !== null) ||
             (eventType === "disconnect" && open !== undefined)
         );
     }
@@ -168,19 +171,17 @@ class Serial extends EventTarget {
     }
 
     /**
-     * Gives up the open of the current transport once. Returns the close that this starts, or
-     * undefined when no open runs. A second call does not close again.
+     * Gives up the open of the current transport once. Returns the close that the first call
+     * started, or undefined when no open runs. A second call does not close again, but waits for
+     * the same close.
      */
     _abandonOpen(): Promise<boolean> | undefined {
         const open = this._protocol ? this._opens.get(this._protocol) : undefined;
         if (!open) {
             return undefined;
         }
-        if (open.abandoned) {
-            return Promise.resolve(true);
-        }
-        open.abandoned = true;
-        return open.stop();
+        open.abandon ??= open.stop();
+        return open.abandon;
     }
 
     /** Wraps `receive` data as { data, protocolType }, tags an object detail, and keeps a primitive. */
@@ -254,7 +255,7 @@ class Serial extends EventTarget {
             this._protocol = this.selectProtocol(address);
             const protocol = this._protocol;
             const running = protocol ? this._opens.get(protocol) : undefined;
-            if (protocol && running?.abandoned) {
+            if (protocol && running && running.abandon !== null) {
                 // An open that was given up still runs. Its events look like the events of a new
                 // open, so fail the new open now, as for a busy port.
                 console.warn(`${this.logHead} Connect refused: an open that was given up still runs`);
@@ -283,7 +284,7 @@ class Serial extends EventTarget {
             endWait = resolve;
         });
         const open: OpenRecord = {
-            abandoned: false,
+            abandon: null,
             stop: () => {
                 endWait();
                 return Promise.resolve(true);
@@ -296,7 +297,7 @@ class Serial extends EventTarget {
             if (protocol.closing && !(await this._closedInTime(Promise.race([protocol.waitForClose(), waitEnded])))) {
                 console.warn(`${this.logHead} The close did not end in ${CLOSE_TIMEOUT_MS} ms: the open fails`);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
-            } else if (!open.abandoned) {
+            } else if (open.abandon === null) {
                 // From now on, a cancel closes the link. A WebSocket handshake then ends at once.
                 open.stop = async () => protocol.disconnect();
                 opened = await this._connectTransport(protocol, open, path, options);
@@ -306,13 +307,14 @@ class Serial extends EventTarget {
                 this._opens.delete(protocol);
             }
         }
-        if (open.abandoned && opened) {
+        const abandoned = open.abandon !== null;
+        if (abandoned && opened) {
             console.warn(`${this.logHead} An open that was given up completed: closing it`);
             Promise.resolve()
                 .then(() => protocol.disconnect())
                 .catch((error: unknown) => console.error(`${this.logHead} Close of a given-up open failed:`, error));
         }
-        return opened && !open.abandoned;
+        return opened && !abandoned;
     }
 
     /**
@@ -328,7 +330,7 @@ class Serial extends EventTarget {
         try {
             return await protocol.connect(path, options);
         } catch (error) {
-            if (!open.abandoned && this._protocol === protocol) {
+            if (open.abandon === null && this._protocol === protocol) {
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             }
             throw error;

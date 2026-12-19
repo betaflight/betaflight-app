@@ -98,4 +98,20 @@ describe("AutoRestore — the link of the restore lease", () => {
         expect(callback).toHaveBeenCalledTimes(1);
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     });
+
+    it("returns from execute() at the timeout when the open never ends", async () => {
+        vi.mocked(serial.connect).mockReturnValueOnce(new Promise<boolean>(() => {}));
+        const lease = getConnectionManager().acquireOperation("backup_restore")!;
+        const callback = vi.fn();
+        let returned = false;
+
+        const execution = AutoRestore.execute(lease, ["defaults nosave"], callback).then(() => (returned = true));
+        await Promise.resolve();
+        const [, onTimeout] = vi.mocked(addTimeout).mock.calls.find(([name]) => name === "msp_restore_timeout")!;
+        onTimeout();
+        await execution;
+
+        expect(returned).toBe(true);
+        expect(callback).toHaveBeenCalledTimes(1);
+    });
 });

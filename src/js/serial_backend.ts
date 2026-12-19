@@ -122,7 +122,8 @@ function sendConfigTracking() {
         flightControllerVersion: fcStore.config.flightControllerVersion,
         flightControllerIdentifier: fcStore.config.flightControllerIdentifier,
         mcu: fcStore.config.targetName,
-        // Only reached after MSP_UID succeeded, which stores a hex string (the number is VirtualFC's).
+        // Only reached after MSP_UID succeeded (the handshake completed), which stores a hex
+        // string (the number is VirtualFC's).
         deviceIdentifier: SHA1(fcStore.config.deviceIdentifier as string).toString(),
         buildKey: fcStore.config.buildKey,
     });
@@ -532,7 +533,6 @@ async function processUid() {
     gui_log(i18n.getMessage("uniqueDeviceIdReceived", fcStore.config.deviceIdentifier));
 
     await processBuildConfiguration();
-    sendConfigTracking();
 }
 
 async function processCraftName() {
@@ -586,6 +586,8 @@ function setRtc() {
 function finishOpen() {
     const connectionStore = useConnectionStore();
     const fcStore = useFlightControllerStore();
+    // Only a completed handshake is reported. A CLI-only session is reported too.
+    sendConfigTracking();
     connectionStore.connectionValid = true;
 
     if (isCliOnlyMode()) {
