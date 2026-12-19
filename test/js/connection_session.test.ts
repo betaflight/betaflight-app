@@ -127,8 +127,11 @@ vi.mock("../../src/js/msp", () => ({
         listen: vi.fn(),
         clearListeners: vi.fn(),
         disconnect_cleanup: vi.fn(),
+        callbacks_cleanup: vi.fn(),
         read: vi.fn(),
         last_received_timestamp: null,
+        TIMEOUT: 1000,
+        MAX_RETRIES: 3,
     },
 }));
 

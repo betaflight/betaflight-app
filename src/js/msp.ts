@@ -483,15 +483,12 @@ const MSP = {
 
         // Per-code serialisation: an errorAware request whose code matches an in-flight
         // errorAware entry with a DIFFERENT buffer parks behind it (identical buffers
-        // dedup and attach instead). When the code already has parked requests, the
-        // request also parks, so that the wire order is the call order. Same-code legacy
-        // entries never cause parking.
+        // dedup and attach instead). Same-code legacy entries never cause parking.
         if (errorAware) {
             const differentInFlight = this.callbacks.some(
                 (i) => i.errorAware && i.code === code && !this._buffer_matches(i, view),
             );
-            const queueNotEmpty = (this.parked.get(code)?.length ?? 0) > 0;
-            if (differentInFlight || queueNotEmpty) {
+            if (differentInFlight) {
                 this._park(code, {
                     code,
                     requestBuffer: bufferOut,

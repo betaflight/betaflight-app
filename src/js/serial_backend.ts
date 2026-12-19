@@ -583,12 +583,7 @@ async function processCraftName() {
         }
     }
 
-    // A cancelled request (the link closed, or a disconnect cleared the queue) ends the handshake.
-    mspHelper.disableArming((cancelled) => {
-        if (!cancelled) {
-            setRtc();
-        }
-    });
+    mspHelper.disableArming(setRtc);
 }
 
 function setRtc() {

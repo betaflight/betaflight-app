@@ -201,8 +201,6 @@ export interface FcConfig {
     armingDisableFlags: number;
     armingDisabled: boolean;
     runawayTakeoffPreventionDisabled: boolean;
-    /** True when the last MSP_SET_ARMING_DISABLED failed: the FC can be in a different arming state than the store. */
-    armingStateUnconfirmed: boolean;
     boardIdentifier: string;
     boardVersion: number;
     targetCapabilities: number;

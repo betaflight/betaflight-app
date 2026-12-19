@@ -377,9 +377,16 @@ function beginDisconnect() {
     // A user disconnect ends a reboot window, and no reconnect starts.
     abandonReboot();
 
-    // A cancelled request also calls back: the disconnect finishes after every end of the request,
-    // and the close sees the intentional mark, so it does not tear down the UI again.
-    mspHelper.enableArming(() => finishClose());
+    // The FC keeps arming disabled until it gets the release, so send it. A request that gets no
+    // reply or is cancelled gives no callback, so the close also starts after the retry time.
+    const closeTimer = setTimeout(() => {
+        MSP.callbacks_cleanup(); // a late reply must not start a second close
+        finishClose();
+    }, MSP.TIMEOUT * MSP.MAX_RETRIES);
+    mspHelper.enableArming(() => {
+        clearTimeout(closeTimer);
+        finishClose();
+    });
 }
 
 // Disconnect when the FC is rebooting: identical to beginDisconnect but WITHOUT the
