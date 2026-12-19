@@ -20,8 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { serial, type SerialProtocol } from "../../src/js/serial";
-import { CLOSE_TIMEOUT_MS } from "../../src/js/protocols/SerialTransport";
+import { CLOSE_TIMEOUT_MS, serial, type SerialProtocol } from "../../src/js/serial";
 
 // A connect made while a link still closes: the facade opens the transport after its close, and
 // the events of that close do not reach the listeners of the new link.
@@ -106,18 +105,26 @@ describe("serial facade — a connect during a close", () => {
         expect(events.seen).toEqual(["connect"]);
     });
 
-    it("gives up a close that does not end in time, and then opens", async () => {
+    it("fails an open when the close does not end in time, and opens after the close", async () => {
         vi.useFakeTimers();
         vi.spyOn(console, "warn").mockImplementation(() => {});
-        holdClose(transport);
-        const closed = serial.disconnect();
-        const connected = serial.connect(VIRTUAL);
+        const finishClose = holdClose(transport);
+        const events = recordLifecycle();
+        void serial.disconnect();
 
+        const failed = serial.connect(VIRTUAL);
         await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
+        await expect(failed).resolves.toBe(false);
+        expect(opened).not.toHaveBeenCalled();
+        expect(transport.closing).toBe(true);
 
-        await expect(closed).resolves.toBe(false);
-        await expect(connected).resolves.toBe(true);
+        finishClose();
+        await transport.waitForClose();
+        await expect(serial.connect(VIRTUAL)).resolves.toBe(true);
+        events.stop();
+
         expect(opened).toHaveBeenCalledTimes(1);
+        expect(events.seen).toEqual(["connect", "disconnect", "connect"]);
     });
 
     it("gives up an open that waits when a new close starts", async () => {

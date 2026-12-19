@@ -24,7 +24,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SerialProtocol } from "../../src/js/serial";
 import { encodeFrame, MavlinkParser, type AnyMavlinkFrame } from "../../src/js/protocols/mavlink/codec";
 import { MAV_AUTOPILOT, MAV_STATE, MAV_TYPE } from "../../src/js/protocols/mavlink/definitions";
-import { MavlinkLink } from "../../src/js/protocols/mavlink/link";
+import { CLOSE_TIMEOUT_MS, MavlinkLink } from "../../src/js/protocols/mavlink/link";
 import { FakeTransport, vehicleHeartbeat } from "./mavlinkFakes";
 
 function sentFrames(transport: FakeTransport): AnyMavlinkFrame[] {
@@ -145,6 +145,18 @@ describe("MavlinkLink", () => {
         expect(await pending).toBe(true);
     });
 
+    it("finishes a disconnect and releases the transport when the close never settles", async () => {
+        await link.connect("tcp://127.0.0.1:5762");
+        transport.disconnect.mockImplementationOnce(() => new Promise<boolean>(() => undefined));
+        let done = false;
+        const pending = link.disconnect().then(() => (done = true));
+        await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS - 1);
+        expect(done).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        await pending;
+        expect(transport.dispose).toHaveBeenCalledOnce();
+    });
+
     it("finishes a disconnect when releasing the transport never settles", async () => {
         await link.connect("tcp://127.0.0.1:5762");
         transport.dispose.mockImplementationOnce(() => new Promise<void>(() => undefined));
@@ -153,6 +165,16 @@ describe("MavlinkLink", () => {
         await vi.advanceTimersByTimeAsync(0);
         expect(transport.dispose).toHaveBeenCalledOnce();
         expect(done).toBe(true);
+    });
+
+    it("finishes a failed open and releases the transport when its close never settles", async () => {
+        transport.failOpen = true;
+        transport.disconnect.mockImplementation(() => new Promise<boolean>(() => undefined));
+        const pending = link.connect("tcp://127.0.0.1:5762");
+        await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
+        expect(await pending).toBe(false);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(transport.dispose).toHaveBeenCalledOnce();
     });
 
     it("gives up on an adapter call that never settles, and closes the port if it opens late", async () => {

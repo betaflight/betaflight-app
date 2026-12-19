@@ -20,7 +20,7 @@
  */
 
 import { describe, expect, it, vi } from "vitest";
-import { CLOSE_TIMEOUT_MS, SerialTransport } from "../../src/js/protocols/SerialTransport";
+import { SerialTransport } from "../../src/js/protocols/SerialTransport";
 import WebSerial from "../../src/js/protocols/WebSerial";
 import WebBluetooth from "../../src/js/protocols/WebBluetooth";
 import Websocket from "../../src/js/protocols/WebSocket";
@@ -132,23 +132,6 @@ describe("SerialTransport — close tracking", () => {
         transport.finishClose(1);
         await transport.waitForClose();
         expect(transport.closing).toBe(false);
-    });
-
-    it("gives up a close that does not end in time", async () => {
-        vi.useFakeTimers();
-        try {
-            vi.spyOn(console, "warn").mockImplementation(() => {});
-            const transport = new ClosingTransport();
-            const closed = transport.disconnect(); // never ends
-
-            await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
-
-            await expect(closed).resolves.toBe(false);
-            expect(transport.closing).toBe(false);
-        } finally {
-            vi.useRealTimers();
-            vi.restoreAllMocks();
-        }
     });
 
     it("ends the wait after a close that fails", async () => {

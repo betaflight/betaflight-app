@@ -300,8 +300,8 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     }
 
     /**
-     * Disconnects a link the store has let go of; connect() waits for it before opening another. The
-     * transport limits the time of its close.
+     * Disconnects a link the store has let go of; connect() waits for it before opening another. The link
+     * bounds its own close (CLOSE_TIMEOUT_MS in link.ts).
      */
     function trackClose(released: MavlinkLink): Promise<void> {
         const closed = released.disconnect().then(

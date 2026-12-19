@@ -316,37 +316,28 @@ class AutoDetect {
         return this._cleanup;
     }
 
-    private async teardown() {
+    private teardown(): void {
         // The probe closes the link through its lease, which it ends at the end of the teardown.
         const lease = this._lease;
         // Give up an open that runs (the watchdog can end the probe during the open). An open
         // that completes later is closed by the facade, so the port does not stay held.
         lease?.cancelPendingOpen();
-        // Disconnect first, so the once-registered disconnect handler can fire
-        try {
-            await lease?.disconnect();
-        } catch (error) {
-            // Log the error with context but continue to run cleanup
-            console.error("Serial disconnection failed:", error);
-        } finally {
-            // Remove the listeners of this probe. A close that sends no event leaves the
-            // disconnect listener registered.
-            serial.removeEventListener("receive", this.boundHandleSerialReceive);
-            serial.removeEventListener("disconnect", this.boundHandleDisconnect);
+        // Do not wait for the close: the next open of the transport waits for it.
+        lease?.disconnect().catch((error: unknown) => console.error("Serial disconnection failed:", error));
 
-            // Clean up MSP listeners after disconnect (always run)
-            MSP.clearListeners();
-            MSP.disconnect_cleanup();
+        serial.removeEventListener("receive", this.boundHandleSerialReceive);
+        serial.removeEventListener("disconnect", this.boundHandleDisconnect);
+        MSP.clearListeners();
+        MSP.disconnect_cleanup();
 
-            this.stopWatchdog();
-            this._lease?.release();
-            this._lease = null;
+        this.stopWatchdog();
+        this._lease?.release();
+        this._lease = null;
 
-            // Each probe that ends before the board information reports the failure once, here,
-            // whatever ended it: the watchdog, an MSP failure, a failed connect or a drop.
-            if (!this._boardInfoRead) {
-                gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
-            }
+        // Each probe that ends before the board information reports the failure once, here,
+        // whatever ended it: the watchdog, an MSP failure, a failed connect or a drop.
+        if (!this._boardInfoRead) {
+            gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
         }
     }
 }

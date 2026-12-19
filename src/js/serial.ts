@@ -50,6 +50,9 @@ const MANUAL_SLOTS: Record<ManualTransport, SerialProtocolName[]> = {
     serial: ["serial"],
 };
 
+/** The longest time that an open waits for the close of its transport. Then the open fails. */
+export const CLOSE_TIMEOUT_MS = 5000;
+
 /** The slot names a platform registers its transports under. */
 export type SerialProtocolName = "serial" | "bluetooth" | "tcp" | "websocket" | "virtual";
 
@@ -352,10 +355,10 @@ class Serial extends EventTarget {
         let opened = false;
         try {
             // Wait only when a close runs, so that the open starts in the same tick otherwise.
-            if (protocol.closing) {
-                await Promise.race([protocol.waitForClose(), waitEnded]);
-            }
-            if (!open.abandoned) {
+            if (protocol.closing && !(await this._closedInTime(protocol, waitEnded))) {
+                console.warn(`${this.logHead} The close did not end in ${CLOSE_TIMEOUT_MS} ms: the open fails`);
+                this.dispatchEvent(new CustomEvent("connect", { detail: false }));
+            } else if (!open.abandoned) {
                 opened = await protocol.connect(path, options);
             }
         } finally {
@@ -370,6 +373,22 @@ class Serial extends EventTarget {
                 .catch((error: unknown) => console.error(`${this.logHead} Close of a given-up open failed:`, error));
         }
         return opened && !open.abandoned;
+    }
+
+    /**
+     * Waits for the close of a transport, for CLOSE_TIMEOUT_MS at most. The close continues.
+     * @param waitEnded - resolves when the wait is not necessary any more
+     * @returns false when the time ran out
+     */
+    async _closedInTime(protocol: SerialProtocol, waitEnded: Promise<void>): Promise<boolean> {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timedOut = new Promise<false>((resolve) => {
+            timer = setTimeout(() => resolve(false), CLOSE_TIMEOUT_MS);
+        });
+        const ended = Promise.race([protocol.waitForClose(), waitEnded]).then(() => true);
+        const closed = await Promise.race([ended, timedOut]);
+        clearTimeout(timer);
+        return closed;
     }
 
     /**

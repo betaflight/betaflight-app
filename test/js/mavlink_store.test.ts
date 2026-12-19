@@ -25,6 +25,7 @@ import { createPinia, setActivePinia } from "pinia";
 import type { SerialProtocol } from "../../src/js/serial";
 import { MavlinkParser, type AnyMavlinkFrame } from "../../src/js/protocols/mavlink/codec";
 import { MAV_AUTOPILOT, MAV_CMD, MAV_PROTOCOL_CAPABILITY, MAV_TYPE } from "../../src/js/protocols/mavlink/definitions";
+import { CLOSE_TIMEOUT_MS } from "../../src/js/protocols/mavlink/link";
 import { useMavlinkStore } from "../../src/stores/mavlink";
 import { FakeTransport, vehicleFrame, vehicleHeartbeat } from "./mavlinkFakes";
 
@@ -378,6 +379,19 @@ describe("useMavlinkStore", () => {
         expect(await newer).toBe(true);
         expect(created).toHaveBeenCalledTimes(2);
         expect(first.disconnect.mock.invocationCallOrder[0]).toBeLessThan(second.connect.mock.invocationCallOrder[0]);
+    });
+
+    it("opens a new link after a close that never finishes, once the close deadline passes", async () => {
+        transport.disconnect.mockImplementationOnce(() => new Promise<boolean>(() => undefined));
+        const created = vi.fn(() => new FakeTransport() as unknown as SerialProtocol);
+        store.setLinkOptions({ heartbeatIntervalMs: 0, createTransport: created });
+        void store.disconnect();
+        const pending = store.connect("/dev/ttyUSB0");
+        await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS - 1);
+        expect(created).not.toHaveBeenCalled();
+
+        await vi.advanceTimersByTimeAsync(1);
+        expect(await pending).toBe(true);
     });
 
     it("reports a failed open", async () => {

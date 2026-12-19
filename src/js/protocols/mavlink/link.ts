@@ -52,13 +52,27 @@ export interface MavlinkLinkOptions {
  * While open it sends a GCS heartbeat (MAV_TYPE_GCS, MAV_AUTOPILOT_INVALID), which is how the firmware
  * tracks a ground station. With a GCS-loss failsafe configured, stopping it in flight triggers that failsafe.
  */
-/** Closes a transport. The transport limits the time of its close. Never rejects. */
+/** How long closing a transport may take; a close that never settles must not hold up what follows. */
+export const CLOSE_TIMEOUT_MS = 5000;
+
+/** Closes a transport, waiting at most CLOSE_TIMEOUT_MS. Never rejects. */
 async function closeTransport(transport: SerialProtocol): Promise<void> {
-    try {
-        await transport.disconnect();
-    } catch (error) {
-        console.error(`${logHead} Error closing the link:`, error);
-    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+            console.warn(`${logHead} The transport did not close in time; going on without it.`);
+            resolve();
+        }, CLOSE_TIMEOUT_MS);
+    });
+    const closed = (async () => {
+        try {
+            await transport.disconnect();
+        } catch (error) {
+            console.error(`${logHead} Error closing the link:`, error);
+        }
+    })();
+    await Promise.race([closed, deadline]);
+    clearTimeout(timer);
 }
 
 /** Each connect makes its own transport; once the link is done with one, it releases its native listeners. */
