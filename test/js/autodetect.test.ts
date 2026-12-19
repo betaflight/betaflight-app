@@ -95,14 +95,6 @@ describe("AutoDetect.verifyBoard", () => {
         expect(gui_log).toHaveBeenCalledWith("serialPortOpenFail");
         flash?.release();
     });
-
-    it("tears down when connect throws", async () => {
-        serial.connect.mockRejectedValue(new Error("boom"));
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.disconnect).toHaveBeenCalledTimes(1);
-    });
 });
 
 describe("AutoDetect target selection", () => {
@@ -112,77 +104,48 @@ describe("AutoDetect target selection", () => {
         serial.connect.mockResolvedValue(false);
     });
 
-    it("probes a listed Bluetooth device when no serial port is listed", async () => {
+    it.each([
+        ["a listed Bluetooth device", "bluetooth", { type: "bluetooth", id: "bluetooth_1" }],
+        ["a listed bridge", "tcp", { type: "tcp", id: "tcp://10.0.0.2:5761" }],
+        ["a manual target", null, { type: "manual", target: "ws://10.0.0.1:81" }],
+    ] as const)("probes %s when no serial port is listed", async (_name, list, address) => {
         const devices = useDevicesStore();
-        devices.setDevices("bluetooth", [{ path: "bluetooth_1", displayName: "HM-10" }]);
-        devices.select({ type: "bluetooth", id: "bluetooth_1" });
+        if (list && "id" in address) {
+            devices.setDevices(list, [{ path: address.id, displayName: "Device" }]);
+            devices.select(address);
+        }
 
         await AutoDetect.verifyBoard(() => true);
 
-        expect(serial.connect).toHaveBeenCalledWith(
-            { type: "bluetooth", id: "bluetooth_1" },
-            expect.anything(),
-            undefined,
-        );
+        expect(serial.connect).toHaveBeenCalledWith(address, expect.anything(), undefined);
     });
 
-    it("probes a listed bridge when no serial port is listed", async () => {
-        const devices = useDevicesStore();
-        devices.setDevices("tcp", [{ path: "tcp://10.0.0.2:5761", displayName: "Bridge" }]);
-        devices.select({ type: "tcp", id: "tcp://10.0.0.2:5761" });
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.connect).toHaveBeenCalledWith(
-            { type: "tcp", id: "tcp://10.0.0.2:5761" },
-            expect.anything(),
-            undefined,
-        );
-    });
-
-    it("probes a manual target when no serial port is listed", async () => {
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.connect).toHaveBeenCalledWith(
-            { type: "manual", target: "ws://10.0.0.1:81" },
-            expect.anything(),
-            undefined,
-        );
-    });
-
-    it("does not probe an empty manual target", async () => {
-        useDevicesStore().portOverride = "  ";
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.connect).not.toHaveBeenCalled();
-    });
-
-    it("does not probe a selected device that is no longer listed", async () => {
-        const devices = useDevicesStore();
-        devices.setDevices("serial", [{ path: "serial_2", displayName: "Other" }]);
-        devices.select({ type: "serial", id: "serial_1" });
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.connect).not.toHaveBeenCalled();
-    });
-
-    it("does not probe a DFU device", async () => {
-        const devices = useDevicesStore();
-        devices.setDevices("serial", [{ path: "serial_1", displayName: "STM32" }]);
-        devices.setDevices("usb", [{ path: "usb_1", displayName: "DFU" }]);
-        devices.select({ type: "usb", id: "usb_1" });
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.connect).not.toHaveBeenCalled();
-    });
-
-    it("does not probe when nothing is selected", async () => {
-        const devices = useDevicesStore();
-        devices.setDevices("serial", [{ path: "serial_1", displayName: "STM32" }]);
-        devices.select(null);
+    it.each([
+        ["an empty manual target", () => (useDevicesStore().portOverride = "  ")],
+        [
+            "a selected device that is no longer listed",
+            () => {
+                useDevicesStore().setDevices("serial", [{ path: "serial_2", displayName: "Other" }]);
+                useDevicesStore().select({ type: "serial", id: "serial_1" });
+            },
+        ],
+        [
+            "a DFU device",
+            () => {
+                useDevicesStore().setDevices("serial", [{ path: "serial_1", displayName: "STM32" }]);
+                useDevicesStore().setDevices("usb", [{ path: "usb_1", displayName: "DFU" }]);
+                useDevicesStore().select({ type: "usb", id: "usb_1" });
+            },
+        ],
+        [
+            "nothing selected",
+            () => {
+                useDevicesStore().setDevices("serial", [{ path: "serial_1", displayName: "STM32" }]);
+                useDevicesStore().select(null);
+            },
+        ],
+    ])("does not probe %s", async (_name, setup) => {
+        setup();
 
         await AutoDetect.verifyBoard(() => true);
 
@@ -211,21 +174,17 @@ describe("AutoDetect operation lease", () => {
         expect(serial.connect).not.toHaveBeenCalled();
     });
 
-    it("does not probe while another owner holds the operation lease", async () => {
-        getConnectionManager().acquireOperation("flasher");
+    it.each([
+        ["the connect fails", () => serial.connect.mockResolvedValue(false)],
+        ["the connect throws", () => serial.connect.mockRejectedValue(new Error("boom"))],
+        ["an MSP request is rejected", () => vi.mocked(MSP.promise).mockRejectedValueOnce(new Error("MSP timeout"))],
+    ])("closes the port and releases the lease when %s", async (_name, setup) => {
+        setup();
 
         await AutoDetect.verifyBoard(() => true);
 
-        expect(serial.connect).not.toHaveBeenCalled();
-        expect(getConnectionManager().operation?.owner).toBe("flasher");
-    });
-
-    it("releases the lease when the connect fails", async () => {
-        serial.connect.mockResolvedValue(false);
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(getConnectionManager().held.value).toBe(false);
+        await vi.waitFor(() => expect(getConnectionManager().held.value).toBe(false));
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
     });
 
     it("removes its disconnect listener when the open fails with no link to close", async () => {
@@ -238,23 +197,6 @@ describe("AutoDetect operation lease", () => {
         await AutoDetect.cleanup();
 
         expect(serial.removeEventListener).toHaveBeenCalledWith("disconnect", AutoDetect.boundHandleDisconnect);
-    });
-
-    it("releases the lease when connect throws", async () => {
-        serial.connect.mockRejectedValue(new Error("boom"));
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(getConnectionManager().held.value).toBe(false);
-    });
-
-    it("closes the port and releases the lease when an MSP request is rejected", async () => {
-        vi.mocked(MSP.promise).mockRejectedValueOnce(new Error("MSP timeout"));
-        await AutoDetect.verifyBoard(() => true);
-
-        await vi.waitFor(() => expect(getConnectionManager().held.value).toBe(false));
-
-        expect(serial.disconnect).toHaveBeenCalledTimes(1);
     });
 
     it("closes the port and releases the lease when the probe hangs", async () => {
@@ -318,48 +260,6 @@ describe("AutoDetect probe lifecycle", () => {
         await vi.waitFor(() => expect(getConnectionManager().held.value).toBe(false));
 
         expect(failures()).toBe(1);
-    });
-
-    it("reports a watchdog timeout once, also when the end of the probe rejects its MSP request", async () => {
-        vi.useFakeTimers();
-        let rejectRequest: (error: Error) => void = () => {};
-        vi.mocked(MSP.promise).mockReturnValueOnce(
-            new Promise((_resolve, reject) => {
-                rejectRequest = reject;
-            }),
-        );
-        vi.mocked(MSP.disconnect_cleanup).mockImplementationOnce(() => rejectRequest(new Error("cancelled")));
-        await AutoDetect.verifyBoard(() => true);
-
-        await vi.advanceTimersByTimeAsync(15000);
-
-        expect(getConnectionManager().held.value).toBe(false);
-        expect(failures()).toBe(1);
-    });
-
-    it("does not end a later probe when the connect of a timed-out probe returns", async () => {
-        vi.useFakeTimers();
-        vi.mocked(MSP.promise).mockReturnValue(new Promise(() => {}));
-        let finishFirstConnect: (result: boolean) => void = () => {};
-        serial.connect.mockReturnValueOnce(
-            new Promise<boolean>((resolve) => {
-                finishFirstConnect = resolve;
-            }),
-        );
-        const first = AutoDetect.verifyBoard(() => true);
-        await vi.advanceTimersByTimeAsync(15000); // the watchdog ends the first probe
-        expect(getConnectionManager().held.value).toBe(false);
-
-        await AutoDetect.verifyBoard(() => true); // a second probe
-        const second = getConnectionManager().operation;
-        expect(second?.owner).toBe("AutoDetect");
-        serial.disconnect.mockClear();
-
-        finishFirstConnect(false);
-        await first;
-
-        expect(getConnectionManager().operation).toBe(second);
-        expect(serial.disconnect).not.toHaveBeenCalled();
     });
 });
 

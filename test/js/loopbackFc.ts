@@ -20,19 +20,10 @@
  */
 
 /**
- * A loopback flight controller for tests (#5889 task 3). It is a serial transport that answers
- * MSP requests itself, so a test can connect through the `serial` facade and run the real
- * `serial_backend` handshake, MSP decoder and MSPHelper.
- *
- * Put it in a facade slot with `vi.mock` of that slot's transport module. In jsdom the facade
- * builds the web slots, so the serial slot is `WebSerial`:
- *
- *     vi.mock("../../src/js/protocols/WebSerial", async () => ({
- *         default: (await import("./loopbackFc")).LoopbackFc,
- *     }));
- *
- * Then `LoopbackFc.last` is the instance the facade made. Nothing in `src/` imports this file,
- * so it is not in the production bundle.
+ * A loopback flight controller for tests: a serial transport that answers MSP requests itself,
+ * so a test runs the real `serial_backend` handshake, MSP decoder and MSPHelper through the
+ * `serial` facade. Put it in the WebSerial slot with `vi.mock`; `LoopbackFc.last` is the
+ * instance the facade made.
  */
 
 import MSPCodes, { MSP2TextType } from "../../src/js/msp/MSPCodes";
@@ -42,7 +33,7 @@ import { SerialTransport } from "../../src/js/protocols/SerialTransport";
 type Responder = (request: Uint8Array) => number[] | null;
 
 /** One MSP request, as the loopback received it. */
-export interface LoopbackRequest {
+interface LoopbackRequest {
     code: number;
     payload: Uint8Array;
 }
@@ -66,8 +57,8 @@ function crc8DvbS2(crc: number, byte: number): number {
     return value;
 }
 
-/** The facts the loopback reports about itself. Tests may change them before they connect. */
-export interface LoopbackIdentity {
+/** The facts the loopback reports about itself. */
+interface LoopbackIdentity {
     /** Major and minor MSP API version, for example [1, 47]. */
     apiVersion: [number, number];
     variant: string;
@@ -81,7 +72,7 @@ export interface LoopbackIdentity {
     uid: [number, number, number];
 }
 
-export const DEFAULT_IDENTITY: LoopbackIdentity = {
+const IDENTITY: LoopbackIdentity = {
     apiVersion: [1, 47],
     variant: "BTFL",
     firmwareVersion: [4, 5, 0],
@@ -162,16 +153,10 @@ export class LoopbackFc extends SerialTransport {
     /** The instance the facade made last. */
     static last: LoopbackFc | null = null; // NOSONAR: the constructor sets it, so it cannot be readonly
 
-    identity: LoopbackIdentity = structuredClone(DEFAULT_IDENTITY);
     /** Every MSP request received in the current session, in order. */
     readonly requests: LoopbackRequest[] = [];
     /** Replies that take precedence over the handshake ones; null means no reply. */
     readonly overrides = new Map<number, Responder>();
-    /**
-     * How long a close takes. The disconnect event comes at the end of it, before disconnect()
-     * resolves, as on a Bluetooth link that stops its notifications first.
-     */
-    closeDelayMs = 0;
     /** While set, a close waits for this promise before it ends. See holdClose(). */
     private closeGate: Promise<void> | null = null;
     /** Goes up on each connect and disconnect. A request queued in an earlier session gets no answer. */
@@ -182,15 +167,10 @@ export class LoopbackFc extends SerialTransport {
         LoopbackFc.last = this;
     }
 
-    /**
-     * Restores the default identity and removes the overrides and the request record. The facade
-     * keeps one instance for all tests in a file, so call this before each test.
-     */
+    /** The facade keeps one instance for all tests in a file, so call this before each test. */
     reset(): void {
-        this.identity = structuredClone(DEFAULT_IDENTITY);
         this.overrides.clear();
         this.requests.length = 0;
-        this.closeDelayMs = 0;
         this.closeGate = null;
     }
 
@@ -233,9 +213,6 @@ export class LoopbackFc extends SerialTransport {
         this.connected = false;
         this.connectionId = null;
         this.bitrate = 0;
-        if (this.closeDelayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, this.closeDelayMs));
-        }
         if (this.closeGate) {
             await this.closeGate;
         }
@@ -309,7 +286,7 @@ export class LoopbackFc extends SerialTransport {
     }
 
     private reply(version: number, code: number, request: Uint8Array): void {
-        const responder = this.overrides.get(code) ?? handshakeResponders(this.identity).get(code);
+        const responder = this.overrides.get(code) ?? handshakeResponders(IDENTITY).get(code);
         // A code with no responder gets an empty reply, as a set command does.
         const payload = responder ? responder(request) : [];
         if (payload === null || !this.connected) {
