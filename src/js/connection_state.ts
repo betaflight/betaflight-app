@@ -151,6 +151,11 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
+    /** The app started the last connect attempt, not the user. */
+    get automaticAttempt(): boolean {
+        return this._automaticAttempt.value;
+    }
+
     /** Set the lifecycle phase. */
     setPhase(phase: Phase): void {
         this._state.value = phase;

@@ -672,7 +672,11 @@ function resetConnection() {
     useDevicesStore().setPickerDisabled(false);
 }
 
-function abortConnection(messageKey?: string) {
+/**
+ * @param messageKey - the failure message; by default it tells how far the attempt got
+ * @param report - show the failure dialog when the failure is user-facing
+ */
+function abortConnection(messageKey?: string, report = true) {
     removeTimeout("connecting"); // kill post-open connecting timer
     removeTimeout("connectAttempt"); // kill pre-open watchdog
 
@@ -706,7 +710,7 @@ function abortConnection(messageKey?: string) {
 
     // The log panel keeps every failure; only the dialog is withheld.
     gui_log(message);
-    if (reportFailure && !rebootRetry) {
+    if (report && reportFailure && !rebootRetry) {
         showConnectionFailedDialog(message);
     }
 
@@ -1025,12 +1029,17 @@ class RebootCycle {
 
     /**
      * Stops the cycle and closes the reboot window: reconnected, timed out, or nothing left to
-     * wait for. An attempt that still runs settles on its own path.
+     * wait for. An attempt of the cycle that still runs is ended.
      * @param retried - the loop retried the connect (Auto-Connect on, no flasher tab)
      */
     private end(retried: boolean) {
         const valid = useConnectionStore().connectionValid;
+        const endAttempt = !valid && this.attemptRuns();
         endRebootCycle();
+        // The window is over: end the attempt of the cycle. The window reports the failure once.
+        if (endAttempt) {
+            abortConnection(undefined, false);
+        }
         getConnectionState().concludeReboot(valid);
         if (!valid) {
             dropTabAfterReconnect();
@@ -1038,6 +1047,18 @@ class RebootCycle {
         }
         releaseKeptRebootLink();
         endSessionIfOver();
+    }
+
+    /**
+     * An attempt of this cycle is opening or in its handshake. During the window, only the cycle
+     * starts an automatic attempt: the session lease stops the auto-select listener. A connect
+     * that the user started is not of the cycle.
+     */
+    private attemptRuns(): boolean {
+        const state = getConnectionState();
+        const inFlight =
+            Boolean(useConnectionStore().connectingTo) || (state.linkOpen && state.state === ConnPhase.HANDSHAKING);
+        return inFlight && state.automaticAttempt;
     }
 }
 
@@ -1053,7 +1074,8 @@ function rebootDeviceBack(target: RebootTarget | null): boolean {
 
 /**
  * Reports a reboot window that ends without a reconnect. The loop kept the failures of its retries
- * quiet. The CLI and Presets tabs show no reboot dialog.
+ * quiet. The CLI and Presets tabs show no reboot dialog. The notice replaces a prompt of an
+ * attempt that the end of the window ended.
  * @param retried - the loop retried the connect (Auto-Connect on, no flasher tab)
  */
 function reportRebootFailure(retried: boolean) {
@@ -1062,8 +1084,8 @@ function reportRebootFailure(retried: boolean) {
     }
     const message = i18n.getMessage("rebootFlightControllerFailed");
     gui_log(message);
-    // An open dialog stays: the reboot dialog shows the result, and a handshake prompt waits for the user.
-    if (!useDialogStore().activeDialog) {
+    // The reboot dialog shows the result itself.
+    if (useDialogStore().activeDialog?.type !== "RebootDialog") {
         showConnectionFailedDialog(message);
     }
 }

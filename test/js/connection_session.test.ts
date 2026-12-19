@@ -1273,42 +1273,61 @@ describe("connection_session reboot target — recorded when the reboot starts",
             expect(failureDialogs()).toBe(1);
         });
 
-        // The window does not wait for a handshake. The handshake keeps the session lease and
-        // settles on its normal path, and that path does not close the notice.
-        it("ends the window at its deadline while a handshake runs, and reports once", () => {
+        // The cycle owns its retry. At the deadline it ends the retry, then reports the failure once.
+        it("ends the retry handshake at the deadline, and reports once", () => {
             rebootWithoutReconnect("presets", true);
             vi.advanceTimersByTime(10500);
-            expect(getConnectionState().linkOpen).toBe(true);
+
             expect(getConnectionState().isRebootWindowOpen).toBe(false);
-            expect(failureDialogs()).toBe(1);
-            expect(getConnectionManager().session).not.toBeNull();
-
-            // The stall watchdog of the late handshake: the loop stopped, so the normal path runs.
-            const stall = timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting").at(-1);
-            (stall![1] as () => void)();
-            mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.();
-            serialHandlers.disconnect({ detail: true });
-
             expect(getConnectionState().linkOpen).toBe(false);
+            expect(serial.disconnect).toHaveBeenCalled();
+            expect(timers.removeTimeout).toHaveBeenCalledWith("connecting");
             expect(getConnectionManager().session).toBeNull();
             expect(failureDialogs()).toBe(1);
+            expect(dialogStore.open).toHaveBeenCalledTimes(1);
             expect(dialogStore.activeDialog).toEqual({ type: "InformationDialog" });
+
+            // A late handshake reply cannot connect the session again.
+            serial.connect.mockClear();
+            vi.advanceTimersByTime(30000);
+            expect(serial.connect).not.toHaveBeenCalled();
+            expect(useConnectionStore().connectionValid).toBe(false);
+            expect(dialogStore.open).toHaveBeenCalledTimes(1);
         });
 
-        // The prompt cannot be dismissed: the end of the window must not replace it.
-        it("keeps the custom-defaults prompt of a handshake when the window ends", () => {
+        // The prompt belongs to the retry. The end of the window ends both and shows the notice.
+        it("ends a retry that waits at the custom-defaults prompt when the window ends", () => {
             rebootWithoutReconnect("presets", true);
             vi.advanceTimersByTime(5000);
             openCustomDefaultsPrompt();
-            dialogStore.close.mockClear();
 
             vi.advanceTimersByTime(30000);
 
             expect(getConnectionState().isRebootWindowOpen).toBe(false);
+            expect(getConnectionState().linkOpen).toBe(false);
+            expect(dialogStore.activeDialog).toEqual({ type: "InformationDialog" });
+            expect(failureDialogs()).toBe(1);
+        });
+
+        // A connect that the user started is not of the cycle: the end of the window does not end it.
+        it("does not end a handshake that the user started", () => {
+            useDevicesStore().autoConnect = true;
+            useNavigationStore().activeTab = "presets";
+            establishConnection();
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true });
+            serial.connect.mockImplementation(() => {});
+            vi.advanceTimersByTime(9000);
+            fireConnectAttemptWatchdog(); // the open of the last retry fails
+            connectDisconnect(); // the user connects to the rebooting device
+            serialHandlers.connect({ detail: true });
+            serial.disconnect.mockClear();
+
+            vi.advanceTimersByTime(2000);
+
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
             expect(getConnectionState().linkOpen).toBe(true);
-            expect(dialogStore.close).not.toHaveBeenCalled();
-            expect(dialogStore.activeDialog).toEqual({ type: "YesNoDialog" });
-            expect(failureDialogs()).toBe(0);
+            expect(serial.disconnect).not.toHaveBeenCalled();
         });
 
         // A link that sends bytes gets one more stall slice. A silent link is dropped for a retry.
@@ -2035,29 +2054,22 @@ describe("connection_session link ownership", () => {
         expect(getConnectionManager().session).toBe(session);
     });
 
-    // The window ends at its deadline. A retry that still opens keeps the lease, so a late open has
-    // an owner. The failure of the retry ends the lease.
-    it("keeps the session lease for a retry that opens when the window ends", () => {
+    // The window ends at its deadline. It cancels the open of its retry and ends the lease.
+    it("cancels a retry that opens when the window ends, and ends the session lease", () => {
         const connectionStore = useConnectionStore();
         useDevicesStore().autoConnect = true;
         connectionStore.connectionValid = true;
         establishConnection();
-        const session = getConnectionManager().session;
 
         reinitializeConnection();
         serialHandlers.disconnect({ detail: true });
+        serial.cancelPendingOpen.mockClear();
         vi.advanceTimersByTime(60000); // past the window, with a retry that does not open
 
-        expect(connectionStore.connectingTo).not.toBeNull();
+        expect(connectionStore.connectingTo).toBeNull();
+        expect(serial.cancelPendingOpen).toHaveBeenCalled();
         expect(getConnectionState().isRebootWindowOpen).toBe(false);
-        expect(getConnectionManager().session).toBe(session);
-
-        serial.connect.mockClear();
-        fireConnectAttemptWatchdog(); // the retry does not open in time
-        vi.advanceTimersByTime(5000);
-
         expect(getConnectionManager().held.value).toBe(false);
-        expect(serial.connect).not.toHaveBeenCalled();
     });
 
     it("keeps the session lease after a user disconnect until the teardown starts the close", () => {
