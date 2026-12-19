@@ -842,6 +842,20 @@ describe("connection_session removedDevice", () => {
         expect(mspHelperInstance.enableArming).toHaveBeenCalledTimes(1);
         mspHelperInstance.enableArming.mock.calls.at(-1)?.[0]?.();
     });
+
+    // A DFU device is never the session's device, also when a manual target equals its path.
+    it.each([
+        ["a DFU device with the path of the manual target", { path: "usb_1", protocolType: "usb" }],
+        ["no detail", undefined],
+        ["a detail without a path", {}],
+    ])("removing %s does NOT disconnect", (_name, detail) => {
+        connectionStore.connectedTo = { type: "manual", target: "usb_1" };
+
+        serialHandlers.removedDevice({ detail });
+
+        expect(mspHelperInstance.enableArming).not.toHaveBeenCalled();
+        serialHandlers.disconnect({ detail: true });
+    });
 });
 
 // The reboot rules read the target recorded when the reboot started, not the live selection: the

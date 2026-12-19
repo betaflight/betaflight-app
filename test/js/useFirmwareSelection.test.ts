@@ -130,35 +130,35 @@ describe("useFirmwareSelection.selectFirmware", () => {
         expect(deps.updateTargetQualification).not.toHaveBeenCalled();
     });
 
-    it.each([true, false])(
-        "keeps the result of the second A when a late first A ends (A, B, A, fails=%s)",
-        async (fails) => {
-            const { api, state, selection, deps, selectFirmware } = setup();
-            const firstA = deferred<TargetDetail>();
-            api.loadTarget
-                .mockReturnValueOnce(firstA.promise)
-                .mockResolvedValueOnce(detail({ release: "4.5.2", cloudBuild: false }))
-                .mockResolvedValueOnce(detail({ cloudBuild: false, configuration: ["board_name SECOND"] }));
-            vi.spyOn(console, "error").mockImplementation(() => {});
+    // The newer request ends first. A late success (B) and a late failure (first A) are both stale.
+    it("keeps the result of the second A when the earlier requests end after it (A, B, A)", async () => {
+        const { api, state, selection, deps, selectFirmware } = setup();
+        const firstA = deferred<TargetDetail>();
+        const b = deferred<TargetDetail>();
+        const secondA = deferred<TargetDetail>();
+        api.loadTarget
+            .mockReturnValueOnce(firstA.promise)
+            .mockReturnValueOnce(b.promise)
+            .mockReturnValueOnce(secondA.promise);
+        vi.spyOn(console, "error").mockImplementation(() => {});
 
-            const doneFirstA = selectFirmware("4.6.0");
-            selection.selectedFirmwareVersion = "4.5.2";
-            await selectFirmware("4.5.2");
-            selection.selectedFirmwareVersion = "4.6.0";
-            await selectFirmware("4.6.0");
+        const doneFirstA = selectFirmware("4.6.0");
+        selection.selectedFirmwareVersion = "4.5.2";
+        const doneB = selectFirmware("4.5.2");
+        selection.selectedFirmwareVersion = "4.6.0";
+        const doneSecondA = selectFirmware("4.6.0");
 
-            if (fails) {
-                firstA.reject(new Error("timeout"));
-            } else {
-                firstA.resolve(detail({ cloudBuild: false, configuration: ["board_name FIRST"] }));
-            }
-            await doneFirstA;
+        secondA.resolve(detail({ cloudBuild: false, configuration: ["board_name SECOND"] }));
+        await doneSecondA;
+        b.resolve(detail({ release: "4.5.2", cloudBuild: false, configuration: ["board_name B"] }));
+        await doneB;
+        firstA.reject(new Error("timeout"));
+        await doneFirstA;
 
-            expect(state.targetDetail?.configuration).toEqual(["board_name SECOND"]);
-            expect(deps.loadFailed).not.toHaveBeenCalled();
-            expect(deps.updateTargetQualification).not.toHaveBeenCalledWith(null);
-        },
-    );
+        expect(state.targetDetail?.configuration).toEqual(["board_name SECOND"]);
+        expect(deps.loadFailed).not.toHaveBeenCalled();
+        expect(deps.updateTargetQualification).not.toHaveBeenCalledWith(null);
+    });
 
     it("shows the error for a failed fetch of the selection", async () => {
         const { api, deps, selectFirmware } = setup();
