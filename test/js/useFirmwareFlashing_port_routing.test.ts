@@ -150,20 +150,17 @@ describe("useFirmwareFlashing port routing", () => {
             expect(dfuConnect).toHaveBeenCalledWith("usb_1", firmware, expect.anything());
         });
 
-        it("ends its lease and resets the flash state once when no DFU device is granted", async () => {
-            const resetFlashingState = vi.fn();
-
-            flash(null, resetFlashingState);
-            await settle();
-
-            expect(dfuConnect).not.toHaveBeenCalled();
-            expect(getConnectionManager().busy.value).toBe(false);
-            expect(resetFlashingState).toHaveBeenCalledTimes(1);
-        });
-
-        it("ends its lease and resets the flash state once when the DFU connect fails", async () => {
-            requestDevicePermission.mockResolvedValueOnce({ type: "usb", id: "usb_1" });
-            dfuConnect.mockRejectedValueOnce(new Error("open failed"));
+        it.each([
+            ["no DFU device is granted", () => {}],
+            [
+                "the DFU connect fails",
+                () => {
+                    requestDevicePermission.mockResolvedValueOnce({ type: "usb", id: "usb_1" });
+                    dfuConnect.mockRejectedValueOnce(new Error("open failed"));
+                },
+            ],
+        ])("ends its lease and resets the flash state once when %s", async (_name, setup) => {
+            setup();
             const resetFlashingState = vi.fn();
 
             flash(null, resetFlashingState);

@@ -21,7 +21,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The restore sends each backup line with the shared CLI send() and records the failures (#5889 task 20).
+// The restore sends each backup line with the shared CLI send() and records the failures.
 
 type CliCallback = (lines: string[], error?: Error | null) => void;
 

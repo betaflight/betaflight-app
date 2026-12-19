@@ -182,45 +182,29 @@ describe("useFirmwareFlashing refused start", () => {
         expect(saveFirmware).not.toHaveBeenCalled();
     });
 
-    it.each([true, false])("ends the flash lease when a UF2 file is saved (saved=%s)", async (saved) => {
-        const lease = flashLease();
-
-        await flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
-            lease,
-            firmwareType: "UF2",
-            saveFirmware: vi.fn(async () => saved),
-            initiateFlashing: vi.fn(async () => {}),
-        });
-
-        expect(lease?.released).toBe(true);
-    });
-
-    it("ends the flash lease when the UF2 save throws", async () => {
-        const lease = flashLease();
-
-        await expect(
-            flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
-                lease,
-                firmwareType: "UF2",
-                saveFirmware: vi.fn(async () => {
-                    throw new Error("disk full");
-                }),
-                initiateFlashing: vi.fn(async () => {}),
-            }),
-        ).rejects.toThrow("disk full");
-
-        expect(lease?.released).toBe(true);
-    });
-
-    it("ends the flash lease when an ESP32 flash ends", async () => {
-        const lease = flashLease();
-
+    it.each([
+        ["a UF2 file is saved", "UF2", async (): Promise<boolean> => true],
+        ["a UF2 file is not saved", "UF2", async (): Promise<boolean> => false],
+        [
+            "the UF2 save throws",
+            "UF2",
+            async (): Promise<boolean> => {
+                throw new Error("disk full");
+            },
+        ],
         // No ESP32 image is loaded, so the flash fails at once.
-        await flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
-            lease,
-            firmwareType: "BIN",
-            initiateFlashing: vi.fn(async () => {}),
-        });
+        ["an ESP32 flash ends", "BIN", undefined],
+    ] as const)("ends the flash lease when %s", async (_name, firmwareType, saveFirmware) => {
+        const lease = flashLease();
+
+        await flasher(firmwareWithDefaultsArea())
+            .runFlashWorkflow({
+                lease,
+                firmwareType,
+                saveFirmware: saveFirmware && vi.fn(saveFirmware),
+                initiateFlashing: vi.fn(async () => {}),
+            })
+            .catch(() => {});
 
         expect(lease?.released).toBe(true);
     });

@@ -30,8 +30,8 @@ import { getConnectionManager } from "../../../../src/stores/connectionInstances
 vi.mock("../../../../src/js/msp", () => ({ default: { disconnect_cleanup: vi.fn() } }));
 vi.mock("../../../../src/js/connection_session", () => ({ reinitializeConnection: vi.fn() }));
 
-// The font upload holds a child operation lease of the session lease (#5889 task 9, step 3), and
-// reboots the FC after the lease ends.
+// The font upload holds a child operation lease of the session lease, and reboots the FC after
+// the lease ends.
 describe("useOsdFontUpload", () => {
     let scope: EffectScope;
     let fontUpload: ReturnType<typeof useOsdFontUpload>;

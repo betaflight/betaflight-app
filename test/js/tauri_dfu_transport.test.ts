@@ -218,7 +218,7 @@ describe("TauriDfuTransport hotplug", () => {
         expect(added).toHaveBeenCalledTimes(1);
     });
 
-    it("reports no change when two devices share a path and only the enumeration order changes", async () => {
+    it("reports no change for a reorder of two devices that share a path, and a removal when one leaves", async () => {
         handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
         const transport = makeTransport();
         await transport._checkDeviceChanges();
@@ -228,17 +228,7 @@ describe("TauriDfuTransport hotplug", () => {
 
         handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
         await transport._checkDeviceChanges();
-
         expect(events).toEqual([]);
-    });
-
-    it("reports a removal when the device that shares a path with another leaves the bus", async () => {
-        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
-        const transport = makeTransport();
-        await transport._checkDeviceChanges();
-        const events: string[] = [];
-        transport.addEventListener("removedDevice", (e) => events.push(`removed ${(e as CustomEvent).detail.path}`));
-        transport.addEventListener("addedDevice", (e) => events.push(`added ${(e as CustomEvent).detail.path}`));
 
         handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" })];
         await transport._checkDeviceChanges();
@@ -274,25 +264,15 @@ describe("TauriDfuTransport hotplug", () => {
         expect(transport.currentDeviceName).toBeNull();
     });
 
-    // Two boards share a path. The map keeps one of them, and the order of the enumeration can
-    // change between polls. The open board is still attached, so its handle stays.
-    it("keeps the open device when two boards share a path and the enumeration order changes", async () => {
+    // Two boards share a path, and the order of the enumeration changes between polls. The open
+    // board is still attached, so its handle stays until it leaves the bus.
+    it("keeps the open device through a shared-path reorder, and forgets it when it leaves", async () => {
         handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
         const transport = await makeOpenTransport();
         await transport._checkDeviceChanges();
-
         handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
         await transport._checkDeviceChanges();
-
         expect(transport.currentDeviceName).toBe("001:12");
-    });
-
-    it("forgets the open device when it leaves the bus after a shared-path reorder", async () => {
-        handlers.dfu_list_devices = () => [stmDfu(), stmDfu({ deviceName: "001:13" })];
-        const transport = await makeOpenTransport();
-        await transport._checkDeviceChanges();
-        handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" }), stmDfu()];
-        await transport._checkDeviceChanges();
 
         handlers.dfu_list_devices = () => [stmDfu({ deviceName: "001:13" })];
         await transport._checkDeviceChanges();
@@ -361,8 +341,7 @@ describe("TauriDfuTransport device lifecycle", () => {
         expect(transport.currentDeviceName).toBe("001:12");
     });
 
-    // Regression guard: the old open() took the entry of a fresh getDevices() call, so it also
-    // used the new deviceName. This test makes sure that open(path) does not use the poll map.
+    // open(path) enumerates again, and does not use the poll map.
     it("opens the new deviceName when the poll map still holds the old one for the path", async () => {
         handlers.dfu_list_devices = () => [stmDfu()];
         const transport = makeTransport();

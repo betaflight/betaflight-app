@@ -162,24 +162,33 @@ describe("useFlightPlan", () => {
         });
 
         it("clears the waypoints through saveAndReconnect", async () => {
-            const { plan, sent, saveAndReconnect, guiLog } = await planWithCli();
+            const { plan, MSP, sent, saveAndReconnect, guiLog } = await planWithCli();
 
             await plan.clearOnFC();
 
             expect(sent).toEqual(["waypoint clear"]);
+            // A command to an FC that does not answer times out, and does not hold the CLI queue.
+            expect(MSP.send_cli_command).toHaveBeenCalledWith(
+                "waypoint clear",
+                expect.any(Function),
+                expect.objectContaining({ timeoutMs: expect.any(Number) }),
+            );
             expect(saveAndReconnect).toHaveBeenCalledTimes(1);
             expect(guiLog).toHaveBeenCalledWith("flightPlanClearedFC");
         });
 
-        it("reports a failed save", async () => {
-            const { plan, saveAndReconnect, guiLog } = await planWithCli();
+        // A failed save does not change the FC RAM again: no `exit` follows it.
+        it("reports a failed save, and does not leave the CLI after it", async () => {
+            const { plan, saveAndReconnect, exitAndReconnect, guiLog } = await planWithCli();
             saveAndReconnect.mockResolvedValueOnce({ ok: false, error: new Error("Timed out") });
             vi.spyOn(console, "error").mockImplementation(() => {});
+            plan.addWaypoint({ type: "flyover" });
 
             await plan.saveToFC();
 
             expect(guiLog).toHaveBeenCalledWith("flightPlanFCSaveError");
             expect(guiLog).not.toHaveBeenCalledWith("flightPlanSavedToFC");
+            expect(exitAndReconnect).not.toHaveBeenCalled();
         });
 
         // The FC refuses a waypoint (for example, an index that is not valid). It must not be
@@ -233,31 +242,6 @@ describe("useFlightPlan", () => {
             expect(exitAndReconnect).not.toHaveBeenCalled();
             expect(saveAndReconnect).not.toHaveBeenCalled();
             expect(guiLog).toHaveBeenCalledWith("flightPlanFCSaveError");
-        });
-
-        // A failed save does not change the FC RAM again: no `exit` follows it.
-        it("does not leave the CLI after a failed save", async () => {
-            const { plan, saveAndReconnect, exitAndReconnect } = await planWithCli();
-            saveAndReconnect.mockResolvedValueOnce({ ok: false, error: new Error("Timed out") });
-            vi.spyOn(console, "error").mockImplementation(() => {});
-            plan.addWaypoint({ type: "flyover" });
-
-            await plan.saveToFC();
-
-            expect(exitAndReconnect).not.toHaveBeenCalled();
-        });
-
-        // The FC does not answer. The command must time out, and not hold the CLI queue.
-        it("sends each CLI command with a timeout", async () => {
-            const { plan, MSP } = await planWithCli();
-
-            await plan.clearOnFC();
-
-            expect(MSP.send_cli_command).toHaveBeenCalledWith(
-                "waypoint clear",
-                expect.any(Function),
-                expect.objectContaining({ timeoutMs: expect.any(Number) }),
-            );
         });
     });
 });

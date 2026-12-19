@@ -103,7 +103,7 @@ describe("TauriTcp.getDevices — bridges found over mDNS", () => {
         ]);
     });
 
-    // Regression guard: the diff copies the old paths before the browse replaces the map.
+    // The diff copies the old paths before the browse replaces the map.
     it("emits one addedDevice and one removedDevice when a bridge changes between two polls", async () => {
         invoke.mockResolvedValueOnce([bridge]);
         tcp = new TauriTcp();

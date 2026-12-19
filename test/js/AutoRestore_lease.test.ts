@@ -21,7 +21,7 @@
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-// The restore opens and closes the link through the lease that the flasher tab gives it (#5889 task 9).
+// The restore opens and closes the link through the lease that the flasher tab gives it.
 
 vi.mock("../../src/js/serial", async () => {
     const serial = {
@@ -67,24 +67,16 @@ describe("AutoRestore — the link of the restore lease", () => {
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     });
 
-    it("does not open the link when its lease has ended", async () => {
+    it("neither opens nor closes the link when its lease has ended and another owner holds it", async () => {
         const lease = getConnectionManager().acquireOperation("backup_restore")!;
         lease.release();
+        getConnectionManager().acquireOperation("firmware_flasher");
         const callback = vi.fn();
 
         await AutoRestore.execute(lease, ["defaults nosave"], callback);
 
         expect(serial.connect).not.toHaveBeenCalled();
-        expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
-    });
-
-    it("does not close the link of the owner that holds it after the restore lease ended", async () => {
-        const lease = getConnectionManager().acquireOperation("backup_restore")!;
-        lease.release();
-        getConnectionManager().acquireOperation("firmware_flasher");
-
-        await AutoRestore.execute(lease, ["defaults nosave"], vi.fn());
-
         expect(serial.disconnect).not.toHaveBeenCalled();
+        expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     });
 });

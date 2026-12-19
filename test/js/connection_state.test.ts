@@ -171,7 +171,7 @@ describe("reboot / reconnect window", () => {
     });
 });
 
-// FLASHING is not stored: the state shows it while the flash lease is held (#5889 task 21).
+// FLASHING is not stored: the state shows it while the flash lease is held.
 describe("flashing", () => {
     it("is FLASHING while a flash lease is held, and shows the stored phase after the release", () => {
         const manager = new ConnectionManager();

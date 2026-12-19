@@ -46,11 +46,10 @@ function fcButtons(connectionValid: boolean) {
 // A CLI save sets connectionValid false while the FC reboots. The tab must send no CLI command
 // then: a second save could end the reconnect of the first one.
 describe("PresetsTab", () => {
-    it("disables the buttons that send CLI commands while the connection is not valid", () => {
-        expect(fcButtons(false)).toEqual([true, true, true]);
-    });
-
-    it("enables them when the connection is valid", () => {
-        expect(fcButtons(true)).toEqual([false, false, false]);
-    });
+    it.each([false, true])(
+        "disables the buttons that send CLI commands unless the connection is valid (%s)",
+        (valid) => {
+            expect(fcButtons(valid)).toEqual([!valid, !valid, !valid]);
+        },
+    );
 });

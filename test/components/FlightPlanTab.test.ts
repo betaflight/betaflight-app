@@ -69,14 +69,10 @@ describe("FlightPlanTab load prompt", () => {
         expect(loadPrompt()).toBe("true");
     });
 
-    it("shows at once when no global dialog is open", async () => {
-        const { loadPrompt } = await mountWithGlobalDialog(false);
-        expect(loadPrompt()).toBe("true");
-    });
-
     // A global dialog that opens later hides the prompt. The prompt stays pending and shows again.
-    it("hides while a later global dialog is open, and shows again when it closes", async () => {
+    it("shows at once with no global dialog, hides while a later one is open, and shows again", async () => {
         const { dialogStore, loadPrompt } = await mountWithGlobalDialog(false);
+        expect(loadPrompt()).toBe("true");
 
         dialogStore.open("WaitDialog");
         await nextTick();

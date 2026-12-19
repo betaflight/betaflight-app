@@ -23,7 +23,7 @@ import { describe, it, expect } from "vitest";
 import { ESLint } from "eslint";
 
 // Lints through the project's own eslint.config.js, so this also covers how the rules are wired up.
-// All permission requests of the app go through Discovery (#5889 task 24).
+// All permission requests of the app go through Discovery.
 const eslint = new ESLint({ cwd: process.cwd() });
 
 async function ruleIds(source: string): Promise<(string | null)[]> {
@@ -54,7 +54,7 @@ describe("permission requests outside Discovery", () => {
         expect(ids).not.toContain("no-restricted-properties");
     });
 
-    // Regression guard: the serial rule shares the block of the lease rules (#5889 task 9).
+    // The serial rule shares the block of the lease rules.
     it("still reports a link call past the lease", async () => {
         const ids = await ruleIds('import { serial } from "../js/serial";\nvoid serial.disconnect();\n');
         expect(ids).toContain("no-restricted-properties");

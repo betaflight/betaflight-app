@@ -146,32 +146,19 @@ describe("MSP", () => {
             }
         });
 
-        it("hands the protocol both the received and the computed checksum", () => {
+        it("hands the protocol both checksums, and counts a CRC error when it declines the bypass", () => {
             const savedProtocol = serial._protocol;
             const shouldBypassCrc = vi.fn<SerialProtocol["shouldBypassCrc"]>(() => false);
-            try {
-                serial._protocol = stubTransport(shouldBypassCrc);
-                primeMessage();
-
-                MSP._dispatch_message(0xff);
-
-                expect(shouldBypassCrc).toHaveBeenCalledWith(0xff, 0x12);
-            } finally {
-                serial._protocol = savedProtocol;
-            }
-        });
-
-        it("counts a CRC error when the transport declines the bypass", () => {
-            const savedProtocol = serial._protocol;
             let seenCrcError: boolean | null = null;
             const listener = (frame: MspFrame) => (seenCrcError = frame.crcError);
             try {
-                serial._protocol = stubTransport(() => false);
+                serial._protocol = stubTransport(shouldBypassCrc);
                 MSP.listen(listener);
                 primeMessage();
 
                 MSP._dispatch_message(0xff);
 
+                expect(shouldBypassCrc).toHaveBeenCalledWith(0xff, 0x12);
                 expect(seenCrcError).toBe(true);
                 expect(MSP.dataView.byteLength).toBe(0);
                 expect(MSP.packet_error).toBe(1);

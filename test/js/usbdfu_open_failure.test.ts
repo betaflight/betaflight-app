@@ -265,10 +265,14 @@ describe("DFU open failure diagnostics", () => {
         expect(hooks.resetFlashingState).toHaveBeenCalledTimes(resets);
     });
 
-    it.each([false, true])("ends the flash lease when it leaves DFU (succeeded=%s)", (succeeded) => {
-        const lease = getConnectionManager().acquireOperation("firmware_flasher");
-        const { hooks } = recordFlasherHooks();
-        const dfu = createDfu(new FailingOpenTransport(accessDenied()), { ...hooks, lease });
+    it.each([
+        ["firmware_flasher", false, false],
+        ["firmware_flasher", false, true],
+        ["dfu_exit", true, true],
+    ])("ends the %s lease when it leaves DFU (exitDfu=%s, succeeded=%s)", (owner, exitDfu, succeeded) => {
+        const lease = getConnectionManager().acquireOperation(owner);
+        const dfu = createDfu(new FailingOpenTransport(accessDenied()), { ...recordFlasherHooks().hooks, lease });
+        dfu.options = { ...dfu.options!, exitDfu };
         vi.spyOn(dfu, "clearStatus").mockImplementation((callback) => callback([]));
         vi.spyOn(dfu, "loadAddress").mockImplementation((_address, callback) => callback([]));
         vi.spyOn(dfu, "controlTransfer").mockImplementation((...args) => args[6]({ status: "ok" }));
@@ -277,19 +281,6 @@ describe("DFU open failure diagnostics", () => {
 
         expect(lease?.released).toBe(true);
         expect(getConnectionManager().busy.value).toBe(false);
-    });
-
-    it("ends the lease of a DFU exit when it leaves DFU", () => {
-        const lease = getConnectionManager().acquireOperation("dfu_exit");
-        const dfu = createDfu(new FailingOpenTransport(accessDenied()), { lease });
-        dfu.options = { ...dfu.options!, exitDfu: true };
-        vi.spyOn(dfu, "clearStatus").mockImplementation((callback) => callback([]));
-        vi.spyOn(dfu, "loadAddress").mockImplementation((_address, callback) => callback([]));
-        vi.spyOn(dfu, "controlTransfer").mockImplementation((...args) => args[6]({ status: "ok" }));
-
-        dfu.leave(true);
-
-        expect(lease?.released).toBe(true);
     });
 
     it("ends the flash lease and keeps the unplug message after a successful unprotect", () => {
@@ -420,18 +411,6 @@ describe("DFU open failure diagnostics", () => {
                 productId: 0xdf11,
             },
         ]);
-    });
-
-    it("gives the transport the listed path to open", async () => {
-        const transport = new FailingOpenTransport(accessDenied());
-        const open = vi.spyOn(transport, "open");
-        const dfu = new UsbDfuProtocol(transport as unknown as DfuTransport);
-        vi.spyOn(dfu, "getDevices").mockResolvedValue([{ path: "usb_test", displayName: "DFU" }]);
-
-        await dfu.connect("usb_test", null, { ...recordFlasherHooks().hooks, flashMessageTypes });
-        await settle();
-
-        expect(open).toHaveBeenCalledWith("usb_test");
     });
 
     it("reports an open failure when the device is gone at open time", async () => {

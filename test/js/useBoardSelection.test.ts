@@ -160,7 +160,7 @@ describe("requireTargetReleases", () => {
 const RELEASE_A: FirmwareRelease = { release: "4.4.0", label: "4.4.0", type: "Stable" };
 const RELEASE_B: FirmwareRelease = { release: "4.5.0", label: "4.5.0", type: "Stable" };
 
-describe("useBoardSelection.loadReleases", () => {
+describe("useBoardSelection releases of a board selection that changes", () => {
     let scope: EffectScope;
     let params: BoardSelectionParams;
     let boardSelection: ReturnType<typeof useBoardSelection>;
@@ -204,26 +204,6 @@ describe("useBoardSelection.loadReleases", () => {
         await loadA;
 
         expect(params.populateReleases).not.toHaveBeenCalled();
-    });
-});
-
-describe("useBoardSelection.onBoardChange", () => {
-    let scope: EffectScope;
-    let params: BoardSelectionParams;
-    let boardSelection: ReturnType<typeof useBoardSelection>;
-
-    beforeEach(() => {
-        setActivePinia(createPinia());
-        params = makeParams();
-        scope = effectScope();
-        scope.run(() => {
-            boardSelection = useBoardSelection(params);
-        });
-    });
-
-    afterEach(() => {
-        scope.stop();
-        vi.restoreAllMocks();
     });
 
     it("gives the support URL of the board that is still selected", async () => {
