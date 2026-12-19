@@ -5,9 +5,7 @@ vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) 
 vi.mock("../../src/js/msp", () => ({ default: { send_cli_command: vi.fn() } }));
 // Keep the import graph light: useMspCliSession imports the connection session.
 vi.mock("../../src/js/connection_session", () => ({
-    prepareRebootReconnect: vi.fn(),
-    scheduleRebootReconnect: vi.fn(),
-    cancelRebootReconnect: vi.fn(),
+    prepareRebootReconnect: vi.fn(() => ({ schedule: vi.fn(), cancel: vi.fn() })),
 }));
 // The real send() and findCliError() run on the mocked MSP, so a reply with ###ERROR is checked.
 vi.mock("../../src/composables/useMspCliSession", async (importOriginal) => ({

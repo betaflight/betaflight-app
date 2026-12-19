@@ -55,7 +55,7 @@ import { useConnectionStore } from "../stores/connection";
 import { DEFAULT_BAUDS, useDevicesStore } from "../stores/devices";
 import { useDialogStore } from "../stores/dialog";
 import { tabSwitchCleanup } from "./tab_adapters";
-import { addTimeout, hasTimeout, killAllIntervals, killAllTimeouts, removeTimeout } from "./timers";
+import { addTimeout, killAllIntervals, killAllTimeouts, removeTimeout } from "./timers";
 import { useNavigationStore } from "../stores/navigation";
 import {
     clearConnectionTimestamp,
@@ -71,21 +71,8 @@ import { getConnectionManager, getConnectionState } from "../stores/connectionIn
 
 const logHead = "[CONNECTION-SESSION]";
 
-// Set when MSP.onTimeout initiates teardown, so onClosed() raises the notice after the close
-// settles rather than having it clobbered by onClosed's own dialog dismissal.
-let connectionTimeoutPending = false;
-// Set when the reboot window ends with a failure and the end started a close that onClosed
-// receives later. onClosed then shows the failure notice after its dialog dismissal, as for
-// connectionTimeoutPending. A new connect clears it, so it cannot show on a later close.
-let rebootFailurePending = false;
-// Set when the stall watchdog of a reboot retry started a close that onClosed receives later.
-// The next tick can end the window before that close arrives: endRebootReconnect then lets
-// onClosed show the failure notice. Cleared by onClosed, resetConnection and a new connect.
-let stallClosePending = false;
-// Handle for the reboot flush-timeout / reconnect-retry chain (rebootReconnect).
-// Tracked so an intentional disconnect during the reboot window can cancel it — otherwise the
-// retry would resurrect a connection the user just cancelled.
-let rebootReconnectTimerId: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | false = false;
+// The reboot cycle that owns the open reboot window, or null. Only this cycle acts.
+let currentCycle: RebootCycle | null = null;
 
 const isConnected = () => getConnectionState().linkOpen;
 
@@ -141,31 +128,10 @@ function endSessionIfOver() {
     sessionLease = null;
 }
 
-/**
- * Closes the link of the session through its lease.
- * @returns true when a close started, false when no session lease is held
- */
-function closeSessionLink(): boolean {
-    if (!sessionLease) {
-        console.warn(`${logHead} Close skipped: no session lease, so the session did not open the link`);
-        return false;
-    }
-    void sessionLease.disconnect();
-    return true;
+/** Closes the link of the session through its lease. */
+function closeSessionLink() {
+    void sessionLease?.disconnect();
 }
-
-// Bytes arrived on the link since the current handshake began (reset when the link opens,
-// set through the noteTraffic hook). The reboot stall watchdog uses it as its progress
-// signal: a link that produced ANY traffic in the last stall slice is alive and just
-// slow — only a silent (deaf) link is dropped for the next retry.
-let rebootHandshakeSawTraffic = false;
-
-// The handshake stopped its timeout to wait for the user (the custom-defaults prompt). Reset
-// when the link opens.
-let handshakePaused = false;
-// The time when the handshake timeout started again after a stop, or 0. The reboot window
-// measures its grace from the later of its deadline and this time.
-let handshakeResumedAt = 0;
 
 /**
  * Whether a target's transport never re-enumerates after an FC reboot (BLE, manual/TCP).
@@ -217,23 +183,11 @@ function openRebootWindow(target: RebootTarget = snapshotRebootTarget()) {
 /** What the handshake asks of the session (serial_backend.ts). */
 const sessionHooks: SessionHooks = {
     abort: (messageKey) => abortConnection(messageKey),
-    startHandshakeTimeout: () => {
-        if (handshakePaused) {
-            handshakePaused = false;
-            handshakeResumedAt = Date.now();
-        }
-        setConnectionTimeout();
-    },
-    stopHandshakeTimeout: () => {
-        removeTimeout("connecting");
-        handshakePaused = true;
-    },
+    startHandshakeTimeout: () => setConnectionTimeout(),
+    stopHandshakeTimeout: () => removeTimeout("connecting"),
     disconnect: () => connectDisconnect(),
     onLinkTimeout: () => handleConnectionTimeout(),
     dropTabAfterReconnect: () => dropTabAfterReconnect(),
-    noteTraffic: () => {
-        rebootHandshakeSawTraffic = true;
-    },
 };
 
 function connectHandler(event: Event) {
@@ -243,10 +197,6 @@ function connectHandler(event: Event) {
     if (detail) {
         removeTimeout("connectAttempt"); // the link opened: the pre-open watchdog is not needed
         getConnectionState().setLinkOpen(true);
-        // Fresh handshake, fresh progress signal for the stall watchdog.
-        rebootHandshakeSawTraffic = false;
-        handshakePaused = false;
-        handshakeResumedAt = 0;
     }
     onOpen(detail, sessionHooks);
 }
@@ -363,7 +313,7 @@ export function initializeConnectionSession() {
     window.addEventListener("pagehide", () => {
         console.log(`${logHead} Page unloading — shutting down connection state and force-closing transport`);
         getConnectionState().shutdown();
-        stopRebootReconnect();
+        endRebootCycle();
         closeRebootDialog();
         getConnectionManager().forceClose();
     });
@@ -393,14 +343,12 @@ function rebootReconnectAllowed() {
     return useDevicesStore().autoConnect && !flasherOwnsPort();
 }
 
-function stopRebootReconnect() {
-    if (rebootReconnectTimerId !== false) {
-        // The id may be a timeout (flush phase) or an interval (retry phase); clear both — they
-        // share an id space and clearing the wrong kind is harmless.
-        clearTimeout(rebootReconnectTimerId);
-        clearInterval(rebootReconnectTimerId);
-        rebootReconnectTimerId = false;
-    }
+/**
+ * The reboot loop retries the connect now: a cycle runs, Auto-Connect is on and the flasher tab
+ * does not own the port.
+ */
+function rebootLoopRuns(): boolean {
+    return Boolean(currentCycle?.running) && rebootReconnectAllowed();
 }
 
 // Dismiss the reboot progress modal. Called when a user disconnect cancels the reboot — the
@@ -417,17 +365,7 @@ function prepareDisconnect() {
     // (handled by onClosed) does not run the unexpected-disconnect teardown on top of
     // finishClose(). Covers both the Disconnect button and the removedDevice route.
     getConnectionState().markIntentionalDisconnect();
-
-    // Cancel any in-flight reboot reconnect so a user-initiated disconnect during the reboot
-    // window is not undone by a retry. (The reboot retry itself reconnects via beginConnect,
-    // which does not pass through here, so the loop is unaffected.)
-    stopRebootReconnect();
-
-    // NOTE: the reconnect window is NOT ended here. prepareDisconnect() is shared by the
-    // user-disconnect path (beginDisconnect → concludeReboot(false) settles to IDLE) and the
-    // mid-reboot disconnectForReboot() path (which must KEEP the REBOOTING/RECONNECTING phase so
-    // the reconnect can continue). So the reconnect window is owned by those callers, not here.
-
+    // The reboot cycle is not ended here: the flush of the cycle also uses this function.
     killAllTimeouts();
     killAllIntervals();
     tabSwitchCleanup(() => (useNavigationStore().tabSwitchInProgress = false));
@@ -436,17 +374,8 @@ function prepareDisconnect() {
 function beginDisconnect() {
     console.log(`${logHead} Intentional disconnect (user action / removed device / failed handshake)`);
     prepareDisconnect();
-
-    // A user-initiated disconnect during the reboot window must also dismiss the reboot modal —
-    // prepareDisconnect() only stops the reconnect timers. (disconnectForReboot does NOT close it:
-    // the modal must stay up while the reboot's own reconnect runs.)
-    closeRebootDialog();
-
-    // A user disconnect aborts any in-flight reboot in the connection state read-model.
-    // (disconnectForReboot is mid-reboot and deliberately does NOT conclude.) The tab a save was
-    // reopening goes with it, so a later, unrelated connect does not jump to it.
-    getConnectionState().concludeReboot(false);
-    dropTabAfterReconnect();
+    // A user disconnect ends a reboot window, and no reconnect starts.
+    abandonReboot();
 
     // A cancelled request also calls back: the disconnect finishes after every end of the request,
     // and the close sees the intentional mark, so it does not tear down the UI again.
@@ -471,10 +400,8 @@ function resetAppConnectionState() {
     getConnectionState().setLinkOpen(false);
 }
 
-// End-of-window cleanup for a kept BLE link: if the reboot window closes without a live
-// handshake, the kept GATT transport must not linger open behind a UI that says
-// "disconnected". Drop it for real; a link that made it back to connected (or is
-// mid-handshake, owned by its stall watchdog) is left alone.
+// Close a BLE link kept through the reboot when the window ends without a handshake on it. A
+// connected link, or a link in its handshake, stays.
 function releaseKeptRebootLink() {
     const connectionStore = useConnectionStore();
     if (!rebootLinkKept) {
@@ -490,6 +417,15 @@ function releaseKeptRebootLink() {
         getConnectionState().markIntentionalDisconnect();
         closeSessionLink();
     }
+}
+
+/** Ends a reboot window without a reconnect: a user action or a dead link replaces the reboot. */
+function abandonReboot() {
+    endRebootCycle();
+    releaseKeptRebootLink();
+    closeRebootDialog();
+    getConnectionState().concludeReboot(false);
+    dropTabAfterReconnect();
 }
 
 // BLE variant of disconnectForReboot: keep the GATT session OPEN through the reboot, reset
@@ -540,9 +476,6 @@ function canStartConnectionAction(address: ResolvedAddress | null): address is C
  */
 function beginConnect(address: ConnectableAddress, automatic: boolean) {
     const connectionStore = useConnectionStore();
-    // The failure notice of an earlier reboot window is not about this connect.
-    rebootFailurePending = false;
-    stallClosePending = false;
     // The user connects to another device while a reboot waits for its own device: the user
     // ends the reboot, as a user disconnect does. Else the reboot cycle acts on the new link (at
     // the flush it drops or resets the link that it takes for the rebooted one), and the new
@@ -551,11 +484,7 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // old one. Its close mark is consumed below.
     const state = getConnectionState();
     if (!automatic && state.isRebootWindowOpen && !sameAddress(address, state.rebootTarget?.address ?? null)) {
-        stopRebootReconnect();
-        releaseKeptRebootLink();
-        closeRebootDialog();
-        state.concludeReboot(false);
-        dropTabAfterReconnect();
+        abandonReboot();
     }
 
     // Finish the teardown of the old link first, as if its close had already ended. The mark
@@ -642,27 +571,23 @@ export function connectDisconnect({ automatic = false } = {}) {
     registerCliHotkey();
 }
 
-/**
- * Closes the link and tears down the UI of the connection.
- * @returns true when the close of a real link started: its "disconnect" event reaches onClosed later
- */
-function finishClose(): boolean {
+/** Closes the link and tears down the UI of the connection. */
+function finishClose() {
     const connectionStore = useConnectionStore();
     const wasConnected = connectionStore.connectionValid;
 
-    let closePending = closeSessionLink();
+    closeSessionLink();
 
     if (connectionStore.virtualMode) {
         onClosed(true);
-        closePending = false;
     }
 
     // unlock the device picker
     useDevicesStore().setPickerDisabled(false);
 
     if (wasConnected) {
-        // close cliPanel if left open; dismiss Pinia dialogs (e.g. InteractiveDialog, or
-        // InformationDialog from showVersionMismatchAndCli) so disconnect does not leave a modal open
+        // Close a modal of the session (for example the version-mismatch notice), so that a
+        // disconnect does not leave it open.
         const dialogStore = useDialogStore();
         const activeType = dialogStore.activeDialog?.type;
         if (activeType === "InteractiveDialog" || activeType === "InformationDialog") {
@@ -674,8 +599,6 @@ function finishClose(): boolean {
 
     getConnectionState().setLinkOpen(false);
     endSessionIfOver();
-
-    return closePending;
 }
 
 // Complete the teardown for an UNEXPECTED disconnect (cable unplug / FC reboot / BLE drop).
@@ -692,55 +615,19 @@ function finishUnexpectedDisconnect() {
     // against a still-"connected" state.
     getConnectionState().setLinkOpen(false);
 
-    teardownSessionUi();
-}
-
-// Drop a connection whose MSP handshake stalled during the reboot retry loop, without
-// ending the loop: the FC is still booting, so close the dead link and let the next tick
-// try again. Not disconnectForReboot() — its prepareDisconnect() would stopRebootReconnect().
-// Returns true when it started a close that onClosed receives later (not for a kept BLE link).
-function dropStalledRebootConnection(): boolean {
-    // onOpen advanced the phase to HANDSHAKING; re-assert the reconnect phase so
-    // notifyClosed() leaves the window open and selectActivePort() keeps aiming at the
-    // rebooting device instead of falling back mid-retry.
-    getConnectionState().reconnectStarted();
-
-    // On a kept BLE link, keep riding the known-good session (app-level reset only) and
-    // let the next tick re-handshake — dropping it would force the deaf-session reconnect
-    // the kept link exists to avoid. Not prepareDisconnect(): its stopRebootReconnect
-    // would kill the live retry interval.
-    if (rebootLinkKept && serial.connected) {
-        resetAppConnectionState();
-        return false;
+    // Close a modal of the lost link. The reboot dialog stays: it closes itself when the window ends.
+    const dialogStore = useDialogStore();
+    if (dialogStore.activeDialog?.type !== "RebootDialog") {
+        dialogStore.close();
     }
 
-    getConnectionState().markIntentionalDisconnect();
-    return finishClose();
-}
-
-/**
- * The reboot window ran past its deadline plus one stall slice. A handshake that progresses at the
- * deadline can complete in that grace time. A handshake that started its timeout again after a
- * stop (the custom-defaults prompt) gets one stall slice from that time. After the grace, the
- * window does not wait for the handshake.
- */
-function rebootGraceSpent(): boolean {
-    return (
-        getConnectionState().rebootWindowOverrun(REBOOT_HANDSHAKE_STALL_MS) &&
-        Date.now() - handshakeResumedAt > REBOOT_HANDSHAKE_STALL_MS
-    );
+    teardownSessionUi();
 }
 
 function setConnectionTimeout() {
     const connectionStore = useConnectionStore();
-    // A reboot-driven reconnect stalls fast and retries: the loop is alive, so a link
-    // that opened but never answers MSP belongs to a still-booting FC. The normal 10s
-    // wait would eat the remaining reboot window (the loop skips ticks while a
-    // connection is open) and its FAILED/connectDisconnect path would end the window.
-    // With Auto-Connect off or in the flasher tab the loop does not retry: use the normal path.
-    const duringRebootLoop = rebootReconnectTimerId !== false && rebootReconnectAllowed();
-
-    // disconnect after the timeout with error if we don't get IDENT data
+    // During the reboot loop, a link that does not answer belongs to a still-booting FC. A short
+    // timeout drops it, so that the loop can try again in the window.
     addTimeout(
         "connecting",
         function () {
@@ -748,24 +635,16 @@ function setConnectionTimeout() {
                 return;
             }
 
-            // Re-check the loop live: it may have ended (or been cancelled) while we
-            // stalled, in which case the normal failure path below owns the teardown.
-            if (rebootReconnectTimerId !== false && rebootReconnectAllowed()) {
-                // Progress-based deadline: bytes in the last stall slice mean the FC is
-                // answering, just slowly (BLE bridges chunk MSP into small GATT frames) —
-                // grant another slice rather than restart the handshake. Only a silent
-                // link is dropped. The reboot window waits for this handshake for one more
-                // stall slice after its deadline. After that, no slice is granted: a link that
-                // sends bytes but never completes the handshake must not hold the window open.
-                if (rebootHandshakeSawTraffic && !rebootGraceSpent()) {
-                    rebootHandshakeSawTraffic = false;
+            // Read again: the loop can stop during the wait. Then the normal failure path runs.
+            if (rebootLoopRuns()) {
+                // Bytes in the last stall slice: the FC answers slowly (BLE chunks MSP). Wait one more slice.
+                const lastReceived = MSP.last_received_timestamp;
+                if (lastReceived !== null && Date.now() - lastReceived < REBOOT_HANDSHAKE_STALL_MS) {
                     setConnectionTimeout();
                     return;
                 }
-                console.log(`${logHead} Handshake stalled during reboot reconnect — dropping link to retry`);
-                if (dropStalledRebootConnection()) {
-                    stallClosePending = true;
-                }
+                console.log(`${logHead} Handshake stalled during reboot reconnect, dropping link to retry`);
+                abortConnection("noConfigurationReceived");
                 return;
             }
 
@@ -777,12 +656,11 @@ function setConnectionTimeout() {
             getConnectionState().setPhase(ConnPhase.FAILED);
             connectDisconnect();
         },
-        duringRebootLoop ? REBOOT_HANDSHAKE_STALL_MS : 10000,
+        rebootLoopRuns() ? REBOOT_HANDSHAKE_STALL_MS : 10000,
     );
 }
 
 function resetConnection() {
-    stallClosePending = false;
     // Remove them whatever the selection is now: after an unplug the selection can fall back to
     // virtual before this runs. A virtual connect does not add them.
     serial.removeEventListener("connect", connectHandler);
@@ -798,13 +676,11 @@ function abortConnection(messageKey?: string) {
     removeTimeout("connecting"); // kill post-open connecting timer
     removeTimeout("connectAttempt"); // kill pre-open watchdog
 
+    const state = getConnectionState();
     // Read before the phase changes below, which ends the attempt it describes.
-    const reportFailure = getConnectionState().failureIsUserFacing;
-    // A retry of the reboot reconnect loop failed (its open, or its handshake). The loop tries
-    // again on its next tick, and the reboot window ends the wait. With Auto-Connect off or in the
-    // flasher tab the loop does not retry, so the failure is reported as usual.
-    const rebootRetry =
-        rebootReconnectTimerId !== false && getConnectionState().isRebootWindowOpen && rebootReconnectAllowed();
+    const reportFailure = state.failureIsUserFacing;
+    // The reboot loop tries again on its next tick, and the end of the window reports a failure.
+    const rebootRetry = rebootLoopRuns();
 
     // Default message reflects how far the attempt got: a port that already opened but failed
     // the handshake (e.g. invalid API version) did not "fail to open". A manual/TCP/WebSocket
@@ -817,25 +693,18 @@ function abortConnection(messageKey?: string) {
         messageKey ?? (connectionStore.connectedTo || isManualTarget ? "connectionFailed" : "serialPortOpenFail");
     const message = i18n.getMessage(effectiveKey);
 
+    // A retry keeps the reconnect phase: with FAILED, selectActivePort() moves the selection off
+    // the rebooting device. FAILED stays until the next attempt.
     if (rebootRetry) {
-        // Keep the reconnect phase, as for a stalled handshake (dropStalledRebootConnection).
-        // FAILED is not a reconnecting phase: selectActivePort() would then move the selection
-        // off the rebooting device before the next tick.
-        getConnectionState().reconnectStarted();
+        state.reconnectStarted();
     } else {
-        // A failed handshake (invalid/garbage API version) is a HANDSHAKING -> FAILED edge.
-        // onClosed does not run for this attempt (resetConnection removes its listener), so the
-        // phase stays FAILED until the next attempt moves it to CONNECTING. FAILED is not a
-        // reconnecting phase, so selectActivePort() resumes its normal fallback rather than
-        // staying aimed at a dead target.
-        getConnectionState().setPhase(ConnPhase.FAILED);
+        state.setPhase(ConnPhase.FAILED);
     }
 
     connectionStore.connectedTo = null;
     connectionStore.connectingTo = null;
 
-    // The log panel keeps every failure; only the dialog is withheld. The loop retries a
-    // failed reboot retry, and the reboot dialog reports a window that ends without a reconnect.
+    // The log panel keeps every failure; only the dialog is withheld.
     gui_log(message);
     if (reportFailure && !rebootRetry) {
         showConnectionFailedDialog(message);
@@ -846,30 +715,17 @@ function abortConnection(messageKey?: string) {
     // otherwise the port opens later with nobody listening, and stays held.
     sessionLease?.cancelPendingOpen();
 
-    // On a BLE link kept through the reboot, keep riding the session and let the next tick
-    // handshake again, as for a stalled handshake: a new session can be deaf (Linux/BlueZ).
-    if (rebootRetry && rebootLinkKept && serial.connected) {
-        getConnectionState().setLinkOpen(false);
-        return;
+    // A handshake that fails after the open leaves the link open: close it. resetConnection removed
+    // the disconnect listener, so onClosed does not run. A BLE link kept through the reboot stays
+    // open for the next retry: a new session can be deaf (Linux/BlueZ).
+    if (state.linkOpen) {
+        state.setLinkOpen(false);
+        if (!(rebootRetry && rebootLinkKept && serial.connected)) {
+            rebootLinkKept = false;
+            closeSessionLink();
+        }
     }
-    closeRejectedLink();
     endSessionIfOver();
-}
-
-/**
- * A handshake that fails after the open (for example, an API version that cannot be parsed) leaves
- * the link open. Close it, or the port stays held and the next connect cannot open it. Call this
- * after resetConnection: it removes the disconnect listener, so onClosed does not tear down twice.
- */
-function closeRejectedLink() {
-    const connectionState = getConnectionState();
-    if (!connectionState.linkOpen) {
-        return;
-    }
-    connectionState.setLinkOpen(false);
-    // A real close ends a BLE link kept through a reboot, as in onClosed.
-    rebootLinkKept = false;
-    closeSessionLink();
 }
 
 // Surface a connection failure to the user with a dismissible dialog, not just a log line
@@ -914,17 +770,6 @@ function onClosed(result: unknown) {
     // A real transport close ends any kept-BLE-link session: after this, a stalled
     // handshake means a re-established (possibly deaf) session, not the pre-reboot one.
     rebootLinkKept = false;
-    // This is the close that the stall watchdog started (if any).
-    stallClosePending = false;
-
-    // USB/cable disconnect invokes this path (not finishClose). Clear any Pinia modal
-    // (e.g. InformationDialog from showVersionMismatchAndCli) so it does not linger — but
-    // NOT the reboot progress dialog: a reboot's own port-drop lands here, and the dialog
-    // dismisses itself once the reconnect cycle concludes the window.
-    const dialogStore = useDialogStore();
-    if (dialogStore.activeDialog?.type !== "RebootDialog") {
-        dialogStore.close();
-    }
 
     resetConnection();
 
@@ -942,21 +787,6 @@ function onClosed(result: unknown) {
     // intentional and unexpected closes. A reboot's link drop is left alone
     // (notifyClosed ignores REBOOTING/RECONNECTING); its conclude settles it.
     getConnectionState().notifyClosed();
-
-    // Raise the dead-link notice now that teardown has settled: the dialog dismissal above
-    // (and finishClose's own) would otherwise clobber a dialog opened by the watchdog before
-    // this event fired.
-    if (connectionTimeoutPending) {
-        connectionTimeoutPending = false;
-        showConnectionFailedDialog(
-            i18n.getMessage("connectionLostUnresponsive"),
-            i18n.getMessage("connectionLostTitle"),
-        );
-    }
-    if (rebootFailurePending) {
-        rebootFailurePending = false;
-        showConnectionFailedDialog(i18n.getMessage("rebootFlightControllerFailed"));
-    }
     endSessionIfOver();
 }
 
@@ -1002,11 +832,10 @@ function handleConnectionTimeout() {
         return;
     }
 
-    connectionTimeoutPending = true;
     prepareDisconnect();
-    getConnectionState().concludeReboot(false);
-    dropTabAfterReconnect();
+    abandonReboot();
     finishClose();
+    showConnectionFailedDialog(i18n.getMessage("connectionLostUnresponsive"), i18n.getMessage("connectionLostTitle"));
 }
 
 export function reinitializeConnection() {
@@ -1040,10 +869,7 @@ export function reinitializeConnection() {
     // false now so the reboot dialog and retry loop wait for a real reconnect.
     connectionStore.connectionValid = false;
 
-    // One reconnect cycle for every hardware target. It owns the window: it waits for the FC
-    // to answer, retries while Auto-Connect is on, and concludes on success or timeout —
-    // including for serial, which previously had no owner at all and relied on a device event
-    // reaching the auto-select listener.
+    // One reconnect cycle for every hardware target owns the window, serial included.
     const activeTab = useNavigationStore().activeTab;
     if (activeTab === "cli" || activeTab === "presets") {
         console.log(`${logHead} Rebooting in ${activeTab} tab, skipping reboot dialog`);
@@ -1052,67 +878,19 @@ export function reinitializeConnection() {
         showRebootDialog();
     }
 
-    rebootReconnect();
+    newRebootCycle().start();
 }
 
 /**
- * Drive a reconnect for a reboot initiated OUTSIDE this module (CLI `save`/`exit` via
- * useMspCliSession, which already rebooted the FC — so no MSP_REBOOT is sent). Needed
- * for transports that never re-enumerate (BLE, manual/TCP): they emit no addedDevice for a
- * reboot, so nothing else would trigger the reconnect. Runs the same flush -> drop-stale-link
- * -> retry cycle as a BLE/manual Save & Reboot; Auto-Connect is honored inside rebootReconnect().
- * @param token - from prepareRebootReconnect(): the id of the reboot window that it opened (0 if
- * none). The reconnect starts only while that window is open.
+ * Open the reboot window before a CLI command that reboots the FC (`save`, `exit`), while the link
+ * is open, so the reboot target is recorded. Without it, the close moves the selection to a
+ * fallback device and the reconnect goes there.
+ * @returns the cycle of this reboot: call schedule() after the command, or cancel() when the FC
+ * refused it
  */
-export function scheduleRebootReconnect(token: number) {
-    // The window that prepareRebootReconnect() opened closed during the command (for example, a
-    // user disconnect concluded it). Start no reconnect: it would undo the disconnect.
-    if (token === 0 || getConnectionState().rebootWindowId !== token) {
-        console.log(`${logHead} Reboot window closed during the command, no reconnect`);
-        return;
-    }
-    // A window from prepareRebootReconnect() keeps the target that it recorded before the port
-    // closed. Open the window again with that target, to start its clock when the cycle starts.
-    const target = getConnectionState().rebootTarget;
-    openRebootWindow(target ?? undefined);
-    // A BLE, manual or USB-UART bridge link survives the reboot, so connectionValid stays true
-    // until the flush drops the link. Set it false now, as Save & Reboot does, so that no tab
-    // starts a request on the rebooting FC. The flush drops these links also when the FC did not
-    // reboot. A native USB port closes on the reboot; when a save did not reboot the FC, its
-    // link stays open and valid, so it is not changed.
-    if (isDrivenRebootTarget(target) || linkSurvivesReboot(target)) {
-        useConnectionStore().connectionValid = false;
-    }
-    rebootReconnect();
-}
-
-/**
- * Open the reboot window before a CLI command that reboots the FC (`save`, `exit`). The port
- * closes during or after the command. Without the window, the close clears
- * the connected address and a removedDevice event moves the selection to a fallback (another
- * device, or virtual or manual in expert mode), and the reconnect then goes there. Save & Reboot
- * opens its window before MSP_REBOOT for the same reason. Call scheduleRebootReconnect() after
- * the command, also when the command fails.
- * @returns the token: the id of the reboot window that this call opened (0 if none). Give it to
- * scheduleRebootReconnect() or cancelRebootReconnect().
- */
-export function prepareRebootReconnect(): number {
+export function prepareRebootReconnect(): RebootCycle {
     openRebootWindow();
-    return getConnectionState().rebootWindowId;
-}
-
-/**
- * Close the reboot window from prepareRebootReconnect() when the FC refused the command and does
- * not reboot (a `save` that replies `###ERROR`). The link stays open, so no reconnect starts.
- * @param token - from prepareRebootReconnect(): the id of the reboot window that it opened (0 if
- * none). Only that window closes: a window that another reboot opened after it stays open.
- */
-export function cancelRebootReconnect(token: number) {
-    if (token === 0 || getConnectionState().rebootWindowId !== token) {
-        return;
-    }
-    getConnectionState().concludeReboot(useConnectionStore().connectionValid);
-    endSessionIfOver();
+    return newRebootCycle();
 }
 
 // A reboot window that ends without a reconnect (timed out, Auto-Connect off, board unplugged)
@@ -1122,35 +900,79 @@ function dropTabAfterReconnect() {
     useNavigationStore().tabAfterReconnect = null;
 }
 
-// Drive the disconnect/reconnect cycle for a reboot. The link bounces (or survives)
-// as the FC restarts, and no single disconnect event marks "FC ready". Runs whether or not the
-// reboot dialog is shown.
-function rebootReconnect() {
-    const connectionStore = useConnectionStore();
-    // Cancel any prior reboot cycle (e.g. a second Save-and-Reboot within the window) so we
-    // never run two overlapping retry loops.
-    stopRebootReconnect();
-    // The window of this cycle. The caller opened it before this call.
-    const windowId = getConnectionState().rebootWindowId;
+/** Stops the current reboot cycle and makes a new one the owner of the reboot window. */
+function newRebootCycle(): RebootCycle {
+    endRebootCycle();
+    currentCycle = new RebootCycle();
+    return currentCycle;
+}
 
-    rebootReconnectTimerId = setTimeout(() => {
-        if (rebootWindowReplaced(windowId)) {
+/** Stops the current reboot cycle. */
+function endRebootCycle() {
+    currentCycle?.stop();
+    currentCycle = null;
+}
+
+/**
+ * The reconnect cycle of one reboot. The link bounces or survives as the FC restarts, and no
+ * single event tells that the FC is ready. The cycle waits for the reboot command to flush,
+ * drops or keeps the stale link, then retries until the FC answers or the window ends.
+ */
+class RebootCycle {
+    private timer: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | undefined;
+
+    /** The flush timer or the retry loop runs. */
+    get running(): boolean {
+        return this.timer !== undefined;
+    }
+
+    /**
+     * Starts the reconnect after a CLI command that reboots the FC. BLE and manual links do not
+     * re-enumerate, so nothing else starts it. Does nothing when a newer reboot or a user
+     * disconnect replaced this cycle during the command.
+     */
+    schedule(): void {
+        if (currentCycle !== this) {
+            console.log(`${logHead} Reboot window closed during the command, no reconnect`);
             return;
         }
-        // The target recorded when the reboot started: by now the selection can have changed,
-        // and the device can be off the list.
+        // Open the window again with the recorded target, to start its clock now.
+        const target = getConnectionState().rebootTarget;
+        openRebootWindow(target ?? undefined);
+        // A link that survives the reboot stays valid until the flush drops it. Set it false now, as
+        // Save & Reboot does. A native USB link of a save that did not reboot the FC stays valid.
+        if (isDrivenRebootTarget(target) || linkSurvivesReboot(target)) {
+            useConnectionStore().connectionValid = false;
+        }
+        this.start();
+    }
+
+    /** Closes the window when the FC refused the command (`###ERROR`). The link stays open. */
+    cancel(): void {
+        if (currentCycle === this) {
+            this.end(false);
+        }
+    }
+
+    start(): void {
+        this.timer = setTimeout(() => this.flush(), REBOOT_FLUSH_DELAY_MS);
+    }
+
+    stop(): void {
+        clearTimeout(this.timer);
+        clearInterval(this.timer);
+        this.timer = undefined;
+    }
+
+    private flush() {
+        // The target recorded when the reboot started: the selection can have changed since.
         const rebootTarget = getConnectionState().rebootTarget;
         const driven = isDrivenRebootTarget(rebootTarget);
 
-        // Only a driven link is dropped here. It survives the reboot — just the MCU restarts —
-        // and gets no disconnect event, so without this the app holds a dead connection. A
-        // serial link that is still open means the FC did not reboot after all (or the OS has
-        // not noticed yet): dropping it would tear down a working connection and bounce the
-        // user off the tab they just opened, which is what leaving the CLI tab does. Leave it
-        // to the transport. The exception is a BLE target about to auto-reconnect: keep its
-        // GATT session (softResetForReboot), because re-establishing it produces deaf sessions
-        // on Linux/BlueZ. A serial port behind a USB-UART bridge also survives the reboot (the
-        // bridge does not re-enumerate), so it is closed and reopened like a manual link.
+        // A driven link, or a link behind a USB-UART bridge, survives the reboot and gets no
+        // disconnect event: drop it. A BLE link that auto-reconnects is kept (softResetForReboot),
+        // because a new GATT session can be deaf on Linux/BlueZ. An open native serial link means
+        // that the FC did not reboot: leave it to the transport.
         if ((driven || linkSurvivesReboot(rebootTarget)) && isConnected()) {
             const keepBleLink = rebootTarget?.address?.type === "bluetooth" && useDevicesStore().autoConnect;
             if (keepBleLink) {
@@ -1160,119 +982,63 @@ function rebootReconnect() {
             }
         }
 
-        // Auto-Connect is read live (not snapshotted at reboot start) so toggling it off
-        // mid-window takes effect. With it off a driven target has nothing left to wait for —
-        // the link is down and nothing will reconnect it — so end the window now. Serial waits
-        // for its port to re-enumerate (below) so the user can reconnect to a device that is
-        // actually back.
+        // Without retries, a driven target has nothing left to wait for. Serial waits for its port.
         if (driven && !rebootReconnectAllowed()) {
-            rebootReconnectTimerId = false;
-            getConnectionState().concludeReboot(false);
-            dropTabAfterReconnect();
-            endSessionIfOver();
+            this.end(false);
             return;
         }
 
-        // Entering the retry phase: REBOOTING -> RECONNECTING in the connection state read-model.
-        // A handshake that started before the flush (the user connected again) keeps HANDSHAKING,
-        // so that the loop waits for it. If the flush dropped its link, no handshake runs.
+        // REBOOTING -> RECONNECTING. A handshake that the user started before the flush keeps
+        // HANDSHAKING, unless the flush dropped its link.
         if (getConnectionState().state !== ConnPhase.HANDSHAKING || !isConnected()) {
             getConnectionState().reconnectStarted();
         }
 
-        // Wait for the rebooted FC. With Auto-Connect on, retry the connection: early attempts
-        // may reach a still-booting FC and get dropped; the device stays listed (we never remove
-        // it on disconnect), so a later attempt succeeds once it is stable. connectDisconnect
-        // takes the connect branch (isConnected is false). With Auto-Connect on, a serial device
-        // that re-enumerates is normally connected by the addedDevice listener before a tick
-        // comes round — this loop is the backstop for when that event does not arrive, and the
-        // owner that ends the window either way.
-        rebootReconnectTimerId = setInterval(() => {
-            if (rebootWindowReplaced(windowId)) {
-                return;
-            }
-            // Stop when the window has run out OR another path already concluded it (a refused
-            // save, a user disconnect, a connect): a closed window reads as not-expired, so a
-            // live loop must treat "no longer open" as a stop too.
-            const state = getConnectionState();
-            const timedOut = state.rebootWindowExpired || !state.isRebootWindowOpen;
-            // Read live: Auto-Connect can be switched off mid-window, and the user can walk
-            // into a tab that owns the port while the FC is still rebooting.
-            const mayConnect = rebootReconnectAllowed();
-            // Auto-Connect off: nothing will reconnect, so the wait ends as soon as there is
-            // nothing left to wait for — our device listed again for serial, immediately for a
-            // driven target (its link is already down). The question is about THIS device, not
-            // about port count: a machine with other serial ports must not end the wait while
-            // the rebooting one is still away.
-            // A tab that owns the port ends the window without waiting for the device (after a
-            // retry that is opening settles, below): holding it open keeps selectActivePort
-            // pinned to the serial selection, which is exactly what stops the flasher from
-            // picking up the board.
-            const waitedOut = !mayConnect && (driven || flasherOwnsPort() || rebootDeviceBack(state.rebootTarget));
-
-            // A retry that still runs settles before the window ends. An open ends when it opens,
-            // or when its connectAttempt watchdog (10 s, 20 s for a manual target) fires. If the
-            // window ended first, the session lease would end while the open runs, and an open
-            // that completes then has no owner (#5889 task 9). A handshake (HANDSHAKING) ends when
-            // it connects, or when it fails; the window then reports the result once. A serial link
-            // that the flush kept open (the FC did not reboot) runs no handshake, so the window
-            // still ends at its deadline. This also delays a window that Auto-Connect off or the
-            // flasher tab ends. An open that completes after its watchdog is a separate case: the
-            // transport must close it (serial.cancelPendingOpen).
-            // The wait for a handshake has a limit: one stall slice after the deadline. A link that
-            // sends bytes but never completes the handshake must not keep the window open. The
-            // limit applies only while the handshake timeout runs. While the handshake waits for
-            // the user (the custom-defaults prompt stops the timeout), the window waits too.
-            const graceSpent = hasTimeout("connecting") && rebootGraceSpent();
-            const handshakeRunning = state.state === ConnPhase.HANDSHAKING && !graceSpent;
-            const retryRunning = Boolean(connectionStore.connectingTo) || handshakeRunning;
-            if (!connectionStore.connectionValid && retryRunning && state.isRebootWindowOpen) {
-                return;
-            }
-            if (connectionStore.connectionValid || timedOut || waitedOut) {
-                endRebootReconnect(mayConnect, graceSpent);
-                return;
-            }
-            if (mayConnect && !isConnected() && !connectionStore.connectingTo) {
-                // Re-derive the kept-link flag from protocol truth before reconnecting.
-                // A real transport close normally clears it via onClosed, but between
-                // attempts the session's disconnect listener is detached
-                // (resetConnection), so a drop in that gap goes unheard — and a session
-                // re-established after it must NOT be soft-ridden as "known-good".
-                if (rebootLinkKept && !serial.connected) {
-                    rebootLinkKept = false;
-                }
-
-                // Drain any leftover MSP state from the reboot command (queued resends and
-                // their callbacks) before the fresh handshake, so stale reboot-command
-                // traffic can't collide with the new connection's request chain.
-                MSP.disconnect_cleanup();
-
-                // selectActivePort keeps the current selection during a reconnect
-                // (isReconnecting). The selection points at the device from before the reboot.
-                // The attempt fails while that device is absent. The loop then tries again.
-                connectDisconnect({ automatic: true });
-            }
-        }, REBOOT_RECONNECT_RETRY_MS);
-    }, REBOOT_FLUSH_DELAY_MS);
-}
-
-/**
- * Stops the reboot reconnect cycle when a newer reboot window (for example, from a second CLI
- * `save`) replaced the window of the cycle. The newer window has its own cycle
- * (scheduleRebootReconnect) or its own cancel (cancelRebootReconnect), so this cycle does not
- * end it, report it, or release its link. With no window open, the cycle continues as usual.
- * @param windowId - the id of the window that the cycle started with
- * @returns true when the cycle stopped
- */
-function rebootWindowReplaced(windowId: number): boolean {
-    const currentId = getConnectionState().rebootWindowId;
-    if (currentId === 0 || currentId === windowId) {
-        return false;
+        this.timer = setInterval(() => this.tick(driven), REBOOT_RECONNECT_RETRY_MS);
     }
-    console.log(`${logHead} A newer reboot window replaced this reboot cycle, stopping it`);
-    stopRebootReconnect();
-    return true;
+
+    private tick(driven: boolean) {
+        const connectionStore = useConnectionStore();
+        const state = getConnectionState();
+        // Read live: the user can switch Auto-Connect off or open the flasher tab in the window.
+        const mayConnect = rebootReconnectAllowed();
+        // Without retries, the wait ends when nothing is left to wait for: at once for a driven
+        // target or the flasher tab, else when THIS device is listed again.
+        const waitedOut = !mayConnect && (driven || flasherOwnsPort() || rebootDeviceBack(state.rebootTarget));
+        if (connectionStore.connectionValid || state.rebootWindowExpired || waitedOut) {
+            this.end(mayConnect);
+            return;
+        }
+        if (mayConnect && !isConnected() && !connectionStore.connectingTo) {
+            // A drop between attempts is not heard (resetConnection removed the listener). Read the
+            // kept-link flag again from the transport.
+            if (rebootLinkKept && !serial.connected) {
+                rebootLinkKept = false;
+            }
+            // Drop the queued resends of the reboot command before the new handshake.
+            MSP.disconnect_cleanup();
+            // The selection still points at the rebooting device (isReconnecting). A failed
+            // attempt is retried on the next tick.
+            connectDisconnect({ automatic: true });
+        }
+    }
+
+    /**
+     * Stops the cycle and closes the reboot window: reconnected, timed out, or nothing left to
+     * wait for. An attempt that still runs settles on its own path.
+     * @param retried - the loop retried the connect (Auto-Connect on, no flasher tab)
+     */
+    private end(retried: boolean) {
+        const valid = useConnectionStore().connectionValid;
+        endRebootCycle();
+        getConnectionState().concludeReboot(valid);
+        if (!valid) {
+            dropTabAfterReconnect();
+            reportRebootFailure(retried);
+        }
+        releaseKeptRebootLink();
+        endSessionIfOver();
+    }
 }
 
 /**
@@ -1286,52 +1052,20 @@ function rebootDeviceBack(target: RebootTarget | null): boolean {
 }
 
 /**
- * Stops the reboot reconnect loop and closes the reboot window (reconnected, timed out, or
- * nothing left to wait for).
+ * Reports a reboot window that ends without a reconnect. The loop kept the failures of its retries
+ * quiet. The CLI and Presets tabs show no reboot dialog.
  * @param retried - the loop retried the connect (Auto-Connect on, no flasher tab)
- * @param graceSpent - the grace after the deadline is spent while the handshake timeout runs
  */
-function endRebootReconnect(retried: boolean, graceSpent: boolean) {
-    const connectionStore = useConnectionStore();
-    stopRebootReconnect();
-    // A handshake that did not complete in the grace time failed. Drop its link before the
-    // window closes, as its stall watchdog does. A close that the stall watchdog started before
-    // this tick is also pending.
-    let closePending = stallClosePending;
-    if (!connectionStore.connectionValid && graceSpent && getConnectionState().state === ConnPhase.HANDSHAKING) {
-        removeTimeout("connecting");
-        closePending = dropStalledRebootConnection() || closePending;
-    }
-    // concludeReboot settles to IDLE so normal selection resumes. A kept BLE link that never
-    // made it back to connected is dropped for real here.
-    getConnectionState().concludeReboot(connectionStore.connectionValid);
-    if (!connectionStore.connectionValid) {
-        dropTabAfterReconnect();
-        reportRebootFailure(retried, closePending);
-    }
-    releaseKeptRebootLink();
-    endSessionIfOver();
-}
-
-/**
- * Reports a reboot window that ends without a reconnect. While the loop retried, it kept the
- * failures of its retries quiet (abortConnection), so the end of the window reports them. The
- * reboot dialog shows the result itself; the CLI and Presets tabs do not show that dialog.
- * @param retried - the loop retried the connect (Auto-Connect on, no flasher tab)
- * @param closePending - the end of the window started a close that onClosed receives later.
- * onClosed closes the dialogs, so it shows the notice after that.
- */
-function reportRebootFailure(retried: boolean, closePending: boolean) {
-    if (!retried || useDialogStore().activeDialog?.type === "RebootDialog") {
+function reportRebootFailure(retried: boolean) {
+    if (!retried) {
         return;
     }
     const message = i18n.getMessage("rebootFlightControllerFailed");
     gui_log(message);
-    if (closePending) {
-        rebootFailurePending = true;
-        return;
+    // An open dialog stays: the reboot dialog shows the result, and a handshake prompt waits for the user.
+    if (!useDialogStore().activeDialog) {
+        showConnectionFailedDialog(message);
     }
-    showConnectionFailedDialog(message);
 }
 
 function showRebootDialog() {
@@ -1339,6 +1073,6 @@ function showRebootDialog() {
 
     // The dialog is a view of the reboot window: it renders progress from the window the
     // reconnect cycle opened, reports what that cycle concluded, and closes itself. It does
-    // not decide when the reboot is over — that owner is rebootReconnect().
+    // not decide when the reboot is over — that owner is the reboot cycle.
     useDialogStore().open("RebootDialog");
 }

@@ -96,8 +96,6 @@ export interface SessionHooks {
     onLinkTimeout(): void;
     /** A CLI-only session does not open the tab that a reboot was going to open. */
     dropTabAfterReconnect(): void;
-    /** Bytes arrived on the link. */
-    noteTraffic(): void;
 }
 
 // The hooks of the session that the current handshake runs in. Set when a handshake starts.
@@ -290,7 +288,6 @@ function showVersionMismatchAndCli(message: string) {
  * when serial events are handled.
  */
 function read_serial_adapter(event: Event) {
-    hooks().noteTraffic();
     read_serial((event as CustomEvent<{ data: ReadInfo }>).detail.data);
 }
 

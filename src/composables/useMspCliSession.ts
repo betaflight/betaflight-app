@@ -25,7 +25,7 @@ import MSP from "../js/msp";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
-import { cancelRebootReconnect, prepareRebootReconnect, scheduleRebootReconnect } from "../js/connection_session";
+import { prepareRebootReconnect } from "../js/connection_session";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 const SAVE_COMMAND_TIMEOUT_MS = 5000;
@@ -217,9 +217,8 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
 export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     let saveError: unknown = null;
     let response: string[] = [];
-    // The token identifies the window that the save opens. A user disconnect during the save
-    // closes that window, and the reconnect then does not start.
-    const rebootToken = prepareRebootReconnect();
+    // A user disconnect during the save ends this reboot cycle, and the reconnect does not start.
+    const reboot = prepareRebootReconnect();
     try {
         response = await send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
     } catch (error) {
@@ -236,13 +235,13 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     // EEPROM and does not reboot, so close the reboot window and start no reconnect.
     const refusal = findCliError(response);
     if (refusal) {
-        cancelRebootReconnect(rebootToken);
+        reboot.cancel();
         const error = new Error(refusal);
         console.error("The FC refused the save:", error);
         return { ok: false, error };
     }
 
-    scheduleRebootReconnect(rebootToken);
+    reboot.schedule();
     return { ok: saveError === null, error: saveError };
 }
 
@@ -259,8 +258,8 @@ export async function saveAndLogFailure(): Promise<void> {
  * saveAndReconnect(), the reboot window opens before `exit`, and the reconnect starts after it.
  */
 export async function exitAndReconnect(): Promise<void> {
-    // As for saveAndReconnect(): no reconnect if a user disconnect closes this window.
-    const rebootToken = prepareRebootReconnect();
+    // As for saveAndReconnect(): no reconnect if a user disconnect ends this reboot cycle.
+    const reboot = prepareRebootReconnect();
     try {
         await send("exit");
     } catch (error) {
@@ -269,7 +268,7 @@ export async function exitAndReconnect(): Promise<void> {
             console.error("Failed to send exit:", error);
         }
     } finally {
-        scheduleRebootReconnect(rebootToken);
+        reboot.schedule();
     }
 }
 

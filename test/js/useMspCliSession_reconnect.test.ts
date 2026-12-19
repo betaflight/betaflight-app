@@ -32,14 +32,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 // only BLE/manual reached the cycle.
 // ---------------------------------------------------------------------------
 
-const {
-    timers,
-    connectDisconnect,
-    disconnect,
-    prepareRebootReconnect,
-    scheduleRebootReconnect,
-    cancelRebootReconnect,
-} = vi.hoisted(() => {
+const { timers, connectDisconnect, disconnect, prepareRebootReconnect, rebootCycle } = vi.hoisted(() => {
     return {
         timers: {
             // Minimal name-keyed timeout registry mirroring js/timers addTimeout/removeTimeout.
@@ -65,8 +58,8 @@ const {
         connectDisconnect: vi.fn(),
         disconnect: vi.fn(),
         prepareRebootReconnect: vi.fn(),
-        scheduleRebootReconnect: vi.fn(),
-        cancelRebootReconnect: vi.fn(),
+        // The reboot cycle that prepareRebootReconnect() returns.
+        rebootCycle: { schedule: vi.fn(), cancel: vi.fn() },
     };
 });
 
@@ -81,8 +74,6 @@ vi.mock("../../src/js/connection_session", () => ({
     connectDisconnect,
     disconnect,
     prepareRebootReconnect,
-    scheduleRebootReconnect,
-    cancelRebootReconnect,
 }));
 
 // Keep the rest of the import graph light — useMspCliSession also imports MSP.
@@ -106,6 +97,7 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         vi.clearAllMocks();
         setActivePinia(createPinia());
         timers._timers.clear();
+        prepareRebootReconnect.mockImplementation(() => rebootCycle);
         // Auto-Connect on is the reconnect path these cases characterize; the off case is
         // covered explicitly below. A real selected port is needed for the reconnect window.
         useDevicesStore().select({ type: "serial", id: "serial_0" });
@@ -128,7 +120,7 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
 
         await exitAndReconnect();
 
-        expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
+        expect(rebootCycle.schedule).toHaveBeenCalledTimes(1);
         // No private timer of its own: the cycle owns the drop and the retries.
         vi.advanceTimersByTime(10000);
         expect(disconnect).not.toHaveBeenCalled();
@@ -145,7 +137,7 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
 
         await exitAndReconnect();
 
-        expect(scheduleRebootReconnect).toHaveBeenCalledTimes(1);
+        expect(rebootCycle.schedule).toHaveBeenCalledTimes(1);
     });
 
     it("treats a save-reboot connection-closed drain as success, not an error", async () => {
@@ -171,9 +163,9 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         const order: string[] = [];
         prepareRebootReconnect.mockImplementation(() => {
             order.push("prepare");
-            return 7;
+            return rebootCycle;
         });
-        scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
+        rebootCycle.schedule.mockImplementation(() => order.push("schedule"));
         vi.mocked(MSP.send_cli_command).mockImplementation((command, cb) => {
             order.push(command);
             cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
@@ -182,8 +174,6 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         await saveAndReconnect();
 
         expect(order).toEqual(["prepare", "save", "schedule"]);
-        // The cycle gets the token of the window that the save opened.
-        expect(scheduleRebootReconnect).toHaveBeenCalledWith(7);
     });
 
     it("still reports a genuine save failure", async () => {
@@ -204,7 +194,6 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
     // not reboot: the save is a failure, and the reboot window closes with no reconnect.
     it("reports a refused save, and closes the reboot window with no reconnect", async () => {
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-        prepareRebootReconnect.mockReturnValueOnce(5);
         vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
             cb?.(["###ERROR IN save: PLEASE FIX ERRORS THEN 'SAVE'"], null);
         });
@@ -214,9 +203,8 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         expect(result.ok).toBe(false);
         expect(String(result.error)).toContain("PLEASE FIX ERRORS");
         expect(prepareRebootReconnect).toHaveBeenCalledTimes(1);
-        expect(cancelRebootReconnect).toHaveBeenCalledTimes(1);
-        expect(cancelRebootReconnect).toHaveBeenCalledWith(5);
-        expect(scheduleRebootReconnect).not.toHaveBeenCalled();
+        expect(rebootCycle.cancel).toHaveBeenCalledTimes(1);
+        expect(rebootCycle.schedule).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });
 
@@ -245,9 +233,9 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         const order: string[] = [];
         prepareRebootReconnect.mockImplementation(() => {
             order.push("prepare");
-            return 9;
+            return rebootCycle;
         });
-        scheduleRebootReconnect.mockImplementation(() => order.push("schedule"));
+        rebootCycle.schedule.mockImplementation(() => order.push("schedule"));
         vi.mocked(MSP.send_cli_command).mockImplementation((command, cb) => {
             order.push(command);
             cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
@@ -256,8 +244,6 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         await exitAndReconnect();
 
         expect(order).toEqual(["prepare", "exit", "schedule"]);
-        // The cycle gets the token of the window that `exit` opened.
-        expect(scheduleRebootReconnect).toHaveBeenCalledWith(9);
         expect(errSpy).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });

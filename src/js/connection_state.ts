@@ -77,8 +77,6 @@ interface RebootWindow {
     startedAt: number;
     durationMs: number;
     target: RebootTarget | null;
-    /** Identifies this window; see ConnectionState.rebootWindowId. */
-    id: number;
 }
 
 /**
@@ -120,9 +118,6 @@ export class ConnectionState {
     // may take — the retry loop and the reboot dialog read the same snapshot, taken
     // once per reboot.
     private readonly _rebootWindow = ref<RebootWindow | null>(null);
-    // Counts the reboot windows that requestReboot opened. It identifies the open window, so that a
-    // caller can see that the window it opened has closed or was opened again.
-    private _rebootWindowCount = 0;
     // The attempt in flight was started by the app, not the user.
     private readonly _automaticAttempt = ref(false);
 
@@ -173,8 +168,7 @@ export class ConnectionState {
      *   not devices.
      */
     requestReboot(windowMs = 10000, target: RebootTarget | null = null): void {
-        this._rebootWindowCount += 1;
-        this._rebootWindow.value = { startedAt: Date.now(), durationMs: windowMs, target, id: this._rebootWindowCount };
+        this._rebootWindow.value = { startedAt: Date.now(), durationMs: windowMs, target };
         if (this.isReconnecting) {
             return;
         }
@@ -201,26 +195,10 @@ export class ConnectionState {
         return this._rebootWindow.value?.startedAt ?? 0;
     }
 
-    /**
-     * The identifier of the open reboot window (0 if none). Each requestReboot gives a new value, so
-     * the value is different after the window closes or opens again.
-     */
-    get rebootWindowId(): number {
-        return this._rebootWindow.value?.id ?? 0;
-    }
-
     /** The open reboot window has run past its duration. False when no window is open. */
     get rebootWindowExpired(): boolean {
-        return this.rebootWindowOverrun(0);
-    }
-
-    /**
-     * The open reboot window has run past its duration plus `graceMs`. False when no window is open.
-     * @param graceMs - the time after the deadline that a handshake can use to complete
-     */
-    rebootWindowOverrun(graceMs: number): boolean {
         const window = this._rebootWindow.value;
-        return window !== null && Date.now() - window.startedAt > window.durationMs + graceMs;
+        return window !== null && Date.now() - window.startedAt > window.durationMs;
     }
 
     /** Enter the reconnect-wait phase (from a reboot, or a CLI save-and-reconnect). */
