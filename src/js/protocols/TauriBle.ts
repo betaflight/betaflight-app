@@ -67,7 +67,6 @@ export type TauriBlePayload = ArrayBuffer | ArrayLike<number>;
 class TauriBle extends SerialTransport {
     readonly capabilities: TransportCapabilities = {
         ...NO_CAPABILITIES,
-        permissionPrompt: true,
     };
 
     deviceDescription: BluetoothDeviceProfile | null;

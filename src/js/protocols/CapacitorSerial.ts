@@ -148,7 +148,6 @@ class CapacitorSerial extends SerialTransport {
     // No backupSupported: a close of the port on Android loses the device.
     readonly capabilities: TransportCapabilities = {
         ...NO_CAPABILITIES,
-        permissionPrompt: true,
         serialOptions: true,
     };
 

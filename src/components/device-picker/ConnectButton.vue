@@ -60,13 +60,14 @@ import { useConnectionStore } from "../../stores/connection";
 import { useConnectionBookmarksStore, type ConnectionBookmark } from "../../stores/connectionBookmarks";
 import Discovery from "../../js/discovery";
 import { getPlatformOptions } from "../../js/platform";
-import { useDevicesStore, type DeviceEntry, type DeviceType } from "../../stores/devices";
+import { DEVICE_TYPES, useDevicesStore } from "../../stores/devices";
 import {
     isNetworkAddress,
     listedAddress,
     parseAddress,
     type AddressSource,
     type DeviceAddress,
+    type ListedType,
 } from "../../js/device_address";
 import { serial } from "../../js/serial";
 import { connectDisconnect, disconnect } from "../../js/connection_session";
@@ -89,9 +90,7 @@ function selectAndConnect(address: DeviceAddress) {
     connectDisconnect();
 }
 
-// A manual target (a serial path, or a tcp://ws:// address such as an ELRS Wi-Fi
-// module) connects through the manual selection, which reads portOverride. The text only
-// ever becomes a manual address, never a listed device or virtual mode.
+// A manual target connects through the manual selection, which reads portOverride.
 function connectManual(text: string, source: AddressSource) {
     const address = parseAddress(text, source);
     if (!address) {
@@ -101,11 +100,18 @@ function connectManual(text: string, source: AddressSource) {
     selectAndConnect({ type: "manual" });
 }
 
-/** Dropdown items connecting to each device of an enumerated list, shown with that kind's icon. */
-function portItems(type: DeviceType, devices: DeviceEntry[], icon: string) {
-    return devices.map((device) => ({
+const PORT_ICONS: Record<ListedType, string> = {
+    serial: "i-lucide-usb",
+    usb: "i-lucide-cpu",
+    bluetooth: "i-lucide-bluetooth",
+    tcp: "i-lucide-wifi",
+};
+
+/** Dropdown items that connect to each device of a list. Discovery lists only the types of this platform. */
+function portItems(type: ListedType) {
+    return useDevicesStore().lists[type].map((device) => ({
         label: device.displayName,
-        icon,
+        icon: PORT_ICONS[type],
         onSelect: () => selectAndConnect(listedAddress(type, device.path)),
     }));
 }
@@ -186,10 +192,6 @@ export default defineComponent({
         const devicePickerDisabled = computed(() => devicesStore.pickerDisabled);
 
         const selected = computed(() => devicesStore.selected);
-        const serialPorts = computed(() => devicesStore.lists.serial);
-        const usbPorts = computed(() => devicesStore.lists.usb);
-        const bluetoothPorts = computed(() => devicesStore.lists.bluetooth);
-        const tcpPorts = computed(() => devicesStore.lists.tcp);
 
         const mainLabel = computed(() => {
             if (connecting.value) {
@@ -246,14 +248,7 @@ export default defineComponent({
             const expertMode = isExpertModeEnabled();
 
             return [
-                ...portItems("serial", getPlatformOptions().serial ? serialPorts.value : [], "i-lucide-usb"),
-                ...portItems("usb", getPlatformOptions().usb ? usbPorts.value : [], "i-lucide-cpu"),
-                ...portItems(
-                    "bluetooth",
-                    getPlatformOptions().bluetooth ? bluetoothPorts.value : [],
-                    "i-lucide-bluetooth",
-                ),
-                ...portItems("tcp", getPlatformOptions().tcp ? tcpPorts.value : [], "i-lucide-wifi"),
+                ...DEVICE_TYPES.flatMap(portItems),
                 ...(expertMode && devicesStore.showVirtualMode ? buildVirtualItems() : []),
                 ...(devicesStore.manualModeAvailable() ? buildManualItems() : []),
             ];

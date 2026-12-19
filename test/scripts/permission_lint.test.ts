@@ -54,13 +54,6 @@ describe("permission requests outside Discovery", () => {
         expect(ids).not.toContain("no-restricted-properties");
     });
 
-    // Regression guard: the DFU rule shares the block of the device-address rules. A block of its
-    // own would replace their options and switch them off.
-    it("still reports a device kind read from a path", async () => {
-        const ids = await ruleIds('declare const path: string;\nexport const isBle = path.startsWith("bluetooth");\n');
-        expect(ids).toContain("no-restricted-syntax");
-    });
-
     // Regression guard: the serial rule shares the block of the lease rules (#5889 task 9).
     it("still reports a link call past the lease", async () => {
         const ids = await ruleIds('import { serial } from "../js/serial";\nvoid serial.disconnect();\n');

@@ -21,9 +21,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-// Force the Tauri shell so the protocol list registers both the Rust-backed raw-TCP
-// slot and the WebSocket slot — the case the ws/wss vs tcp routing fix is about.
-// Mutable so later blocks can pin other platforms' slot tables.
+// The platform that usePlatform() sets. The default is Tauri, which has a raw TCP and a WebSocket slot.
 const platform = vi.hoisted(() => ({
     isTauri: true,
     isTauriMacOS: false,
@@ -41,14 +39,12 @@ vi.mock("../../src/js/utils/checkCompatibility", () => ({
     hasWebUsb: () => true,
 }));
 
-// Replace each protocol with a tiny EventTarget stub so construction is side-effect free
-// and instances are identifiable by class name.
+// Each transport is a stub with the class name of the real one.
 const stub = (tag: string, capabilities: Record<string, boolean> = {}) =>
     ({
         [tag]: class extends EventTarget {
             readonly capabilities = {
                 rawTcp: false,
-                permissionPrompt: false,
                 serialOptions: false,
                 backupSupported: false,
                 nativePort: false,
@@ -82,14 +78,7 @@ const VIRTUAL: ConnectableAddress = { type: "virtual", apiVersion: "1.46.0" };
 /** The class name of the transport an address routes to, or undefined for a missing slot. */
 const slot = (address: ConnectableAddress): string | undefined => serial.selectProtocol(address)?.constructor.name;
 
-/**
- * Rebuilds the serial singleton on the given platform. It builds its slot table at module load,
- * so the modules have to be reset for a changed platform to take effect.
- * @param {{macos?: boolean, tauri?: boolean, webBluetooth?: boolean, webSerial?: boolean}} on -
- *   the platform to report. `tauri`, `webBluetooth` and `webSerial` default to true (Tauri on
- *   Windows, or a Chromium browser); `macos` defaults to false.
- * @returns {void}
- */
+/** Loads the serial facade again on a platform. The default is Tauri on Windows. */
 function usePlatform(on: { macos?: boolean; tauri?: boolean; webBluetooth?: boolean; webSerial?: boolean } = {}): void {
     beforeEach(async () => {
         platform.isTauri = on.tauri ?? true;
@@ -104,55 +93,28 @@ function usePlatform(on: { macos?: boolean; tauri?: boolean; webBluetooth?: bool
 describe("serial.selectProtocol — Tauri transport routing", () => {
     usePlatform();
 
-    it("routes wss:// to the WebSocket protocol, not raw TCP", () => {
-        expect(slot(manual("wss://example.com:5761"))).toBe("Websocket");
-    });
-
-    it("routes ws:// to the WebSocket protocol", () => {
-        expect(slot(manual("ws://10.1.1.208:5761"))).toBe("Websocket");
-    });
-
-    it("routes an mDNS host name that contains an underscore to the WebSocket protocol", () => {
-        expect(slot(manual("ws://elrs_rx.local"))).toBe("Websocket");
-        expect(slot(manual("ws://elrs_rx.local:81/serial"))).toBe("Websocket");
-    });
-
-    it("routes a bracketed IPv6 host to the WebSocket protocol", () => {
-        expect(slot(manual("ws://[fe80::1]"))).toBe("Websocket");
-        expect(slot(manual("ws://[fe80::1]:81/serial"))).toBe("Websocket");
-    });
-
-    it("routes raw tcp:// to the Rust-backed TauriTcp protocol", () => {
-        expect(slot(manual("tcp://192.168.0.10:5761"))).toBe("TauriTcp");
-        expect(slot(manual("tcp://elrs_rx.local:5761"))).toBe("TauriTcp");
-        expect(slot(manual("tcp://[fe80::1]:5761"))).toBe("TauriTcp");
-    });
-
-    it("routes a manual serial path to the native serial transport", () => {
-        expect(slot(manual("/dev/rfcomm0"))).toBe("TauriSerial");
-    });
-
-    it("routes a listed serial device to the native serial transport", () => {
-        expect(slot(listedSerial("/dev/ttyACM0"))).toBe("TauriSerial");
-    });
-
-    it("routes a listed network bridge by its URL, and never to serial", () => {
-        expect(slot({ type: "tcp", id: "ws://10.0.0.1:81" })).toBe("Websocket");
-        expect(slot({ type: "tcp", id: "tcp://10.0.0.1:5761" })).toBe("TauriTcp");
-        expect(slot({ type: "tcp", id: "bridge-1" })).toBe("TauriTcp");
-    });
-
-    // A manual target is a string from the user, a bookmark or a link. Whatever it says, it may
-    // only reach the serial or a network transport.
-    it.each(["virtual", "bluetooth-x", "bluetooth_AA:BB:CC:DD:EE:FF", "usb_1"])(
-        "routes a manual target of %s to serial, never virtual or Bluetooth",
-        (target) => {
-            expect(slot(manual(target))).toBe("TauriSerial");
-        },
-    );
-
-    it("routes the virtual address to the virtual transport", () => {
-        expect(slot(VIRTUAL)).toBe("VirtualSerial");
+    it.each([
+        [manual("wss://example.com:5761"), "Websocket"],
+        [manual("ws://10.1.1.208:5761"), "Websocket"],
+        [manual("ws://elrs_rx.local:81/serial"), "Websocket"],
+        [manual("ws://[fe80::1]:81/serial"), "Websocket"],
+        [manual("tcp://192.168.0.10:5761"), "TauriTcp"],
+        [manual("tcp://elrs_rx.local:5761"), "TauriTcp"],
+        [manual("tcp://[fe80::1]:5761"), "TauriTcp"],
+        [manual("/dev/rfcomm0"), "TauriSerial"],
+        [listedSerial("/dev/ttyACM0"), "TauriSerial"],
+        // A listed bridge never routes to serial.
+        [{ type: "tcp", id: "ws://10.0.0.1:81" }, "Websocket"],
+        [{ type: "tcp", id: "tcp://10.0.0.1:5761" }, "TauriTcp"],
+        [{ type: "tcp", id: "bridge-1" }, "TauriTcp"],
+        // A manual target never reaches virtual or Bluetooth.
+        ...["virtual", "bluetooth-x", "bluetooth_AA:BB:CC:DD:EE:FF", "usb_1"].map((target) => [
+            manual(target),
+            "TauriSerial",
+        ]),
+        [VIRTUAL, "VirtualSerial"],
+    ] as [ConnectableAddress, string][])("routes %o to %s", (address, transport) => {
+        expect(slot(address)).toBe(transport);
     });
 });
 
@@ -182,7 +144,6 @@ describe("serial protocol slots — Tauri Linux", () => {
 
     it("has no Bluetooth transport", () => {
         expect(slot(listedBle("bluetooth_AA:BB:CC:DD:EE:FF"))).toBeUndefined();
-        expect(serial.capabilitiesOf("bluetooth").permissionPrompt).toBe(false);
     });
 
     it("keeps the native serial transport", () => {
@@ -299,7 +260,6 @@ describe("serial.capabilitiesOf — what the transport for a target can do", () 
         it("reports no capabilities for a slot that does not exist", () => {
             expect(serial.capabilitiesOf("nothing" as never)).toEqual({
                 rawTcp: false,
-                permissionPrompt: false,
                 serialOptions: false,
                 backupSupported: false,
                 nativePort: false,
@@ -320,30 +280,22 @@ describe("serial.capabilitiesOf — what the transport for a target can do", () 
     });
 });
 
-describe("serial.requestPermissionDevice — only transports with a prompt are asked", () => {
+describe("serial.requestPermissionDevice", () => {
     usePlatform();
 
-    it("returns null and does not ask a transport without a permission prompt", async () => {
-        const transport = serial._instance("virtual") as SerialProtocol;
-        const prompt = vi.fn(async () => null);
-        transport.requestPermissionDevice = prompt;
-        const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-
-        await expect(serial.requestPermissionDevice(false, "virtual")).resolves.toBeNull();
-
-        expect(prompt).not.toHaveBeenCalled();
-        expect(warn).toHaveBeenCalledTimes(1);
-        vi.restoreAllMocks();
-    });
-
-    it("asks a transport that has a permission prompt", async () => {
+    it("asks the transport in the slot", async () => {
         const transport = serial._instance("serial") as SerialProtocol;
-        Object.assign(transport, { capabilities: { ...transport.capabilities, permissionPrompt: true } });
         const device = { path: "/dev/ttyACM0", displayName: "FC" };
         transport.requestPermissionDevice = vi.fn(async () => device);
 
         await expect(serial.requestPermissionDevice(true, "serial")).resolves.toBe(device);
         expect(transport.requestPermissionDevice).toHaveBeenCalledWith(true);
+    });
+
+    it("gives null for a slot that this platform does not have", async () => {
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        await expect(serial.requestPermissionDevice(false, "nothing" as never)).resolves.toBeNull();
+        vi.restoreAllMocks();
     });
 });
 

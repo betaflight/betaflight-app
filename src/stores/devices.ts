@@ -31,29 +31,18 @@ import {
     type ListedType,
     type ResolvedAddress,
 } from "../js/device_address";
+import type { SerialDevice } from "../js/protocols/SerialTransport";
 
-/** The kinds of device the app lists, one list each. */
-export type DeviceType = ListedType;
-
-export const DEVICE_TYPES: readonly DeviceType[] = ["serial", "usb", "bluetooth", "tcp"];
-
-/** A listed device: plain values only, no native handles (the transports keep those). */
-export interface DeviceEntry {
-    path: string;
-    displayName: string;
-    vendorId?: unknown;
-    productId?: unknown;
-}
+export const DEVICE_TYPES: readonly ListedType[] = ["serial", "usb", "bluetooth", "tcp"];
 
 /** The baud rate every serial connection opens with. */
 export const DEFAULT_BAUDS = 115200;
 
-// Where a network-only browser starts looking. A browser has no raw sockets, so it reaches
-// SITL through the websockify proxy's own port rather than the raw 5761 — the same address
-// the seeded SITL bookmark uses, see sitlBookmark() in stores/connectionBookmarks.ts.
+// A browser has no raw sockets, so it reaches SITL through the websockify port (see sitlBookmark()).
 const DEFAULT_NETWORK_TARGET = "ws://127.0.0.1:6761";
 
-function toEntry(device: DeviceEntry): DeviceEntry {
+// Plain values only: the transports keep the native handles.
+function toEntry(device: SerialDevice): SerialDevice {
     return {
         path: device.path,
         displayName: device.displayName,
@@ -62,12 +51,9 @@ function toEntry(device: DeviceEntry): DeviceEntry {
     };
 }
 
-/**
- * The device lists and the device picker's state. Discovery fills the lists from the device
- * sources and owns the selection policy; components and modules read from here.
- */
+/** The device lists and the device picker state. Discovery fills the lists and sets the selection. */
 export const useDevicesStore = defineStore("devices", () => {
-    const lists = ref<Record<DeviceType, DeviceEntry[]>>({ serial: [], usb: [], bluetooth: [], tcp: [] });
+    const lists = ref<Record<ListedType, SerialDevice[]>>({ serial: [], usb: [], bluetooth: [], tcp: [] });
 
     // null when nothing is selected. Not persisted.
     const selected = ref<DeviceAddress | null>(null);
@@ -84,33 +70,26 @@ export const useDevicesStore = defineStore("devices", () => {
     const showManualMode = ref<boolean>(Boolean(getConfig("showManualMode", false).showManualMode));
     const showAllSerialDevices = ref<boolean>(Boolean(getConfig("showAllSerialDevices", false).showAllSerialDevices));
 
-    function setDevices(type: DeviceType, devices: DeviceEntry[]): void {
+    function setDevices(type: ListedType, devices: SerialDevice[]): void {
         lists.value[type] = devices.map(toEntry);
     }
 
     /** Whether any device of a type is listed. */
-    function available(type: DeviceType): boolean {
+    function available(type: ListedType): boolean {
         return lists.value[type].length > 0;
     }
 
     /** The listed device an address names, from the list of its type. */
-    function findDevice(address: ListedAddress | null | undefined): DeviceEntry | undefined {
+    function findDevice(address: ListedAddress | null | undefined): SerialDevice | undefined {
         if (!address) {
             return undefined;
         }
         return lists.value[address.type].find((entry) => entry.path === address.id);
     }
 
-    /** Whether a path is listed as a device of this type. */
-    function isListed(type: DeviceType, path: string | null | undefined): boolean {
-        return !!path && lists.value[type].some((entry) => entry.path === path);
-    }
-
     /**
-     * The manual entry is a development option behind expert mode, except on a network-only
-     * browser. There it is the only way to reach a flight controller, so neither expert mode nor
-     * a development-option reset may take it away. A function, not a getter: expert mode is read
-     * from outside the store.
+     * The manual entry needs expert mode, except on a network-only browser, where it is the only
+     * way to reach a flight controller. A function: expert mode is not store state.
      */
     function manualModeAvailable(): boolean {
         return isNetworkOnlyBrowser() || (showManualMode.value && isExpertModeEnabled());
@@ -121,11 +100,7 @@ export const useDevicesStore = defineStore("devices", () => {
         selected.value = address ? { ...address } : null;
     }
 
-    /**
-     * The selection as it would connect now: a manual selection with the current portOverride, a
-     * virtual one with the current API version.
-     * @returns a new object, or null when nothing is selected
-     */
+    /** The selection as it would connect now, or null when nothing is selected. */
     function resolvedSelection(): ResolvedAddress | null {
         return selected.value
             ? resolveAddress(selected.value, {
@@ -182,7 +157,6 @@ export const useDevicesStore = defineStore("devices", () => {
         setDevices,
         available,
         findDevice,
-        isListed,
         manualModeAvailable,
         select,
         resolvedSelection,

@@ -29,15 +29,10 @@ export interface SerialDevice {
     productId?: number | string;
 }
 
-/**
- * What a transport can do. Callers read it, and do not test the transport type, a path prefix or
- * whether the transport has a method.
- */
+/** What a transport can do. Callers read it and do not test the transport type or path. */
 export interface TransportCapabilities {
     /** Opens raw TCP targets (tcp://). A WebSocket transport opens ws:// and wss:// only. */
     readonly rawTcp: boolean;
-    /** requestPermissionDevice() lets the user grant access to a device, or finds new devices. */
-    readonly permissionPrompt: boolean;
     /** connect() applies the serial line options: parity and stop bits. */
     readonly serialOptions: boolean;
     /** AutoBackup can back up the configuration over this transport before a flash. */
@@ -49,7 +44,6 @@ export interface TransportCapabilities {
 /** The capabilities of a transport that has none of them. */
 export const NO_CAPABILITIES: TransportCapabilities = Object.freeze({
     rawTcp: false,
-    permissionPrompt: false,
     serialOptions: false,
     backupSupported: false,
     nativePort: false,
@@ -74,11 +68,8 @@ const STOP_BITS: Readonly<Record<string, SerialLineOptions["stopBits"]>> = Objec
 });
 
 /**
- * The line options in one form. Callers give `parityBit: "even"` and `stopBits: "one"` (the STM32
- * flasher) or `stopBits: 1`; each transport then writes them in the form that its API reads.
- * @param options - the options from the caller
- * @returns only the options that the caller gave
- * @throws Error when a value is not a parity or a stop-bits value that a transport can set
+ * The line options in one form. The STM32 flasher gives `parityBit: "even"` and `stopBits: "one"`.
+ * Throws an Error for a value that a transport cannot set.
  */
 export function serialLineOptions(options: { parityBit?: string; stopBits?: number | string }): SerialLineOptions {
     const line: SerialLineOptions = {};
@@ -97,10 +88,7 @@ export function serialLineOptions(options: { parityBit?: string; stopBits?: numb
     return line;
 }
 
-/**
- * The state that every serial transport shares. A transport extends this class and keeps its
- * device and link code. The facade (serial.ts) reads this state from the active transport.
- */
+/** The state and the defaults that every serial transport shares. The facade reads them. */
 export abstract class SerialTransport extends EventTarget {
     /** True while the link is open. */
     connected = false;
@@ -113,47 +101,30 @@ export abstract class SerialTransport extends EventTarget {
     /** What this transport can do. A transport sets the capabilities that it has. */
     readonly capabilities: TransportCapabilities = NO_CAPABILITIES;
 
-    /**
-     * Counts the bytes and sends them in a "receive" event.
-     * @param bytes - the bytes that the link received
-     */
+    /** Counts the bytes and sends them in a "receive" event. */
     protected emitReceive(bytes: Uint8Array): void {
         this.bytesReceived += bytes.byteLength;
         this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: bytes }));
     }
 
-    /**
-     * Whether a frame with a bad checksum is accepted. Only a link that corrupts the checksum
-     * byte in a known way (BT-11/CC2541 Bluetooth bridges) accepts it.
-     * @param _expectedChecksum - the checksum in the frame
-     * @param _computedChecksum - the checksum computed from the payload
-     */
+    /** Whether a frame with a bad checksum is accepted. Only BT-11/CC2541 bridges accept it. */
     shouldBypassCrc(_expectedChecksum: number, _computedChecksum: number): boolean {
         return false;
     }
 
-    // The defaults below are for a transport that does not have the function. The facade calls
-    // them directly, so it does not test whether a transport has a method.
+    // The defaults below are for a transport that does not have the function.
 
-    /**
-     * Sends bytes on the link. The default sends nothing (the virtual transport).
-     * @param _data - the bytes to send
-     * @returns the number of bytes sent
-     */
+    /** Sends bytes on the link. The default sends nothing. */
     send(_data: ArrayBuffer | Uint8Array<ArrayBuffer>): Promise<{ bytesSent: number }> {
         return Promise.resolve({ bytesSent: 0 });
     }
 
     /** The devices that the transport can open. The default lists none. */
-    getDevices(): Promise<unknown[] | undefined> {
+    getDevices(): Promise<SerialDevice[] | undefined> {
         return Promise.resolve([]);
     }
 
-    /**
-     * Asks the user for access to a device (see capabilities.permissionPrompt). The default has no
-     * prompt and gives no device.
-     * @param _showAllDevices - list all devices, also the ones that the filters do not match
-     */
+    /** Asks the user for access to a device. The default has no prompt and gives no device. */
     requestPermissionDevice(_showAllDevices?: boolean): Promise<SerialDevice | null | undefined> {
         return Promise.resolve(null);
     }
@@ -163,11 +134,7 @@ export abstract class SerialTransport extends EventTarget {
         // Nothing to close at once.
     }
 
-    /**
-     * The native W3C port for a path, for a tool that drives the port itself (esptool-js). Only
-     * Web Serial has one. The default has none.
-     * @param _path - the device path
-     */
+    /** The native W3C port for a path, for esptool-js. Only Web Serial has one. */
     getNativePort(_path: string): WebSerialPort | undefined {
         return undefined;
     }
@@ -177,12 +144,7 @@ export abstract class SerialTransport extends EventTarget {
     /** When the last tracked closes ended (Date.now()); null before the first close. */
     private lastCloseEndedAt: number | null = null;
 
-    /**
-     * Keeps a close of this transport until it ends, so that the facade opens the next link after
-     * it. disconnect() calls it.
-     * @param close - the close, which resolves or rejects when it ends
-     * @returns the same close
-     */
+    /** Keeps a close until it ends, so that the facade opens the next link after it. */
     protected trackClose(close: Promise<boolean>): Promise<boolean> {
         const pending: Promise<void> = Promise.allSettled([this.pendingClose, close]).then(() => {
             if (this.pendingClose === pending) {
@@ -204,11 +166,7 @@ export abstract class SerialTransport extends EventTarget {
         return Promise.resolve(true);
     }
 
-    /**
-     * True when a tracked close of this transport ended less than `ms` ago. Some links stay up in
-     * the OS for a short time after the transport closes them (see WebBluetooth).
-     * @param ms - the time window in milliseconds
-     */
+    /** True when a close ended less than `ms` ago. Some OS links stay up for a short time (WebBluetooth). */
     protected closedWithin(ms: number): boolean {
         return this.lastCloseEndedAt !== null && Date.now() - this.lastCloseEndedAt < ms;
     }

@@ -23,12 +23,9 @@ import { describe, expect, it } from "vitest";
 import { reactive } from "vue";
 import {
     addressMatchesPath,
-    connectionPath,
     describeAddress,
     isConnectable,
     isNetworkAddress,
-    isNetworkTarget,
-    isRawTcpTarget,
     parseAddress,
     resolveAddress,
     resolveManual,
@@ -97,14 +94,6 @@ describe("resolveManual — a manual target never reaches virtual, Bluetooth or 
     ])("%s → %s", (target, transport) => {
         expect(resolveManual(target)).toBe(transport);
     });
-
-    it("tells network targets and raw TCP apart", () => {
-        expect(isNetworkTarget("ws://quad.local")).toBe(true);
-        expect(isNetworkTarget("tcp://quad.local:5761")).toBe(true);
-        expect(isNetworkTarget("/dev/rfcomm0")).toBe(false);
-        expect(isRawTcpTarget("tcp://quad.local:5761")).toBe(true);
-        expect(isRawTcpTarget("ws://quad.local")).toBe(false);
-    });
 });
 
 describe("resolveAddress — manual and virtual take their values at connect", () => {
@@ -166,16 +155,14 @@ describe("addressMatchesPath — which connection a removed device ends", () => 
 });
 
 describe("describing and opening an address", () => {
-    it("opens each kind with its path", () => {
-        expect(connectionPath({ type: "serial", id: "COM8" })).toBe("COM8");
-        expect(connectionPath({ type: "manual", target: "ws://quad.local" })).toBe("ws://quad.local");
-        expect(connectionPath({ type: "virtual", apiVersion: "1.46.0" })).toBe("virtual");
-    });
-
-    it("describes each kind, and nothing as empty", () => {
-        expect(describeAddress({ type: "usb", id: "usb_1" })).toBe("usb_1");
-        expect(describeAddress({ type: "manual", target: "/dev/rfcomm0" })).toBe("/dev/rfcomm0");
-        expect(describeAddress(null)).toBe("");
+    it.each([
+        [{ type: "serial", id: "COM8" }, "COM8"],
+        [{ type: "usb", id: "usb_1" }, "usb_1"],
+        [{ type: "manual", target: "ws://quad.local" }, "ws://quad.local"],
+        [{ type: "virtual", apiVersion: "1.46.0" }, "virtual"],
+        [null, ""],
+    ] as [ResolvedAddress | null, string][])("describes %o as %s", (address, path) => {
+        expect(describeAddress(address)).toBe(path);
     });
 
     it("refuses a DFU device as a connection", () => {
@@ -187,6 +174,7 @@ describe("describing and opening an address", () => {
     it("knows which addresses are network links", () => {
         expect(isNetworkAddress({ type: "tcp", id: "bridge" })).toBe(true);
         expect(isNetworkAddress({ type: "manual", target: "ws://quad.local" })).toBe(true);
+        expect(isNetworkAddress({ type: "manual", target: "tcp://quad.local:5761" })).toBe(true);
         expect(isNetworkAddress({ type: "manual", target: "/dev/rfcomm0" })).toBe(false);
         expect(isNetworkAddress({ type: "bluetooth", id: "bluetooth_1" })).toBe(false);
         expect(isNetworkAddress(null)).toBe(false);

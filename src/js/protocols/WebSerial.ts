@@ -141,7 +141,6 @@ async function* streamAsyncIterable(
 class WebSerial extends SerialTransport {
     readonly capabilities: TransportCapabilities = {
         ...NO_CAPABILITIES,
-        permissionPrompt: true,
         serialOptions: true,
         backupSupported: true,
         nativePort: true,

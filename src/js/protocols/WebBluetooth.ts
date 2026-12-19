@@ -103,7 +103,6 @@ export interface WebBluetoothSendResult {
 class WebBluetooth extends SerialTransport {
     readonly capabilities: TransportCapabilities = {
         ...NO_CAPABILITIES,
-        permissionPrompt: true,
     };
 
     openRequested: boolean;

@@ -20,7 +20,6 @@
  */
 
 import type { WebSerialPort } from "./protocols/WebSerial";
-import type { VirtualDevice } from "./protocols/VirtualSerial";
 import {
     NO_CAPABILITIES,
     type SerialDevice,
@@ -29,20 +28,11 @@ import {
 } from "./protocols/SerialTransport";
 import { createSerialTransports, getDfuProtocol, type TransportSlot } from "./platform";
 import { registerLeaseLink } from "./connection_manager";
-import {
-    connectionPath,
-    describeAddress,
-    isRawTcpTarget,
-    resolveManual,
-    type ConnectableAddress,
-    type ManualTransport,
-} from "./device_address";
+import { describeAddress, resolveManual, type ConnectableAddress, type ManualTransport } from "./device_address";
 
 /**
- * The slots a manual target may open, in order of preference. WebSocket endpoints (ws://,
- * wss://) use the HTTP upgrade handshake, so they need the WebSocket transport and not raw TCP.
- * Tauri has two network slots, "websocket" and the Rust "tcp" slot; a platform with one
- * registers it as "tcp" (the web shell uses WebSocket for that slot).
+ * The slots a manual target may open, in order of preference. Tauri has a "websocket" slot and a
+ * raw "tcp" slot. Other platforms have only "tcp" (a WebSocket in the browser).
  */
 const MANUAL_SLOTS: Record<ManualTransport, SerialProtocolName[]> = {
     websocket: ["websocket", "tcp"],
@@ -56,19 +46,14 @@ export const CLOSE_TIMEOUT_MS = 5000;
 /** The slot names a platform registers its transports under. */
 export type SerialProtocolName = "serial" | "bluetooth" | "tcp" | "websocket" | "virtual";
 
-/** The source a forwarded event is tagged with: a transport slot, or "usb" for the DFU protocol. */
-export type EventSourceName = SerialProtocolName | "usb";
+/** The kind of link a slot gives. The "websocket" slot is a network link, so it is "tcp". */
+export type SerialConnectionType = Exclude<SerialProtocolName, "websocket">;
 
-/**
- * The kind of link a connection uses, whatever transport implements it on this platform.
- * The "websocket" slot is a network link like "tcp", so it reports as "tcp".
- */
-export type SerialConnectionType = "serial" | "bluetooth" | "tcp" | "virtual";
+function connectionType(slot: SerialProtocolName): SerialConnectionType {
+    return slot === "websocket" ? "tcp" : slot;
+}
 
-/**
- * Options handed through to the transport's `connect`. Only the serial transports read
- * them; the flasher asks for even parity and one stop bit for the STM32 bootloader.
- */
+/** Options for the transport's `connect`. Only the serial transports read them. */
 export interface SerialConnectOptions {
     baudRate?: number;
     parityBit?: string;
@@ -85,24 +70,10 @@ export interface SerialSendResult {
 
 export type { SerialDevice } from "./protocols/SerialTransport";
 
-/** The virtual transport lists a bare path, with no display name. */
-type ListedDevice = SerialDevice | VirtualDevice;
-
-/**
- * The part of a transport this facade calls. Every transport extends SerialTransport, which
- * holds the shared state and a default for each function that a transport does not have (for
- * example `send` on the virtual transport). What a transport can do is in its `capabilities`.
- */
+/** The part of a transport this facade calls. SerialTransport gives the defaults. */
 export interface SerialProtocol extends SerialTransport {
     connect(path: string, options?: SerialConnectOptions): Promise<boolean>;
-    disconnect(): Promise<boolean>;
-    send(data: SerialPayload): Promise<SerialSendResult>;
-    /** The facade reads a missing list as empty. */
-    getDevices(): Promise<ListedDevice[] | undefined>;
-    /**
-     * Releases what the instance holds for its lifetime, such as native listeners. Owners that make an
-     * instance per connection call it once they are done with one; the instance is unusable after.
-     */
+    /** Releases the native listeners. The instance is unusable after. */
     dispose?(): Promise<void>;
 }
 
@@ -116,10 +87,7 @@ interface OpenRecord {
 
 /** The serial facade: it routes each connect to the transport of the address type, and forwards the transport events. */
 class Serial extends EventTarget {
-    /**
-     * The transport of the current connection. Only this facade reads it.
-     * Null until the first connect, undefined after a connect to a slot this platform lacks.
-     */
+    /** The transport of the current connection. Undefined after a connect to a missing slot. */
     _protocol: SerialProtocol | null | undefined;
     logHead: string;
     _protocols: TransportSlot[];
@@ -132,50 +100,35 @@ class Serial extends EventTarget {
         this._opens = new Map();
 
         this.logHead = "[SERIAL]";
-
-        // The platform registry chooses the transports (src/js/platform.ts).
         this._protocols = createSerialTransports();
-
-        // Forward events from all protocols to the Serial class
         this._setupEventForwarding();
     }
 
-    /**
-     * Set up event forwarding from all protocols to the Serial class
-     */
+    /** Forwards the device events of every transport and of the DFU protocol, and the link events of the current link. */
     _setupEventForwarding(): void {
-        // Device-enumeration events come from EVERY transport and from the DFU protocol, so
-        // Discovery has one stream to build the device lists from.
         const deviceEvents = ["addedDevice", "removedDevice"];
-        // Lifecycle events are forwarded only when they are about the current link (see _isStale).
         const lifecycleEvents = new Set(["connect", "disconnect", "receive"]);
 
         for (const { name, instance } of this._protocols) {
-            if (typeof instance?.addEventListener !== "function") {
-                continue;
-            }
-
             for (const eventType of [...deviceEvents, ...lifecycleEvents]) {
                 instance.addEventListener(eventType, (event: Event) => {
                     if (lifecycleEvents.has(eventType) && this._isStale(instance, eventType)) {
                         return;
                     }
-
-                    this._forward(event, name);
+                    this._forward(event, connectionType(name));
                 });
             }
         }
 
-        // The DFU protocol is not a slot: it is never a connect target, and only its device
-        // events come here, tagged "usb".
+        // The DFU protocol is not a connect target. Only its device events come here.
         const dfu = getDfuProtocol();
         for (const eventType of deviceEvents) {
             dfu.addEventListener(eventType, (event: Event) => this._forward(event, "usb"));
         }
     }
 
-    /** Sends an event again from the facade, with its detail tagged with its source. */
-    _forward(event: Event, source: EventSourceName): void {
+    /** Sends an event again from the facade, with its detail tagged with its device type. */
+    _forward(event: Event, source: SerialConnectionType | "usb"): void {
         this.dispatchEvent(
             new CustomEvent(event.type, {
                 detail: this._tagDetail(event, source),
@@ -213,42 +166,27 @@ class Serial extends EventTarget {
         }
     }
 
-    /**
-     * Tag a forwarded event's detail with its originating protocol.
-     * @param event - the source protocol event
-     * @param protocolType - the originating protocol name
-     * @returns `receive` re-wrapped, an object detail tagged with its slot, a primitive as-is.
-     */
-    _tagDetail(event: Event, protocolType: EventSourceName): unknown {
+    /** Wraps `receive` data as { data, protocolType }, tags an object detail, and keeps a primitive. */
+    _tagDetail(event: Event, protocolType: SerialConnectionType | "usb"): unknown {
         const { detail } = event as CustomEvent<unknown>;
-        // 'receive' carries a raw data chunk; re-wrap as { data, protocolType }.
         if (event.type === "receive") {
             return { data: detail, protocolType };
         }
-        // A PRIMITIVE detail (notably connect/disconnect dispatching `false` on a
-        // failed open) is forwarded as-is — spreading `false` would turn it into a
-        // truthy { protocolType }, so onOpen() would treat a failed open as success.
+        // Keep a primitive. A failed open sends `false`, and a tagged object would read as success.
         if (detail !== null && typeof detail === "object") {
             return { ...detail, protocolType };
         }
         return detail;
     }
 
-    /**
-     * Finds a registered protocol instance by slot name.
-     * @param name - the slot name ("serial", "tcp", "websocket", ...).
-     * @returns The instance, or undefined when the platform does not register that slot.
-     */
+    /** The transport in a slot; undefined when the platform has no such slot. */
     _instance(name: string | undefined): SerialProtocol | undefined {
         return this._protocols.find((p) => p.name === name)?.instance;
     }
 
     /**
-     * The transport for an address. The address type picks it; only a manual target or a listed
-     * network bridge is looked at further, and only to choose between raw TCP and WebSocket
-     * (device_address.resolveManual), so a manual target never reaches virtual or Bluetooth.
-     * @param address - what to connect to
-     * @returns The matching protocol instance, or undefined when the platform has none.
+     * The transport for an address. A manual target or a listed bridge goes through
+     * resolveManual(), so it never reaches virtual or Bluetooth.
      */
     selectProtocol(address: ConnectableAddress): SerialProtocol | undefined {
         switch (address.type) {
@@ -260,7 +198,7 @@ class Serial extends EventTarget {
                 return this._instance("serial");
             case "tcp":
             case "manual": {
-                const transport = resolveManual(connectionPath(address));
+                const transport = resolveManual(describeAddress(address));
                 // A listed bridge is always a network link, so it never falls to serial.
                 const kind = transport === "serial" && address.type === "tcp" ? "tcp" : transport;
                 return MANUAL_SLOTS[kind].map((name) => this._instance(name)).find(Boolean);
@@ -268,24 +206,15 @@ class Serial extends EventTarget {
         }
     }
 
-    /**
-     * What the transport for an address, or in a slot, can do.
-     * @param target - an address, or the name of a transport slot
-     * @returns the capabilities; none when this platform has no transport for it
-     */
+    /** What the transport for an address, or in a slot, can do. */
     capabilitiesOf(target: ConnectableAddress | SerialProtocolName): TransportCapabilities {
         const protocol = typeof target === "string" ? this._instance(target) : this.selectProtocol(target);
         return protocol?.capabilities ?? NO_CAPABILITIES;
     }
 
     /**
-     * Whether a manual target can be opened here. Two cases fail:
-     * - A target that routes to a slot this platform does not have. For example, a browser without
-     *   Web Serial has no serial slot, so a path such as COM3 or a host with no scheme cannot open.
-     * - A raw tcp:// target where the "tcp" slot is a WebSocket. A browser has no raw sockets, so
-     *   SITL and the Betaflight bridge are unreachable from one however the target is routed.
-     * @param target - a manual target (URL or bare host[:port])
-     * @returns true when a transport on this platform understands it
+     * Whether a manual target can be opened here. It fails when the platform has no slot for it,
+     * or for a raw tcp:// target when the "tcp" slot is a WebSocket (a browser).
      */
     canOpen(target: string): boolean {
         if (typeof target !== "string" || target === "") {
@@ -294,17 +223,10 @@ class Serial extends EventTarget {
         if (!this.selectProtocol({ type: "manual", target })) {
             return false;
         }
-        // In a browser the "tcp" slot is a WebSocket, which opens ws:// and wss:// only.
-        return !isRawTcpTarget(target) || this.capabilitiesOf("tcp").rawTcp;
+        return resolveManual(target) !== "tcp" || this.capabilitiesOf("tcp").rawTcp;
     }
 
-    /**
-     * Connect to an address with options
-     * @param address - what to connect to; resolve a selection first (DeviceAddress → ResolvedAddress)
-     * @param options - Connection options (baudRate, etc.)
-     * @param callback - Called with the result too.
-     * @returns true when the link opened
-     */
+    /** Opens a link to a resolved address. Returns true when the link opened. */
     async connect(
         address: ConnectableAddress,
         options?: SerialConnectOptions,
@@ -316,17 +238,14 @@ class Serial extends EventTarget {
             const protocol = this._protocol;
             const running = protocol ? this._opens.get(protocol) : undefined;
             if (protocol && running?.abandoned) {
-                // An open that was given up still runs on this transport. Its events cannot be
-                // told apart from the events of a new open, so the new open must wait: fail it
-                // now, as for a busy port. The caller can try again; the old open is closed when
-                // it completes.
+                // An open that was given up still runs. Its events look like the events of a new
+                // open, so fail the new open now, as for a busy port.
                 console.warn(`${this.logHead} Connect refused: an open that was given up still runs`);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             } else if (protocol) {
-                result = await this._open(protocol, connectionPath(address), options);
+                result = await this._open(protocol, describeAddress(address), options);
             } else {
-                // This platform has no transport for the address. Fail at once, as a transport
-                // does for a path it does not know: the caller waits for the "connect" event.
+                // No transport for the address. The caller waits for the "connect" event.
                 console.error(`${this.logHead} No transport on this platform for '${describeAddress(address)}'`);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             }
@@ -340,11 +259,7 @@ class Serial extends EventTarget {
         return result;
     }
 
-    /**
-     * Opens a transport after its running close. An open that was given up is not a connection:
-     * when it opened, close it.
-     * @returns true when the link opened and nobody gave the open up
-     */
+    /** Opens a transport after its running close. Closes the link of an open that was given up. */
     async _open(protocol: SerialProtocol, path: string, options?: SerialConnectOptions): Promise<boolean> {
         let endWait!: () => void;
         const waitEnded = new Promise<void>((resolve) => {
@@ -375,11 +290,7 @@ class Serial extends EventTarget {
         return opened && !open.abandoned;
     }
 
-    /**
-     * Waits for the close of a transport, for CLOSE_TIMEOUT_MS at most. The close continues.
-     * @param waitEnded - resolves when the wait is not necessary any more
-     * @returns false when the time ran out
-     */
+    /** Waits for the close of a transport for CLOSE_TIMEOUT_MS at most. Returns false at the timeout. */
     async _closedInTime(protocol: SerialProtocol, waitEnded: Promise<void>): Promise<boolean> {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timedOut = new Promise<false>((resolve) => {
@@ -391,47 +302,29 @@ class Serial extends EventTarget {
         return closed;
     }
 
-    /**
-     * Hands the native port for a serial address to a tool that drives it itself (esptool-js),
-     * closing the transport's own connection to it first. Call it through a lease
-     * (lease.takeNativePort(), the raw mode of the connection manager).
-     * @param address - a listed serial device or a manual serial path
-     * @returns the native port, or undefined when the address has none on this platform
-     */
+    /** Closes the link and gives the native port to a tool that drives it (esptool-js). Use a lease. */
     async takeNativePort(address: ConnectableAddress): Promise<WebSerialPort | undefined> {
         const protocol = this.selectProtocol(address);
-        const nativePort = protocol?.getNativePort(connectionPath(address));
+        const nativePort = protocol?.getNativePort(describeAddress(address));
         if (protocol && nativePort) {
             if (protocol.connected) {
                 await protocol.disconnect();
             }
-            // The tool opens the port itself. The port must be closed first.
             await protocol.waitForClose();
         }
         return nativePort;
     }
 
-    /**
-     * Sends a "connect" event with false, as a failed open does: an owner that waits for that
-     * event sees the failure. The connection manager calls it for a connect that it refuses. The
-     * event does not name the owner, so every "connect" listener gets it, as for the other
-     * refusals in connect().
-     * @param reason - logged
-     */
+    /** Sends "connect" with false, as a failed open does. The connection manager refuses a connect with it. */
     refuseConnect(reason: string): void {
         console.warn(`${this.logHead} ${reason}`);
         this.dispatchEvent(new CustomEvent("connect", { detail: false }));
     }
 
-    /**
-     * Disconnect from the current connection
-     * @param callback - Optional callback for backward compatibility
-     * @returns Promise resolving to true if disconnection was successful
-     */
+    /** Closes the current link. A close gives up the open that runs. */
     async disconnect(callback?: (result: boolean) => void): Promise<boolean> {
         let result = false;
         const protocol = this._protocol;
-        // A close gives up the open that runs.
         this.cancelPendingOpen();
         try {
             result = (await protocol?.disconnect()) ?? false;
@@ -442,17 +335,10 @@ class Serial extends EventTarget {
         return result;
     }
 
-    /**
-     * Send data through the serial connection.
-     *
-     * The callback is invoked here and only here. Protocols must not be handed
-     * it, or every transport that fires it internally would deliver it twice.
-     */
+    /** Sends data. Only the facade calls the callback, so it does not run twice. */
     async send(data: SerialPayload, callback?: (result: SerialSendResult) => void): Promise<SerialSendResult> {
         let result: SerialSendResult;
         try {
-            // Without a transport, report zero bytes quietly. Virtual mode keeps the
-            // base send(), which also reports zero bytes.
             result = (await this._protocol?.send(data)) ?? { bytesSent: 0 };
         } catch (error) {
             result = { bytesSent: 0 };
@@ -462,17 +348,10 @@ class Serial extends EventTarget {
         return result;
     }
 
-    /**
-     * Get devices from a specific protocol type or current protocol
-     * @param protocolType - Optional protocol type ('serial', 'bluetooth', 'tcp', 'virtual')
-     * @returns List of devices. Only the virtual slot lists bare paths, with no display name.
-     */
-    getDevices(protocolType: "virtual"): Promise<VirtualDevice[]>;
-    getDevices(protocolType?: Exclude<SerialProtocolName, "virtual"> | null): Promise<SerialDevice[]>;
-    async getDevices(protocolType: string | null = null): Promise<ListedDevice[]> {
+    /** The devices that the transport in a slot lists. */
+    async getDevices(protocolType: SerialProtocolName): Promise<SerialDevice[]> {
         try {
-            // Get the appropriate protocol
-            const targetProtocol = this._instance(protocolType?.toLowerCase());
+            const targetProtocol = this._instance(protocolType);
 
             if (!targetProtocol) {
                 console.warn(`${this.logHead} No valid protocol for getting devices`);
@@ -487,21 +366,16 @@ class Serial extends EventTarget {
         }
     }
 
-    /**
-     * Request permission to access a device
-     * @param showAllDevices - Whether to show all devices or only those with filters
-     * @param protocolType - Optional protocol type ('serial', 'bluetooth', etc.)
-     * @returns The selected device, or false/null/undefined when none was granted
-     */
+    /** Asks the user for access to a device. Gives false, null or undefined when none was granted. */
     async requestPermissionDevice(
-        showAllDevices = false,
-        protocolType?: string,
+        showAllDevices: boolean,
+        protocolType: SerialProtocolName,
     ): Promise<SerialDevice | false | null | undefined> {
         let result: SerialDevice | false | null | undefined = false;
         try {
-            const targetProtocol = this._instance(protocolType?.toLowerCase());
-            if (!targetProtocol?.capabilities.permissionPrompt) {
-                console.warn(`${this.logHead} No permission prompt for protocol: ${protocolType}`);
+            const targetProtocol = this._instance(protocolType);
+            if (!targetProtocol) {
+                console.warn(`${this.logHead} No transport for protocol: ${protocolType}`);
                 return null;
             }
             result = await targetProtocol.requestPermissionDevice(showAllDevices);
@@ -519,13 +393,7 @@ class Serial extends EventTarget {
         }
     }
 
-    /**
-     * Whether MSP should accept a frame despite a checksum mismatch. The connected transport decides
-     * per device and per frame (only BT-11/CC2541 bridges, which corrupt the checksum to 0xff). No
-     * transport means no bypass, and the base rule in SerialTransport never bypasses.
-     * @param expectedChecksum - the checksum byte received on the wire
-     * @param computedChecksum - the checksum MSP calculated over the frame
-     */
+    /** Whether MSP accepts a frame with a bad checksum. The connected transport decides. */
     shouldBypassCrc(expectedChecksum: number, computedChecksum: number): boolean {
         if (!this.connected) {
             return false;
@@ -533,17 +401,11 @@ class Serial extends EventTarget {
         return this._protocol?.shouldBypassCrc(expectedChecksum, computedChecksum) ?? false;
     }
 
-    /**
-     * Get connection status
-     */
     get connected(): boolean {
         return this._protocol?.connected || false;
     }
 
-    /**
-     * The id of the connected device. Every transport sets it to the path it was connected with,
-     * so it matches the device's entry in the device lists.
-     */
+    /** The path the current link was opened with. It matches the entry in the device lists. */
     get connectionId(): string | null {
         return this._protocol?.connectionId ?? null;
     }
@@ -563,22 +425,13 @@ class Serial extends EventTarget {
         return this._protocol?.bytesSent ?? 0;
     }
 
-    /**
-     * The kind of link the current transport provides: "serial", "bluetooth", "tcp" or "virtual".
-     * The value comes from the slot the transport is registered in, not from its class name, so
-     * it is the same on every platform and survives minification.
-     * @returns null before the first connect, or when the path has no transport on this platform.
-     */
+    /** The kind of link of the current transport, from its slot. Null when there is no transport. */
     get protocol(): SerialConnectionType | null {
         const name = this._protocols.find((p) => p.instance === this._protocol)?.name;
-        if (!name) {
-            return null;
-        }
-        return name === "websocket" ? "tcp" : name;
+        return name ? connectionType(name) : null;
     }
 }
 
-// Export a singleton instance
 export const serial = new Serial();
 
 // The leases of the connection manager open and close the link through the facade.

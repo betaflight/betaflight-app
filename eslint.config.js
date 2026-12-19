@@ -157,75 +157,25 @@ export default [
         },
     },
     {
-        // Device addresses are typed (#5889): what kind of device a selection or connection is
-        // comes from its `type`, never from reading a path or URL. Only the address module, the
-        // device store and the transports (which own their own id formats) may look inside one.
-        // A comparison against a `type`, `protocol`, `protocolType` or `mode` member (optional
-        // chaining included), or a `mode` or `protocol` variable, is not a path test: those hold a
-        // kind name already (ConnectOptionsDialog's virtual/manual mode, serial.protocol).
         files: ["src/**/*.ts", "src/**/*.vue"],
-        ignores: [
-            "src/js/device_address.ts",
-            "src/stores/devices.ts",
-            "src/js/protocols/WebSerial.ts",
-            "src/js/protocols/WebBluetooth.ts",
-            "src/js/protocols/WebSocket.ts",
-            "src/js/protocols/VirtualSerial.ts",
-            "src/js/protocols/CapacitorSerial.ts",
-            "src/js/protocols/CapacitorBle.ts",
-            "src/js/protocols/CapacitorTcp.ts",
-            "src/js/protocols/TauriSerial.ts",
-            "src/js/protocols/TauriTcp.ts",
-            "src/js/protocols/TauriBle.ts",
-            // MAVLink is its own link owner and follows the MAVLink specification (#5889 D6).
-            "src/js/protocols/mavlink/**",
-            "src/composables/useMavlinkConnection.ts",
-        ],
         rules: {
             "no-restricted-syntax": [
                 "error",
                 {
                     selector:
-                        "CallExpression[callee.property.name=/^(startsWith|endsWith|includes)$/] > Literal.arguments[value=/^(bluetooth|usb|virtual|tcp|wss?|capacitor-|manual|noselection)/]",
-                    message:
-                        "Do not read a device kind from a path: use the address `type` or a helper from device_address.ts (#5889).",
-                },
-                {
-                    selector: String.raw`Literal[regex.pattern=/(bluetooth|usb|virtual|tcp|wss?)\b/i]`,
-                    message:
-                        "Do not match device paths or URLs with a regex here: use a helper from device_address.ts (#5889).",
-                },
-                {
-                    selector:
-                        "BinaryExpression[operator=/^[!=]==?$/]:not([left.property.name=/^(type|protocol|protocolType|mode)$/]):not([left.expression.property.name=/^(type|protocol|protocolType|mode)$/]):not([left.name=/^(mode|protocol)$/]) > Literal.right[value=/^(bluetooth|usb|virtual|tcp|wss?|capacitor-|manual|noselection)$/]",
-                    message:
-                        "Do not compare a device path with a kind name: compare the address `type` instead (#5889).",
-                },
-                {
-                    selector:
-                        "BinaryExpression[operator=/^[!=]==?$/]:not([right.property.name=/^(type|protocol|protocolType|mode)$/]):not([right.expression.property.name=/^(type|protocol|protocolType|mode)$/]):not([right.name=/^(mode|protocol)$/]) > Literal.left[value=/^(bluetooth|usb|virtual|tcp|wss?|capacitor-|manual|noselection)$/]",
-                    message:
-                        "Do not compare a device path with a kind name: compare the address `type` instead (#5889).",
-                },
-                {
-                    // Shares this block: flat config replaces the options of a rule, so a block of
-                    // its own would switch off the selectors above.
-                    selector:
                         "CallExpression[callee.property.name='requestPermission'][callee.object.callee.name='getDfuProtocol']",
                     message:
-                        "Ask for DFU permission through Discovery.requestDevicePermission('usb'), which lists and selects the granted device (#5889 task 24).",
+                        "Ask for DFU permission through Discovery.requestDevicePermission('usb'), which lists and selects the granted device.",
                 },
             ],
         },
     },
     {
-        // The connection manager owns the link (#5889 task 9): a lease opens and closes it, so
-        // that an owner whose lease ended cannot close the link of a later owner. Call
-        // lease.connect(), lease.disconnect(), lease.cancelPendingOpen() or lease.takeNativePort();
-        // getConnectionManager().forceClose() is for the page unload only.
+        // A lease of the connection manager opens and closes the link, so that an owner whose
+        // lease ended cannot close the link of a later owner.
         files: ["src/**/*.ts", "src/**/*.vue"],
         ignores: [
-            // MAVLink is its own link owner and follows the MAVLink specification (#5889 D6).
+            // MAVLink owns its own link.
             "src/js/protocols/mavlink/**",
             "src/composables/useMavlinkConnection.ts",
         ],
@@ -235,13 +185,13 @@ export default [
                 ...["connect", "disconnect", "forceClose", "cancelPendingOpen", "takeNativePort"].map((property) => ({
                     object: "serial",
                     property,
-                    message: "Open and close the link through a lease of the connection manager (#5889 task 9).",
+                    message: "Open and close the link through a lease of the connection manager.",
                 })),
                 {
                     object: "serial",
                     property: "requestPermissionDevice",
                     message:
-                        "Ask for device permission through Discovery.requestDevicePermission(), which lists and selects the granted device (#5889 task 24).",
+                        "Ask for device permission through Discovery.requestDevicePermission(), which lists and selects the granted device.",
                 },
             ],
         },

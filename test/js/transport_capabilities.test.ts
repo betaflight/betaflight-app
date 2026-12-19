@@ -21,15 +21,7 @@
 
 import { describe, expect, it, vi } from "vitest";
 
-// ---------------------------------------------------------------------------
-// The capabilities of each real transport class.
-//
-// The flags replace the old platform tests: AutoBackup tested a "capacitor-" path prefix, and
-// canOpen() read a _hasRawTcp field. A wrong flag changes what the app does on one platform
-// (for example, a backup on Android loses the device), so this table pins each value.
-//
-// The native APIs are mocked so that each constructor runs without a device or a plugin.
-// ---------------------------------------------------------------------------
+// A wrong flag changes what the app does on one platform, so this table pins each value.
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async () => undefined), Channel: class {} }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(async () => () => {}) }));
@@ -43,17 +35,17 @@ vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 
 const TRANSPORTS = [
     // The only transport that hands esptool-js a W3C SerialPort.
-    ["WebSerial", { permissionPrompt: true, serialOptions: true, backupSupported: true, nativePort: true }],
-    ["WebBluetooth", { permissionPrompt: true }],
+    ["WebSerial", { serialOptions: true, backupSupported: true, nativePort: true }],
+    ["WebBluetooth", {}],
     ["WebSocket", {}],
     ["VirtualSerial", {}],
-    ["TauriSerial", { permissionPrompt: true, serialOptions: true, backupSupported: true }],
+    ["TauriSerial", { serialOptions: true, backupSupported: true }],
     ["TauriTcp", { rawTcp: true }],
-    ["TauriBle", { permissionPrompt: true }],
+    ["TauriBle", {}],
     // No backupSupported: a close of the port on Android loses the device.
-    ["CapacitorSerial", { permissionPrompt: true, serialOptions: true }],
+    ["CapacitorSerial", { serialOptions: true }],
     ["CapacitorTcp", { rawTcp: true }],
-    ["CapacitorBle", { permissionPrompt: true }],
+    ["CapacitorBle", {}],
 ] as const;
 
 describe("transport capabilities", () => {
@@ -66,7 +58,6 @@ describe("transport capabilities", () => {
 
         expect(transport.capabilities).toEqual({
             rawTcp: false,
-            permissionPrompt: false,
             serialOptions: false,
             backupSupported: false,
             nativePort: false,

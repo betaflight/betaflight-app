@@ -20,16 +20,9 @@
  */
 
 /**
- * Device addresses: what the app selects and connects to.
- *
- * This module owns every conversion between a string and an address, and it is the only code
- * outside the transports that may look inside a path or URL. Everything else asks it, so the
- * rules are in one place (ESLint enforces this, see eslint.config.js).
- *
- * The safety rule: no string from outside the app (a deeplink, a bookmark, a typed or stored
- * manual target) can produce a virtual or a listed-device address. Such a string only ever
- * becomes a manual address, and a manual target can only reach the serial, tcp or websocket
- * transport (resolveManual).
+ * Device addresses: what the app selects and connects to. Outside the transports, only this
+ * module looks inside a path or URL. A string from outside the app (a deeplink, a bookmark, a
+ * manual target) only becomes a manual address, never a virtual or a listed-device address.
  */
 
 import { isDeeplinkTarget } from "./utils/connectDeeplink";
@@ -44,11 +37,7 @@ export type ListedAddress =
     | { type: "bluetooth"; id: string }
     | { type: "tcp"; id: string };
 
-/**
- * What the device picker selects. A manual selection reads its target from the device store's
- * portOverride when it connects, and a virtual one reads the API version the same way.
- * "Nothing selected" is null.
- */
+/** What the device picker selects. Manual and virtual read their values from the store at connect. */
 export type DeviceAddress = ListedAddress | { type: "manual" } | { type: "virtual" };
 
 /** A manual target, as connected to. */
@@ -63,10 +52,7 @@ export interface VirtualAddress {
     apiVersion: string;
 }
 
-/**
- * What a connection is opened to. Manual and virtual carry the values taken when the connection
- * started, so a later edit of the stored target or version does not change them.
- */
+/** What a connection is opened to, with the manual and virtual values from the start of the connection. */
 export type ResolvedAddress = ListedAddress | ManualAddress | VirtualAddress;
 
 /** What `serial.connect` accepts. A DFU device is flashed, never connected through the facade. */
@@ -78,25 +64,16 @@ export type ManualTransport = "serial" | "tcp" | "websocket";
 /** Where an external string came from. Each source has its own rules in parseAddress. */
 export type AddressSource = "deeplink" | "manual" | "bookmark";
 
-// A host name, an IPv4 address, or an IPv6 address in brackets, with an optional port.
-// The pattern permits the underscore. mDNS host names can contain an underscore, for example
-// elrs_rx.local. An IPv6 address must have brackets, as in a URL, for example [fe80::1]:5761.
+// A host name, IPv4, or [IPv6], with an optional port. mDNS names can have "_" (elrs_rx.local).
 const HOST = String.raw`(?:\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::\d+)?`;
-/**
- * Makes a regular expression for "<scheme>://host[:port][/path]".
- * @param scheme - one scheme, or an alternation of schemes, for example "wss?".
- * @returns the case-insensitive pattern for that scheme.
- */
+/** A case-insensitive pattern for "<scheme>://host[:port][/path]". */
 const urlPattern = (scheme: string): RegExp => new RegExp(`^(?:${scheme})://${HOST}(?:/.*)?$`, "i");
 const WEBSOCKET_URL = urlPattern("wss?");
 const TCP_URL = urlPattern("tcp");
 
 /**
- * The transport a manual target is opened with, judged by its scheme. WebSocket endpoints
- * (ws://, wss://) use the HTTP upgrade handshake, so they need the WebSocket transport rather
- * than raw TCP. Anything that is not a network URL is a serial path, such as /dev/rfcomm0.
- * @param target - a manual target
- * @returns the transport kind; never virtual, Bluetooth or USB
+ * The transport for a manual target, from its scheme. ws:// and wss:// need the WebSocket
+ * handshake, so they do not use raw TCP. A target that is not a network URL is a serial path.
  */
 export function resolveManual(target: string): ManualTransport {
     const text = target.trim();
@@ -109,47 +86,15 @@ export function resolveManual(target: string): ManualTransport {
     return "serial";
 }
 
-/**
- * Whether a manual target needs a raw TCP socket (tcp://), which a browser does not have.
- * @param target - a manual target
- */
-export function isRawTcpTarget(target: string): boolean {
-    return resolveManual(target) === "tcp";
-}
-
-/**
- * Whether a manual target is a network address (ws://, wss:// or tcp://).
- * @param target - a manual target
- */
-export function isNetworkTarget(target: string): boolean {
-    return resolveManual(target) !== "serial";
-}
-
-/**
- * Whether an address is a network link: a listed network bridge, or a manual network target.
- * @param address - a resolved address
- */
+/** Whether an address is a network link: a listed bridge, or a manual network target. */
 export function isNetworkAddress(address: ResolvedAddress | null | undefined): boolean {
-    if (!address) {
-        return false;
+    if (address?.type === "manual") {
+        return resolveManual(address.target) !== "serial";
     }
-    if (address.type === "manual") {
-        return isNetworkTarget(address.target);
-    }
-    return address.type === "tcp";
+    return address?.type === "tcp";
 }
 
-/**
- * Turns a string from outside the app into an address.
- *
- * Every source yields a manual address or nothing, so no string can select virtual mode or a
- * listed device. A deeplink must also pass the connect-deeplink rules: a ws://, wss:// or tcp://
- * URL with a host, no fragment, at most 512 characters. Bookmarks are sanitised by their store
- * before they get here.
- * @param text - the string as entered, linked or saved
- * @param source - where the string came from
- * @returns the manual address with its target, or null when the string is not acceptable
- */
+/** Turns a string from outside the app into a manual address. A deeplink must also pass isDeeplinkTarget(). */
 export function parseAddress(text: string, source: AddressSource): ManualAddress | null {
     const target = typeof text === "string" ? text.trim() : "";
     if (!target) {
@@ -167,13 +112,7 @@ export interface AddressSettings {
     virtualApiVersion: string;
 }
 
-/**
- * The address a selection connects to, with the manual target and virtual API version taken
- * from the settings now.
- * @param selection - the selected address
- * @param settings - the device store's portOverride and virtualApiVersion
- * @returns a new object, safe to keep after the selection or settings change
- */
+/** The address a selection connects to, with the current settings. Returns a new object. */
 export function resolveAddress(selection: DeviceAddress, settings: AddressSettings): ResolvedAddress {
     switch (selection.type) {
         case "manual":
@@ -185,11 +124,7 @@ export function resolveAddress(selection: DeviceAddress, settings: AddressSettin
     }
 }
 
-/**
- * A listed-device address.
- * @param type - the list the device is in
- * @param id - the transport's id for it
- */
+/** A listed-device address. The id is the path that the transport lists. */
 export function listedAddress(type: ListedType, id: string): ListedAddress {
     return { type, id } as ListedAddress;
 }
@@ -207,10 +142,7 @@ export function isConnectable(address: ResolvedAddress | null | undefined): addr
     return !!address && address.type !== "usb";
 }
 
-/**
- * Compares two addresses by value. Use this rather than `===`: the store hands out reactive
- * proxies, which are never identical to the objects they wrap.
- */
+/** Compares two addresses by value. Do not use `===`: the store gives reactive proxies. */
 export function sameAddress(a: AnyAddress, b: AnyAddress): boolean {
     if (!a || !b) {
         return !a && !b;
@@ -221,7 +153,7 @@ export function sameAddress(a: AnyAddress, b: AnyAddress): boolean {
     return addressValue(a) === addressValue(b);
 }
 
-// The value that tells two addresses of one type apart; undefined for an unresolved selection.
+// The value that tells two addresses of one type apart. Unlike describeAddress(), virtual gives its API version.
 function addressValue(address: DeviceAddress | ResolvedAddress): string | undefined {
     if ("id" in address) {
         return address.id;
@@ -235,12 +167,7 @@ function addressValue(address: DeviceAddress | ResolvedAddress): string | undefi
     return undefined;
 }
 
-/**
- * Whether a transport path names the device an address points at. A manual target that is a
- * serial path (/dev/rfcomm0) matches that path too, so removing it still disconnects.
- * @param address - the resolved address
- * @param path - a path a transport reported, for example in a removedDevice event
- */
+/** Whether a transport path names the device of an address. A manual serial path matches too. */
 export function addressMatchesPath(
     address: ResolvedAddress | null | undefined,
     path: string | null | undefined,
@@ -254,30 +181,13 @@ export function addressMatchesPath(
     return address.type === "manual" && address.target === path;
 }
 
-/**
- * The string a transport is opened with: the device id, the manual target, or "virtual".
- * @param address - the address being connected to
- */
-export function connectionPath(address: ConnectableAddress): string {
-    if (address.type === "manual") {
-        return address.target;
-    }
-    if (address.type === "virtual") {
-        return "virtual";
-    }
-    return address.id;
-}
-
-/**
- * A short text for logs and messages: the device id, the manual target, or "virtual".
- * @param address - the address, or null for none
- */
+/** The path a transport opens, also for logs: the device id, the manual target, or "virtual". Empty for none. */
 export function describeAddress(address: ResolvedAddress | null | undefined): string {
     if (!address) {
         return "";
     }
-    if (address.type === "usb") {
-        return address.id;
+    if (address.type === "manual") {
+        return address.target;
     }
-    return connectionPath(address);
+    return address.type === "virtual" ? "virtual" : address.id;
 }

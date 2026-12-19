@@ -235,7 +235,6 @@ function parseId(value: unknown): number | undefined {
 class TauriSerial extends SerialTransport {
     readonly capabilities: TransportCapabilities = {
         ...NO_CAPABILITIES,
-        permissionPrompt: true,
         serialOptions: true,
         backupSupported: true,
     };

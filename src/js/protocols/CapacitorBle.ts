@@ -76,7 +76,6 @@ const plugin = (Capacitor as typeof Capacitor & { Plugins?: { BetaflightBle?: Be
 class CapacitorBle extends SerialTransport {
     readonly capabilities: TransportCapabilities = {
         ...NO_CAPABILITIES,
-        permissionPrompt: true,
     };
 
     /** The native scan record of each listed device, by path. */
