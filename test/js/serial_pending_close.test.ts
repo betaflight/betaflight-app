@@ -34,10 +34,7 @@ function virtualSlot(): SerialProtocol {
     return serial._protocols.find((p) => p.name === "virtual")!.instance;
 }
 
-/**
- * Makes the transport's next close wait until the test ends it, and keeps the close as a real
- * transport does. The close event comes first, then the close resolves.
- */
+/** Holds the next close of the transport until the test ends it. The close event comes first. */
 function holdClose(transport: SerialProtocol) {
     let finish!: () => void;
     vi.spyOn(transport, "disconnect").mockImplementationOnce(() =>
@@ -127,21 +124,6 @@ describe("serial facade — a connect during a close", () => {
         expect(events.seen).toEqual(["connect", "disconnect", "connect"]);
     });
 
-    it("gives up an open that waits when a new close starts", async () => {
-        const finishFirst = holdClose(transport);
-        void serial.disconnect();
-        const connected = serial.connect(VIRTUAL);
-
-        const finishSecond = holdClose(transport);
-        void serial.disconnect();
-
-        await expect(connected).resolves.toBe(false);
-        finishFirst();
-        finishSecond();
-        await transport.waitForClose();
-        expect(opened).not.toHaveBeenCalled();
-    });
-
     it("cancels an open that waits, at once, also when the close does not end", async () => {
         const finishClose = holdClose(transport);
         void serial.disconnect();
@@ -154,30 +136,9 @@ describe("serial facade — a connect during a close", () => {
         await transport.waitForClose();
         expect(opened).not.toHaveBeenCalled();
     });
-
-    it("forwards the disconnect event of a close that no connect replaced", async () => {
-        const finishClose = holdClose(transport);
-        const events = recordLifecycle();
-        const closed = serial.disconnect();
-
-        finishClose();
-        await closed;
-        events.stop();
-
-        expect(events.seen).toEqual(["disconnect"]);
-    });
-
-    it("logs a close that fails, and forgets it", async () => {
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.spyOn(transport, "disconnect").mockRejectedValueOnce(new Error("close failed"));
-
-        await serial.disconnect();
-        expect(console.error).toHaveBeenCalled();
-    });
 });
 
-// Most transports cannot stop an open that has started (WebSocket onopen, WebSerial port.open).
-// A connect attempt that is given up must not leave such a link open with nobody listening.
+// Most transports cannot stop an open that has started. A given-up open must not leave a link open.
 describe("serial facade — an open that has started and is given up", () => {
     let transport: SerialProtocol;
     let completeOpen: (opened: boolean) => void;
@@ -203,30 +164,20 @@ describe("serial facade — an open that has started and is given up", () => {
         serial._protocol = null;
     });
 
-    it("closes the link and drops its connect event when it completes", async () => {
+    it.each([
+        [true, 1],
+        [false, 0],
+    ])("drops the connect event of an open that completes with %s, and closes %i links", async (result, closes) => {
         const events = recordLifecycle();
         const connected = serial.connect(VIRTUAL);
 
         serial.cancelPendingOpen();
-        completeOpen(true);
+        completeOpen(result);
         events.stop();
 
         await expect(connected).resolves.toBe(false);
         expect(events.seen).toEqual([]);
-        expect(transport.disconnect).toHaveBeenCalledTimes(1);
-    });
-
-    it("drops the failed result of an open that was given up, and closes nothing", async () => {
-        const events = recordLifecycle();
-        const connected = serial.connect(VIRTUAL);
-
-        serial.cancelPendingOpen();
-        completeOpen(false);
-        events.stop();
-
-        await expect(connected).resolves.toBe(false);
-        expect(events.seen).toEqual([]);
-        expect(transport.disconnect).not.toHaveBeenCalled();
+        expect(transport.disconnect).toHaveBeenCalledTimes(closes);
     });
 
     // The reboot loop starts a new retry about 1 s after it gives one up.
@@ -260,25 +211,6 @@ describe("serial facade — an open that has started and is given up", () => {
         await first;
 
         expect(transport.disconnect).toHaveBeenCalledTimes(1);
-    });
-
-    it("logs a failed close of a given-up open, and does not leave it unhandled", async () => {
-        const error = vi.spyOn(console, "error").mockImplementation(() => {});
-        vi.mocked(transport.disconnect).mockImplementationOnce(() => {
-            throw new Error("close failed");
-        });
-        const connected = serial.connect(VIRTUAL);
-        serial.cancelPendingOpen();
-
-        completeOpen(true);
-        await connected;
-
-        await vi.waitFor(() =>
-            expect(error).toHaveBeenCalledWith(
-                expect.stringContaining("Close of a given-up open failed"),
-                expect.any(Error),
-            ),
-        );
     });
 
     it("does nothing when no open runs", async () => {

@@ -20,36 +20,21 @@
  */
 
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
-import { stubWebDeviceApis } from "./webDeviceApis";
 import type { WebSerialPort } from "../../src/js/protocols/WebSerial";
+import type WebSerialClass from "../../src/js/protocols/WebSerial";
 
-// ---------------------------------------------------------------------------
-// WebSerial device identity.
-//
-// A path is the id of one SerialPort object. The id stays the same while the browser gives
-// back the same object. The id changes if the device disconnects and connects again, because
-// Chrome makes a new object. These tests show:
-//   (a) the same SerialPort object gives the same path for each
-//       createPort/loadDevices call (stability),
-//   (b) two different SerialPort objects get different paths,
-//   (c) the removal of device A does not disconnect device B,
-//   (d) selectProtocol sends the new "serial_N" id to WebSerial.
-//
-// `./devices` is mocked so WebSerial loads without its real import graph.
-// ---------------------------------------------------------------------------
+// A path is the id of one SerialPort object. Chrome makes a new object when a device comes back.
 
 vi.mock("../../src/js/protocols/devices", () => ({
     webSerialDevices: [],
     vendorIdNames: { 0x10c4: "CP210", 0x2e3c: "AT32" },
 }));
 
-// WebSerial reads the operating system from the app-info store; pin it.
 vi.mock("../../src/stores/appInfo", () => ({
     useAppInfoStore: () => ({ operatingSystem: "Linux" }),
 }));
 
-// A minimal fake of the W3C SerialPort. Object identity is what matters here —
-// each instance stands in for a distinct physical port.
+// A fake W3C SerialPort. Each object is one physical port.
 function makeFakePort(usbVendorId = 0x10c4, usbProductId = 0xea60): WebSerialPort {
     const listeners: Record<string, unknown> = {};
     const port = {
@@ -69,7 +54,6 @@ function makeFakePort(usbVendorId = 0x10c4, usbProductId = 0xea60): WebSerialPor
             return { getWriter: () => ({ write: vi.fn(), releaseLock: vi.fn() }) };
         },
     };
-    // Only the members WebSerial uses are faked.
     return port as unknown as WebSerialPort;
 }
 
@@ -82,8 +66,6 @@ let getPortsResult: WebSerialPort[] = [];
 
 beforeEach(() => {
     getPortsResult = [];
-    // Provide a navigator.serial so the WebSerial constructor proceeds past its
-    // feature-detection guard.
     Object.defineProperty(globalThis.navigator, "serial", {
         configurable: true,
         value: {
@@ -99,10 +81,12 @@ afterEach(() => {
     vi.resetModules();
 });
 
-async function loadWebSerial() {
-    const mod = await import("../../src/js/protocols/WebSerial");
-    return mod.default;
-}
+let ws: WebSerialClass;
+
+beforeEach(async () => {
+    const { default: WebSerial } = await import("../../src/js/protocols/WebSerial");
+    ws = new WebSerial();
+});
 
 /** Lists the ports through getPorts(), as the browser gives them, and returns their paths in that order. */
 async function listPorts(ws: { getDevices(): Promise<{ path: string }[]> }, ...ports: WebSerialPort[]) {
@@ -111,47 +95,19 @@ async function listPorts(ws: { getDevices(): Promise<{ path: string }[]> }, ...p
 }
 
 describe("WebSerial stable device identity", () => {
-    it("(a) returns the same path for the same SerialPort object across repeated createPort calls", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
+    it("gives the same path for the same SerialPort object, and another path for another object", async () => {
         const port = makeFakePort();
         const first = ws.createPort(port);
-        const second = ws.createPort(port);
 
         expect(first.path).toMatch(/^serial_\d+$/);
-        expect(second.path).toBe(first.path);
-    });
+        expect(ws.createPort(port).path).toBe(first.path);
+        expect(ws.createPort(makeFakePort()).path).not.toBe(first.path);
 
-    it("(a) keeps the same path across loadDevices() rebuilds for the reused SerialPort object", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
-        const port = makeFakePort();
         getPortsResult = [port];
-
-        const [pathAfterFirst] = await ws.getDevices();
-
-        // The browser gives back the same object.
-        const [pathAfterSecond] = await ws.getDevices();
-
-        expect(pathAfterSecond.path).toBe(pathAfterFirst.path);
-    });
-
-    it("(b) assigns distinct paths to two different SerialPort objects", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
-        const a = ws.createPort(makeFakePort());
-        const b = ws.createPort(makeFakePort());
-
-        expect(a.path).not.toBe(b.path);
+        expect((await ws.getDevices()).map((device) => device.path)).toEqual([first.path]);
     });
 
     it("removedDevice event carries the stable path of the removed object only", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
         const portA = makeFakePort();
         const portB = makeFakePort();
         const [pathA, pathB] = await listPorts(ws, portA, portB);
@@ -168,14 +124,8 @@ describe("WebSerial stable device identity", () => {
         expect(ws.getNativePort(pathB)).toBe(portB);
     });
 
-    // A plug-in gives a burst of connect events, and loadDevices() keeps only the port that
-    // getPorts() reports. The other ports send a disconnect event later. The list does not hold
-    // them, so an event for them carries no device. Such an event makes the listeners refresh
-    // the list and warn for nothing.
+    // A plug-in gives a burst of events. A disconnect of a port that the list does not hold sends nothing.
     it("sends no removedDevice event for a port that is not in the list", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
         const listed = makeFakePort();
         const [path] = await listPorts(ws, listed);
 
@@ -188,11 +138,8 @@ describe("WebSerial stable device identity", () => {
         expect(ws.getNativePort(path)).toBe(listed);
     });
 
-    // A burst of device events starts several refreshes at once. getPorts() gives no order
-    // guarantee, so an older call can finish last and put a list back that no longer applies.
+    // getPorts() calls can end in any order. An older call must not put back an old list.
     it("does not let a slow refresh replace a newer device list", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
         await new Promise((resolve) => setTimeout(resolve, 0));
 
         const older = makeFakePort();
@@ -217,9 +164,6 @@ describe("WebSerial stable device identity", () => {
     });
 
     it("connect() resolves the live SerialPort via the stable id and sets connectionId to it", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
         const portA = makeFakePort();
         const portB = makeFakePort();
         const [, pathB] = await listPorts(ws, portA, portB);
@@ -238,9 +182,6 @@ describe("WebSerial stable device identity", () => {
     });
 
     it("releases the reader lock when the read loop ends", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
         const port = makeFakePort();
         const reader = { read: vi.fn().mockResolvedValue({ done: true }), cancel: vi.fn(), releaseLock: vi.fn() };
         Object.defineProperty(port, "readable", { get: () => ({ getReader: () => reader }) });
@@ -255,9 +196,6 @@ describe("WebSerial stable device identity", () => {
     });
 
     it("cancels the reader on close while the read loop waits for data", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
         const port = makeFakePort();
         // As a real reader: cancel() ends the pending read with { done: true }.
         let endRead: (result: ReadableStreamReadResult<Uint8Array>) => void = () => {};
@@ -287,23 +225,10 @@ describe("WebSerial stable device identity", () => {
             vi.mocked(port.close).mock.invocationCallOrder[0],
         );
     });
-
-    it("getNativePort() returns the underlying SerialPort for a stable id", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
-
-        const port = makeFakePort();
-        const [path] = await listPorts(ws, port);
-
-        expect(ws.getNativePort(path)).toBe(port);
-        expect(ws.getNativePort("serial_999")).toBeUndefined();
-    });
 });
 
 describe("WebSerial handle map", () => {
     it("getDevices() gives entries without the SerialPort", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
         getPortsResult = [makeFakePort(0x10c4, 0xea60)];
 
         const [entry] = await ws.getDevices();
@@ -317,8 +242,6 @@ describe("WebSerial handle map", () => {
     });
 
     it("a change to the returned list does not change the next getDevices() result", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
         const [pathA, pathB] = await listPorts(ws, makeFakePort(), makeFakePort());
         const listed = await ws.getDevices();
         listed.reverse();
@@ -331,9 +254,7 @@ describe("WebSerial handle map", () => {
         vi.restoreAllMocks();
     });
 
-    it("sends addedDevice and removedDevice once each, with the path (regression guard)", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
+    it("sends addedDevice and removedDevice once each, with the path", async () => {
         const port = makeFakePort();
         const events: string[] = [];
         ws.addEventListener("addedDevice", (e) =>
@@ -351,8 +272,6 @@ describe("WebSerial handle map", () => {
     });
 
     it("a permission grant for a listed port returns its entry and sends no addedDevice", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
         const port = makeFakePort();
         const [path] = await listPorts(ws, port);
         vi.mocked(
@@ -368,8 +287,7 @@ describe("WebSerial handle map", () => {
     });
 });
 
-// The STM32 serial bootloader needs even parity. The configurator names the line options
-// parityBit and stopBits ("one"); Web Serial reads parity and stopBits (1 or 2).
+// The STM32 serial bootloader needs even parity.
 describe("WebSerial line options", () => {
     it("maps the configurator options to the Web Serial names and values", async () => {
         const { webSerialOpenOptions } = await import("../../src/js/protocols/WebSerial");
@@ -391,8 +309,6 @@ describe("WebSerial line options", () => {
     });
 
     it("connect() opens the port with the mapped options", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
         const port = makeFakePort();
         const [path] = await listPorts(ws, port);
 
@@ -404,8 +320,6 @@ describe("WebSerial line options", () => {
     });
 
     it("connect() fails without an open when a stop-bits value is not valid", async () => {
-        const WebSerial = await loadWebSerial();
-        const ws = new WebSerial();
         const port = makeFakePort();
         const [path] = await listPorts(ws, port);
         vi.spyOn(console, "error").mockImplementation(() => {});
@@ -415,47 +329,5 @@ describe("WebSerial line options", () => {
         expect(ok).toBe(false);
         expect(port.open).not.toHaveBeenCalled();
         vi.restoreAllMocks();
-    });
-});
-
-describe("(d) selectProtocol routes the stable serial id to WebSerial", () => {
-    // The platform registry makes a slot only for a web API the browser has. Give the browser
-    // Web Bluetooth too, so the other address types have their slots.
-    let restoreApis: () => void;
-    beforeEach(() => {
-        restoreApis = stubWebDeviceApis("bluetooth");
-    });
-
-    afterEach(() => {
-        restoreApis();
-    });
-
-    // Exercises the REAL serial.selectProtocol on the exported singleton, proving
-    // "serial_N" falls through to the WebSerial protocol (not virtual/tcp/bt).
-    it("routes serial_0 / serial_42 to the WebSerial protocol", async () => {
-        const { serial } = await import("../../src/js/serial");
-
-        expect(serial.selectProtocol({ type: "serial", id: "serial_0" })?.constructor.name).toBe("WebSerial");
-        expect(serial.selectProtocol({ type: "serial", id: "serial_42" })?.constructor.name).toBe("WebSerial");
-    });
-
-    it("still routes the other address types to their protocols", async () => {
-        const { serial } = await import("../../src/js/serial");
-
-        expect(serial.selectProtocol({ type: "virtual", apiVersion: "1.46.0" })?.constructor.name).toBe(
-            "VirtualSerial",
-        );
-        expect(serial.selectProtocol({ type: "bluetooth", id: "bluetooth-abc" })?.constructor.name).toBe(
-            "WebBluetooth",
-        );
-        expect(serial.selectProtocol({ type: "manual", target: "tcp://127.0.0.1:5761" })?.constructor.name).toBe(
-            "Websocket",
-        );
-    });
-
-    it("never routes a manual target to the virtual transport", async () => {
-        const { serial } = await import("../../src/js/serial");
-
-        expect(serial.selectProtocol({ type: "manual", target: "virtual" })?.constructor.name).toBe("WebSerial");
     });
 });

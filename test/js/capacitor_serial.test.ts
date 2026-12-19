@@ -101,7 +101,7 @@ describe("CapacitorSerial", () => {
         expect(Object.keys(listed[0]).sort()).toEqual(["displayName", "path", "productId", "vendorId"]);
     });
 
-    // Regression guard: getDevices() reloads, so a caller cannot change the next result.
+    // getDevices() reloads, so a caller cannot change the next result.
     it("returns the same list after a caller sorts or changes the result", async () => {
         plugin.getDevices.mockResolvedValue({ devices: [device, { ...device, deviceId: "1:2:3" }] });
         const first = await serial.getDevices();

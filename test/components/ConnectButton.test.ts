@@ -19,9 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-// The device picker reads its state from the device store (#5889). These mount the components and
-// change the store, to show the rendered picker follows: the label, the disabled state, the
-// auto-connect checkbox and the Options-dialog toggles.
+// The connect button and the Options dialog follow the device store.
 
 import { mount, shallowMount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";

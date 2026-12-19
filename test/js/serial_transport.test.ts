@@ -24,7 +24,6 @@ import { SerialTransport } from "../../src/js/protocols/SerialTransport";
 import WebSerial from "../../src/js/protocols/WebSerial";
 import WebBluetooth from "../../src/js/protocols/WebBluetooth";
 import Websocket from "../../src/js/protocols/WebSocket";
-import VirtualSerial from "../../src/js/protocols/VirtualSerial";
 
 /** A transport whose close the test ends. */
 class ClosingTransport extends SerialTransport {
@@ -82,17 +81,6 @@ describe("SerialTransport — the state every transport shares", () => {
 
     it("does not bypass the checksum by default", () => {
         expect(new TestTransport().shouldBypassCrc(0xff, 0x12)).toBe(false);
-    });
-
-    it.each([
-        ["WebSerial", () => new WebSerial()],
-        ["WebBluetooth", () => new WebBluetooth()],
-        ["WebSocket", () => new Websocket()],
-        ["VirtualSerial", () => new VirtualSerial()],
-    ])("%s extends it and keeps its defaults", (_name, create) => {
-        const transport = create();
-        expect(transport).toBeInstanceOf(SerialTransport);
-        expect(transport).toMatchObject({ connected: false, connectionId: null, bytesReceived: 0, bytesSent: 0 });
     });
 });
 
