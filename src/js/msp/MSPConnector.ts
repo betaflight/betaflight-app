@@ -79,7 +79,7 @@ class MSPConnectorImpl {
     }
 
     /** Closes the link through the lease of the flash. */
-    private closeLink(callback: (result: unknown) => void): Promise<boolean | void> {
+    private closeLink(callback: (result: unknown) => void): Promise<boolean> {
         if (!this.lease) {
             console.warn("MSPConnector: no lease, so no link to close");
             callback(false);

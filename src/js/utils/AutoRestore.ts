@@ -116,8 +116,6 @@ class AutoRestore {
         MSP.listen(mspHelper.process_data.bind(mspHelper));
 
         // Set connect timeout — if API version not received within CONNECT_TIMEOUT_MS, abort.
-        // This replaces the timeout of the open (see execute), so stop that one first.
-        removeTimeout(TIMEOUT_NAME);
         addTimeout(
             TIMEOUT_NAME,
             () => {
@@ -303,25 +301,13 @@ class AutoRestore {
 
         serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
 
-        // The open can wait for ever for a previous close that does not end (the transports
-        // do not limit that wait). Limit the open: when the time ends, give up the open and
-        // end the restore. onConnect replaces this timeout with the handshake timeout.
-        addTimeout(
-            TIMEOUT_NAME,
-            () => {
-                lease.cancelPendingOpen();
-                this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
-            },
-            CONNECT_TIMEOUT_MS,
-        );
-
         let opened = false;
         try {
             opened = await lease.connect(address, { baudRate: baud });
         } catch (error) {
             console.error("AutoRestore: Connection exception:", error);
         }
-        // A connect that returns after the timeout ended this restore must not end a later one.
+        // A drop during the open ended this restore.
         if (this._callback !== callback) {
             return;
         }

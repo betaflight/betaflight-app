@@ -58,12 +58,12 @@ import type { SerialConnectOptions } from "./serial";
 
 export type LeaseKind = "session" | "operation";
 
-type LinkCallback = (result: boolean | void) => void;
+type LinkCallback = (result: boolean) => void;
 
 /** The link that a lease opens and closes: the serial facade. */
 export interface LeaseLink {
     connect(address: ConnectableAddress, options?: SerialConnectOptions, callback?: LinkCallback): Promise<boolean>;
-    disconnect(callback?: LinkCallback): Promise<boolean | void>;
+    disconnect(callback?: LinkCallback): Promise<boolean>;
     cancelPendingOpen(): void;
     forceClose(): void;
     takeNativePort(address: ConnectableAddress): Promise<WebSerialPort | undefined>;
@@ -97,7 +97,7 @@ export interface Lease {
      * Closes the link, as serial.disconnect() does. The lease must be held, or no lease is held.
      * @returns the result of the close; false when it is refused
      */
-    disconnect(callback?: LinkCallback): Promise<boolean | void>;
+    disconnect(callback?: LinkCallback): Promise<boolean>;
     /** Gives up a pending open, as serial.cancelPendingOpen() does. The same rule as disconnect(). */
     cancelPendingOpen(): void;
     /**
@@ -193,7 +193,7 @@ class OwnedLease implements Lease {
         return result;
     }
 
-    async disconnect(callback?: LinkCallback): Promise<boolean | void> {
+    async disconnect(callback?: LinkCallback): Promise<boolean> {
         this.linkAddress = null;
         if (!this.mayClose()) {
             console.warn(

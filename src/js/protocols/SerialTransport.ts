@@ -103,6 +103,9 @@ export function serialLineOptions(options: { parityBit?: string; stopBits?: numb
  */
 type ReceivedBytes = Event | { detail: { byteLength: number } };
 
+/** The longest time that a close can take. Then the transport logs it and treats the link as closed. */
+export const CLOSE_TIMEOUT_MS = 5000;
+
 /**
  * The state that every serial transport shares. A transport extends this class and keeps its
  * device and link code. The facade (serial.ts) reads this state from the active transport.
@@ -190,14 +193,22 @@ export abstract class SerialTransport extends EventTarget {
 
     /**
      * Keeps a close of this transport until it ends, so that the next open waits for it. A close
-     * also cancels each open that waits. A transport calls it from disconnect() with the promise
-     * of its close.
+     * that does not end in CLOSE_TIMEOUT_MS is given up. A transport calls it from disconnect().
      * @param close - the close, which resolves or rejects when it ends
-     * @returns the same close
+     * @returns the close; false when it was given up
      */
-    protected trackClose<T>(close: Promise<T>): Promise<T> {
+    protected trackClose(close: Promise<boolean>): Promise<boolean> {
         this.cancelWaitingOpens();
-        const pending: Promise<void> = Promise.allSettled([this.pendingClose, close]).then(() => {
+        const bounded = new Promise<boolean>((resolve, reject) => {
+            const timer = setTimeout(() => {
+                console.warn(
+                    `${this.constructor.name}: the close did not end in ${CLOSE_TIMEOUT_MS} ms. It is given up.`,
+                );
+                resolve(false);
+            }, CLOSE_TIMEOUT_MS);
+            close.finally(() => clearTimeout(timer)).then(resolve, reject);
+        });
+        const pending: Promise<void> = Promise.allSettled([this.pendingClose, bounded]).then(() => {
             if (this.pendingClose === pending) {
                 this.pendingClose = null;
                 this.lastCloseEndedAt = Date.now();
@@ -207,7 +218,7 @@ export abstract class SerialTransport extends EventTarget {
             }
         });
         this.pendingClose = pending;
-        return close;
+        return bounded;
     }
 
     /**
@@ -257,10 +268,7 @@ export abstract class SerialTransport extends EventTarget {
         return this.pendingClose !== null;
     }
 
-    /**
-     * Waits until no close of this transport is running. The wait has no limit: a port that is
-     * still closing cannot open again, and the events of the close must not reach the next link.
-     */
+    /** Waits until no close of this transport is running, or until each was given up. */
     async waitForClose(): Promise<void> {
         while (this.pendingClose) {
             // A new close can start during the wait, so check again after each one.

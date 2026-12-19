@@ -92,7 +92,7 @@ type ListedDevice = SerialDevice | VirtualDevice;
  */
 export interface SerialProtocol extends SerialTransport {
     connect(path: string, options?: SerialConnectOptions): Promise<boolean>;
-    disconnect(): Promise<boolean | void> | boolean;
+    disconnect(): Promise<boolean>;
     send(data: SerialPayload): Promise<SerialSendResult>;
     /** The facade reads a missing list as empty. */
     getDevices(): Promise<ListedDevice[] | undefined>;
@@ -429,8 +429,8 @@ class Serial extends EventTarget {
      * @param callback - Optional callback for backward compatibility
      * @returns Promise resolving to true if disconnection was successful
      */
-    async disconnect(callback?: (result: boolean | void) => void): Promise<boolean | void> {
-        let result: boolean | void = false;
+    async disconnect(callback?: (result: boolean) => void): Promise<boolean> {
+        let result = false;
         const protocol = this._protocol;
         try {
             result = (await protocol?.disconnect()) ?? false;

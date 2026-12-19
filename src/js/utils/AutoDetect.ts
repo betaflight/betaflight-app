@@ -54,13 +54,6 @@ type BoardDetectedCallback = (boardName: string) => boolean | Promise<boolean>;
  */
 const PROBE_TIMEOUT_MS = 15000;
 
-/**
- * The longest time that the probe waits for its close before it ends the lease. A close can stall
- * (for example a native BLE disconnect). The transport still tracks that close: a new open on it
- * waits until the close ends, so the link state stays defined.
- */
-const CLOSE_TIMEOUT_MS = 5000;
-
 class AutoDetect {
     targetAvailable = false;
     cloudBuildOptions?: string[];
@@ -330,24 +323,14 @@ class AutoDetect {
         // that completes later is closed by the facade, so the port does not stay held.
         lease?.cancelPendingOpen();
         // Disconnect first, so the once-registered disconnect handler can fire
-        let closeTimer: ReturnType<typeof setTimeout> | undefined;
         try {
-            const closeTimedOut = new Promise<boolean>((resolve) => {
-                closeTimer = setTimeout(() => resolve(true), CLOSE_TIMEOUT_MS);
-            });
-            const closed = lease ? lease.disconnect() : Promise.resolve(false);
-            if (await Promise.race([closed.then(() => false), closeTimedOut])) {
-                console.warn(`Board probe close did not end in ${CLOSE_TIMEOUT_MS} ms: the probe ends now`);
-            }
+            await lease?.disconnect();
         } catch (error) {
             // Log the error with context but continue to run cleanup
             console.error("Serial disconnection failed:", error);
         } finally {
-            clearTimeout(closeTimer);
-            // Remove the event listeners of this probe. The disconnect listener is a once
-            // listener: a close event removed it. When no close event came (the close did not
-            // end in time, or the open failed and there was no link to close), it is still
-            // registered. Remove it, or the close of a later link runs this probe's onClosed.
+            // Remove the listeners of this probe. A close that sends no event leaves the
+            // disconnect listener registered.
             serial.removeEventListener("receive", this.boundHandleSerialReceive);
             serial.removeEventListener("disconnect", this.boundHandleDisconnect);
 

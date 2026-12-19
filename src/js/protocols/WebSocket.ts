@@ -159,24 +159,24 @@ class Websocket extends SerialTransport {
         });
     }
 
-    disconnect(): Promise<void> {
+    disconnect(): Promise<boolean> {
         return this.trackClose(this.closeLink());
     }
 
     /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<void> /* NOSONAR: async, so that disconnect() always gets a promise */ {
+    private async closeLink(): Promise<boolean> /* NOSONAR: async, so that disconnect() always gets a promise */ {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;
         this.bytesSent = 0;
 
-        if (this.ws) {
-            try {
-                this.ws.close();
-            } catch (e) {
-                console.error(`${this.logHead}Failed to close socket: ${e}`);
-            }
+        try {
+            this.ws?.close();
+        } catch (e) {
+            console.error(`${this.logHead}Failed to close socket: ${e}`);
+            return false;
         }
+        return true;
     }
 
     async /* NOSONAR: implements the async SerialProtocol interface */ send(

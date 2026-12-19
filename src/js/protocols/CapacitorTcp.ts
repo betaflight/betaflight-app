@@ -228,12 +228,12 @@ class CapacitorTcp extends SerialTransport {
         }
     }
 
-    disconnect(): Promise<void> {
+    disconnect(): Promise<boolean> {
         return this.trackClose(this.closeLink());
     }
 
     /** Closes the link. disconnect() keeps the close, so that the next open waits for it. */
-    private async closeLink(): Promise<void> {
+    private async closeLink(): Promise<boolean> {
         this.connected = false;
         this.connectionId = null;
         this.bytesReceived = 0;
@@ -244,9 +244,11 @@ class CapacitorTcp extends SerialTransport {
             if (res.success) {
                 this.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
             }
+            return Boolean(res.success);
         } catch (e) {
             console.error(`${this.logHead}Failed to close connection: ${e}`);
             this.dispatchEvent(new CustomEvent("disconnect", { detail: false }));
+            return false;
         }
     }
 

@@ -21,6 +21,7 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { serial, type SerialProtocol } from "../../src/js/serial";
+import { CLOSE_TIMEOUT_MS } from "../../src/js/protocols/SerialTransport";
 
 // A connect made while the facade still closes a link: the transport opens only after its own
 // close (SerialTransport), and the events of that close do not reach the listeners of the new
@@ -125,23 +126,18 @@ describe("serial facade — a connect during a close", () => {
         expect(events.seen).toEqual(["connect"]);
     });
 
-    it("drops the event of a replaced close that ends late, with no time limit", async () => {
+    it("gives up a close that does not end in time, and then opens", async () => {
         vi.useFakeTimers();
-        const finishClose = holdClose(transport);
-        const events = recordLifecycle();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        holdClose(transport);
         const closed = serial.disconnect();
         const connected = serial.connect(VIRTUAL);
 
-        await vi.advanceTimersByTimeAsync(60_000);
-        expect(opened).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
 
-        finishClose();
-        await closed;
-        await connected;
-        events.stop();
-
-        expect(events.seen).toEqual(["connect"]);
-        expect(transport.closing).toBe(false);
+        await expect(closed).resolves.toBe(false);
+        await expect(connected).resolves.toBe(true);
+        expect(opened).toHaveBeenCalledTimes(1);
     });
 
     it("keeps dropping the events of a slow close when a second close ends first", async () => {

@@ -37,11 +37,11 @@ describe("VirtualSerial EventTarget", () => {
         const events: string[] = [];
         vs.addEventListener("disconnect", () => events.push("disconnect"));
 
-        expect(vs.disconnect()).toBe(true);
+        expect(await vs.disconnect()).toBe(true);
         expect(events).toEqual(["disconnect"]);
 
         // Already disconnected: returns false, emits nothing more.
-        expect(vs.disconnect()).toBe(false);
+        expect(await vs.disconnect()).toBe(false);
         expect(events).toEqual(["disconnect"]);
     });
     it("has no connectionId when it is not connected", async () => {

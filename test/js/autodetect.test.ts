@@ -362,20 +362,3 @@ describe("AutoDetect probe lifecycle", () => {
         expect(serial.disconnect).not.toHaveBeenCalled();
     });
 });
-
-describe("AutoDetect close that stalls", () => {
-    it("ends the lease when the close does not end in time", async () => {
-        vi.useFakeTimers();
-        serial.connect.mockResolvedValue(true);
-        vi.mocked(MSP.promise).mockReturnValue(new Promise(() => {}));
-        await AutoDetect.verifyBoard(() => true);
-        serial.disconnect.mockReturnValueOnce(new Promise(() => {})); // a native close that never ends
-
-        const ended = AutoDetect.cleanup();
-        await vi.advanceTimersByTimeAsync(5000);
-        await ended;
-
-        expect(getConnectionManager().held.value).toBe(false);
-        expect(serial.removeEventListener).toHaveBeenCalledWith("disconnect", AutoDetect.boundHandleDisconnect);
-    });
-});

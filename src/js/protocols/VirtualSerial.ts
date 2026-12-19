@@ -56,7 +56,7 @@ class VirtualSerial extends SerialTransport {
         this.dispatchEvent(new CustomEvent("connect", { detail: { connectionId: VIRTUAL } }));
         return Promise.resolve(true);
     }
-    disconnect(): boolean {
+    disconnect(): Promise<boolean> {
         this.connected = false;
         this.outputBuffer = [];
         this.transmitting = false;
@@ -65,9 +65,9 @@ class VirtualSerial extends SerialTransport {
             this.bitrate = 0;
             // Virtual disconnect is always intentional (no link to lose) -> CLOSED.
             this.dispatchEvent(new CustomEvent("disconnect", { detail: true }));
-            return true;
+            return Promise.resolve(true);
         }
-        return false;
+        return Promise.resolve(false);
     }
     getDevices(): Promise<VirtualDevice[]> {
         return Promise.resolve([{ path: VIRTUAL }]);
