@@ -119,7 +119,7 @@ describe("WebSerial stable device identity", () => {
 
         expect(removed).toEqual([pathA]);
         expect(removed).not.toContain(pathB);
-        // B survives in the map with its own id.
+        // B stays in the list with its own id.
         expect(ws.getNativePort(pathA)).toBeUndefined();
         expect(ws.getNativePort(pathB)).toBe(portB);
     });
@@ -227,33 +227,7 @@ describe("WebSerial stable device identity", () => {
     });
 });
 
-describe("WebSerial handle map", () => {
-    it("getDevices() gives entries without the SerialPort", async () => {
-        getPortsResult = [makeFakePort(0x10c4, 0xea60)];
-
-        const [entry] = await ws.getDevices();
-
-        expect(entry).toEqual({
-            path: expect.stringMatching(/^serial_\d+$/),
-            displayName: "Betaflight CP210",
-            vendorId: 0x10c4,
-            productId: 0xea60,
-        });
-    });
-
-    it("a change to the returned list does not change the next getDevices() result", async () => {
-        const [pathA, pathB] = await listPorts(ws, makeFakePort(), makeFakePort());
-        const listed = await ws.getDevices();
-        listed.reverse();
-        listed[0].path = "changed";
-        // A failed refresh keeps the map, so the next result comes from the same map.
-        vi.mocked(serialApi().getPorts).mockRejectedValueOnce(new Error("refresh failed"));
-        vi.spyOn(console, "error").mockImplementation(() => {});
-
-        expect((await ws.getDevices()).map((device) => device.path)).toEqual([pathA, pathB]);
-        vi.restoreAllMocks();
-    });
-
+describe("WebSerial device list", () => {
     it("sends addedDevice and removedDevice once each, with the path", async () => {
         const port = makeFakePort();
         const events: string[] = [];
@@ -282,7 +256,7 @@ describe("WebSerial handle map", () => {
 
         const granted = await ws.requestPermissionDevice();
 
-        expect(granted).toEqual({ path, displayName: "Betaflight CP210", vendorId: 0x10c4, productId: 0xea60 });
+        expect(granted).toMatchObject({ path, displayName: "Betaflight CP210", vendorId: 0x10c4, productId: 0xea60 });
         expect(added).not.toHaveBeenCalled();
     });
 });

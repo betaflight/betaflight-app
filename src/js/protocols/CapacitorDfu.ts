@@ -38,6 +38,11 @@ export interface NativeDfuDevice {
     manufacturerName?: string;
 }
 
+/** A DFU device as this adapter lists it: the port is the native device info. */
+export interface CapacitorDfuPort extends DfuPort {
+    port: NativeDfuDevice;
+}
+
 /** What `openDevice` reports. A failed open rejects rather than resolving `success: false`. */
 export interface NativeOpenResult {
     success: boolean;
@@ -135,11 +140,8 @@ function nativeDfu(): BetaflightDfuPlugin {
  * shared between the platforms.
  */
 class CapacitorDfu extends EventTarget {
-    /**
-     * Path → native device info. Empty when the native plugin is missing. Not private:
-     * CapacitorDfuTransport.open() reads it.
-     */
-    readonly handles = new Map<string, NativeDfuDevice>();
+    /** Unset when the native plugin is missing: the constructor returns before assigning it. */
+    ports!: CapacitorDfuPort[];
 
     constructor() {
         super();
@@ -149,6 +151,7 @@ class CapacitorDfu extends EventTarget {
             return;
         }
 
+        this.ports = [];
         this._bootstrap(BetaflightDfu);
 
         console.log(`${logHead} CapacitorDfu initialized`);
@@ -163,12 +166,12 @@ class CapacitorDfu extends EventTarget {
     }
 
     /** Lists a newly attached device, and returns it; undefined when it was already listed. */
-    handleDeviceAttached(device: NativeDfuDevice): DfuPort | undefined {
+    handleDeviceAttached(device: NativeDfuDevice): CapacitorDfuPort | undefined {
         const added = this.createPort(device);
-        if (this.handles.has(added.path)) {
+        if (this.ports.some((port) => port.path === added.path)) {
             return undefined;
         }
-        this.handles.set(added.path, device);
+        this.ports.push(added);
         this.dispatchEvent(new CustomEvent("addedDevice", { detail: added }));
         console.log(`${logHead} DFU device attached:`, added.path);
         return added;
@@ -176,51 +179,46 @@ class CapacitorDfu extends EventTarget {
 
     handleDeviceDetached(device: NativeDfuDevice): void {
         const devicePath = `usb_${device.serialNumber || device.deviceId}`;
-        const known = this.handles.get(devicePath);
+        const removed = this.ports.find((port) => port.path === devicePath);
 
-        if (known) {
-            const removed = this.createPort(known);
-            this.handles.delete(devicePath);
+        if (removed) {
+            this.ports = this.ports.filter((port) => port.path !== devicePath);
             this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
             console.log(`${logHead} DFU device detached:`, removed.path);
         }
     }
 
-    createPort(device: NativeDfuDevice): DfuPort {
+    createPort(device: NativeDfuDevice): CapacitorDfuPort {
         const serialNumber = device.serialNumber || device.deviceId;
         return {
             path: `usb_${serialNumber}`,
             displayName: `Betaflight ${device.productName || "DFU Device"}`,
             vendorId: device.vendorId,
             productId: device.productId,
+            manufacturerName: device.manufacturerName,
+            productName: device.productName,
+            port: device,
         };
     }
 
-    /** Fills the map from a fresh enumeration. The first device with a path wins. */
     async loadDevices(): Promise<void> {
         try {
             const result = await nativeDfu().getDevices();
-            this.handles.clear();
-            for (const device of result.devices) {
-                const { path } = this.createPort(device);
-                if (!this.handles.has(path)) {
-                    this.handles.set(path, device);
-                }
-            }
-            console.log(`${logHead} Loaded ${this.handles.size} DFU devices`);
+            this.ports = result.devices.map((device) => this.createPort(device));
+            console.log(`${logHead} Loaded ${this.ports.length} DFU devices`);
         } catch (error) {
             console.error(`${logHead} Error loading DFU devices:`, error);
-            this.handles.clear();
+            this.ports = [];
         }
     }
 
-    async getDevices(): Promise<DfuPort[]> {
+    async getDevices(): Promise<CapacitorDfuPort[]> {
         await this.loadDevices();
-        return [...this.handles.values()].map((device) => this.createPort(device));
+        return this.ports;
     }
 
-    async requestPermission(): Promise<DfuPort | null> {
-        let newPermissionPort: DfuPort | null = null;
+    async requestPermission(): Promise<CapacitorDfuPort | null> {
+        let newPermissionPort: CapacitorDfuPort | null = null;
 
         try {
             console.log(`${logHead} Requesting DFU USB permissions...`);
@@ -231,9 +229,11 @@ class CapacitorDfu extends EventTarget {
                 return null;
             }
 
-            const requested = result.devices[0];
-            // A listed device and the granted record give the same path.
-            newPermissionPort = this.handleDeviceAttached(requested) ?? this.createPort(requested);
+            const requestedPort = this.createPort(result.devices[0]);
+            newPermissionPort =
+                this.handleDeviceAttached(result.devices[0]) ??
+                this.ports.find((port) => port.path === requestedPort.path) ??
+                requestedPort;
             console.log(`${logHead} DFU permission granted for ${newPermissionPort?.path}`);
         } catch (error) {
             console.error(`${logHead} Error requesting DFU permission:`, error);

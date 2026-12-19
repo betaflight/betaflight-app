@@ -20,8 +20,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { NativeDfuDevice } from "../../src/js/protocols/CapacitorDfu";
-import type { DfuPort } from "../../src/js/protocols/usbdfu";
+import type { CapacitorDfuPort, NativeDfuDevice } from "../../src/js/protocols/CapacitorDfu";
 
 const NATIVE: NativeDfuDevice = {
     deviceId: "1155:57105:1003",
@@ -32,16 +31,17 @@ const NATIVE: NativeDfuDevice = {
 
 /** Stands in for the CapacitorDfu adapter, so no native plugin is needed. */
 class FakeAdapter extends EventTarget {
-    readonly handles = new Map<string, NativeDfuDevice>();
+    ports: CapacitorDfuPort[] = [];
     /** The devices that the next loadDevices() finds. */
     attached: NativeDfuDevice[] = [NATIVE];
     loadDevices = vi.fn(async () => {
-        this.handles.clear();
-        for (const device of this.attached) {
-            this.handles.set(`usb_${device.serialNumber || device.deviceId}`, device);
-        }
+        this.ports = this.attached.map((device) => ({
+            path: `usb_${device.serialNumber || device.deviceId}`,
+            displayName: "",
+            port: device,
+        }));
     });
-    getDevices = vi.fn(async (): Promise<DfuPort[]> => []);
+    getDevices = vi.fn(async (): Promise<CapacitorDfuPort[]> => []);
     openDevice = vi.fn(async (_deviceId: string) => ({ success: true, productName: "STM32 BOOTLOADER" }));
     claimInterface = vi.fn(async (_interfaceNumber: number) => ({ success: true }));
     releaseInterface = vi.fn(async (_interfaceNumber: number) => ({ success: true }));
@@ -61,11 +61,10 @@ vi.mock("../../src/js/protocols/CapacitorDfu", () => ({ default: FakeAdapter }))
 
 const { default: CapacitorDfuTransport } = await import("../../src/js/protocols/CapacitorDfuTransport");
 
-const PORT: DfuPort = {
+const PORT: CapacitorDfuPort = {
     path: "usb_3276",
     displayName: "Betaflight STM32 BOOTLOADER",
-    vendorId: 0x0483,
-    productId: 0xdf11,
+    port: NATIVE,
 };
 const SETUP = { requestType: "class", recipient: "interface", request: 3, value: 7, index: 0 };
 
@@ -127,7 +126,7 @@ describe("CapacitorDfuTransport lifecycle", () => {
         expect(transport.currentDeviceId).toBe("1155:57105:1003");
     });
 
-    it("opens the native id of a fresh enumeration, not of an older map", async () => {
+    it("opens the native id of a fresh enumeration, not of an older list", async () => {
         await adapter.loadDevices();
         adapter.attached = [{ ...NATIVE, deviceId: "1155:57105:2001" }];
 

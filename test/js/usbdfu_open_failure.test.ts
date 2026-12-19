@@ -398,21 +398,6 @@ describe("DFU open failure diagnostics", () => {
         expect(transport.usbDevice).toBeNull();
     });
 
-    it("lists WebUSB entries with no device handle", async () => {
-        const device = fakeWebUsbDevice({ serialNumber: "316B387E3331", vendorId: 0x0483, productId: 0xdf11 });
-        stubWebUsb([device]);
-        const transport = new RealWebUsbDfuTransport();
-
-        expect(await transport.getDevices()).toEqual([
-            {
-                path: "usb_316B387E3331",
-                displayName: "Betaflight STM32 BOOTLOADER",
-                vendorId: 0x0483,
-                productId: 0xdf11,
-            },
-        ]);
-    });
-
     it("reports an open failure when the device is gone at open time", async () => {
         mockedGetOS.mockReturnValue("Windows");
         const { calls, hooks } = recordFlasherHooks();

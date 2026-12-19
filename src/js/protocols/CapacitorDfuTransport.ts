@@ -20,11 +20,12 @@
  */
 
 import CapacitorDfu, {
+    type CapacitorDfuPort,
     type NativeDfuDevice,
     type NativeFunctionalDescriptor,
     type NativeInterfaceDescriptor,
 } from "./CapacitorDfu";
-import type { DfuControlSetup, DfuPort, DfuTransport } from "./usbdfu";
+import type { DfuControlSetup, DfuTransport } from "./usbdfu";
 
 /**
  * Capacitor DFU transport for Android.
@@ -46,11 +47,13 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
 
         // Forward device events from the adapter
         this.adapter.addEventListener("addedDevice", (e) => {
-            this.dispatchEvent(new CustomEvent("addedDevice", { detail: (e as CustomEvent<DfuPort>).detail }));
+            this.dispatchEvent(new CustomEvent("addedDevice", { detail: (e as CustomEvent<CapacitorDfuPort>).detail }));
         });
 
         this.adapter.addEventListener("removedDevice", (e) => {
-            this.dispatchEvent(new CustomEvent("removedDevice", { detail: (e as CustomEvent<DfuPort>).detail }));
+            this.dispatchEvent(
+                new CustomEvent("removedDevice", { detail: (e as CustomEvent<CapacitorDfuPort>).detail }),
+            );
         });
     }
 
@@ -64,19 +67,19 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
         return true;
     }
 
-    createPort(device: NativeDfuDevice): DfuPort {
+    createPort(device: NativeDfuDevice): CapacitorDfuPort {
         return this.adapter.createPort(device);
     }
 
-    getDevices(): Promise<DfuPort[]> {
+    getDevices(): Promise<CapacitorDfuPort[]> {
         return this.adapter.getDevices();
     }
 
-    requestPermission(): Promise<DfuPort | null> {
+    requestPermission(): Promise<CapacitorDfuPort | null> {
         return this.adapter.requestPermission();
     }
 
-    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<DfuPort | null> {
+    async waitForDfuDevice(timeout = 10000, interval = 500): Promise<CapacitorDfuPort | null> {
         const start = Date.now();
 
         while (Date.now() - start < timeout) {
@@ -105,11 +108,11 @@ class CapacitorDfuTransport extends EventTarget implements DfuTransport {
     /** Opens the first device with this path in a fresh enumeration of the adapter. */
     async open(path: string): Promise<void> {
         await this.adapter.loadDevices();
-        const device = this.adapter.handles.get(path);
+        const device = this.adapter.ports.find((port) => port.path === path);
         if (!device) {
             throw new Error(`DFU device not found: ${path}`);
         }
-        const { deviceId } = device;
+        const deviceId = device.port.deviceId;
         const result = await this.adapter.openDevice(deviceId);
 
         if (!result.success) {

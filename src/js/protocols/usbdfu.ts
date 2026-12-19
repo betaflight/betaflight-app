@@ -69,15 +69,16 @@ export class DFUAuthRequiredError extends Error {
     }
 }
 
-/**
- * A DFU-capable USB device as the transports list it (`createPort()`). It holds no device
- * handle: `open()` finds the device by its path.
- */
+/** A DFU-capable USB device as the transports list it (`createPort()`). */
 export interface DfuPort {
     path: string;
     displayName: string;
     vendorId?: number;
     productId?: number;
+    manufacturerName?: string;
+    productName?: string;
+    /** The transport's own device handle (a WebUSB `USBDevice`, or the native Android device info). */
+    port?: unknown;
 }
 
 /** Setup packet of a DFU class control transfer. */

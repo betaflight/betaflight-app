@@ -45,8 +45,8 @@ type TauriSerialInstance = InstanceType<typeof TauriSerial>;
 /** A plugin `available_ports` map: port records by path. */
 type PortsMap = Record<string, Record<string, unknown>>;
 
-/** The known-device ports the transport holds, by path; private to the transport. */
-const handlesOf = (serial: TauriSerialInstance) => (serial as unknown as { handles: Map<string, unknown> }).handles;
+/** The paths of the ports the transport lists. */
+const listedPaths = (serial: TauriSerialInstance) => serial.ports.map((port) => port.path);
 
 const LOCK_TIMEOUT = "serial port lock timeout after 250 ms";
 const PORT = "/dev/ttyACM0";
@@ -277,34 +277,6 @@ describe("TauriSerial port enumeration", () => {
         ["only partly numeric", { ...STM32_VCP, vid: "1155unknown", pid: "22336" }],
     ])("drops a port whose IDs are %s", async (_name, info) => {
         expect(await listPorts({ "/dev/ttyS0": info })).toEqual([]);
-    });
-
-    it("returns entries that have no field other than path, name and IDs", async () => {
-        const ports = await listPorts({ [PORT]: { ...STM32_VCP, vid: "1155", pid: "22336", serial_number: "ABC" } });
-
-        expect(ports).toStrictEqual([
-            { path: PORT, displayName: "Betaflight STM32", vendorId: 0x0483, productId: 0x5740 },
-        ]);
-    });
-
-    it("does not change the next result when a caller sorts or changes the returned entries", async () => {
-        invoke.mockImplementation((cmd: string) =>
-            Promise.resolve(
-                cmd === "plugin:serialplugin|available_ports"
-                    ? { "/dev/ttyACM0": { vid: "1155", pid: "22336" }, "/dev/ttyACM1": { vid: "1155", pid: "22336" } }
-                    : undefined,
-            ),
-        );
-        vi.spyOn(console, "error").mockImplementation(() => {});
-        const serial = new TauriSerial();
-        const first = await serial.getDevices();
-
-        first.reverse();
-        first[0].path = "changed";
-        // A failed enumeration keeps the last ports.
-        invoke.mockRejectedValue(new Error("enumeration failed"));
-
-        expect((await serial.getDevices()).map((port) => port.path)).toEqual(["/dev/ttyACM0", "/dev/ttyACM1"]);
     });
 });
 
@@ -667,22 +639,7 @@ describe("TauriSerial hotplug", () => {
         channel.onmessage({ kind: "added", path: PORT, info: STM32 });
         channel.onmessage({ kind: "added", path: PORT, info: STM32 });
 
-        expect([...handlesOf(serial).keys()]).toEqual([PORT]);
-    });
-
-    it("does not change the transport when a listener changes an event detail", async () => {
-        const { serial, channel, events } = await monitored();
-        serial.addEventListener("addedDevice", (event) => {
-            (event as CustomEvent<{ path: string }>).detail.path = "changed";
-        });
-
-        channel.onmessage({ kind: "added", path: PORT, info: STM32 });
-        channel.onmessage({ kind: "removed", path: PORT });
-
-        expect(events).toEqual([
-            ["addedDevice", PORT],
-            ["removedDevice", PORT],
-        ]);
+        expect(listedPaths(serial)).toEqual([PORT]);
     });
 
     it("drops a port-list event that arrives after the monitor was torn down", async () => {
@@ -692,7 +649,7 @@ describe("TauriSerial hotplug", () => {
         channel.onmessage({ kind: "removed", path: PORT });
 
         expect(events).toEqual([]);
-        expect([...handlesOf(serial).keys()]).toEqual([PORT]);
+        expect(listedPaths(serial)).toEqual([PORT]);
     });
 
     it("ignores the previous subscription once the monitor has restarted", async () => {

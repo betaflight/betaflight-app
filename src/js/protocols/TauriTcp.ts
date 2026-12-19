@@ -30,6 +30,7 @@ export interface TauriTcpDevice {
     displayName: string;
     vendorId: number;
     productId: number;
+    port: number;
 }
 
 /** A bridge as `mdns_browse` reports it (see mdns.rs). */
@@ -84,8 +85,7 @@ class TauriTcp extends SerialTransport {
     logHead: string;
     address: string;
     _unlisten: UnlistenFn[];
-    /** Bridges found via mDNS (see mdns.rs), by path. A failed browse keeps the last map. */
-    private readonly handles = new Map<string, MdnsBridge>();
+    devices: TauriTcpDevice[];
     deviceMonitorInterval: ReturnType<typeof setInterval> | null;
     deviceCheckInFlight: boolean;
 
@@ -102,6 +102,8 @@ class TauriTcp extends SerialTransport {
 
         this._unlisten = [];
 
+        // Bridges found via mDNS (see mdns.rs); kept so a failed browse keeps the last list.
+        this.devices = [];
         this.deviceMonitorInterval = null;
         this.deviceCheckInFlight = false;
 
@@ -117,7 +119,7 @@ class TauriTcp extends SerialTransport {
     }
 
     _portInfo(path: string): TauriTcpDevice {
-        return { path, displayName: "Betaflight TCP", vendorId: 0, productId: 0 };
+        return { path, displayName: "Betaflight TCP", vendorId: 0, productId: 0, port: 0 };
     }
 
     // Accept "tcp://host:port", "host:port" or a bare "host". The manual-entry box
@@ -139,19 +141,14 @@ class TauriTcp extends SerialTransport {
     }
 
     /**
-     * @returns the path of the bridge, or null when the bridge has no address yet
+     * @returns a port entry for the picker, or null when the bridge has no address yet
      */
-    _bridgePath(bridge: MdnsBridge): string | null {
+    _bridgePort(bridge: MdnsBridge): TauriTcpDevice | null {
         const address = bridge.addresses[0];
         if (!address) {
             return null;
         }
-        return `tcp://${bracketHost(address)}:${bridge.port}`;
-    }
-
-    /** New port entries built from the map. A caller can change them and the map stays the same. */
-    private _entries(): TauriTcpDevice[] {
-        return [...this.handles].map(([path, bridge]) => ({ ...this._portInfo(path), displayName: bridge.name }));
+        return { ...this._portInfo(`tcp://${bracketHost(address)}:${bridge.port}`), displayName: bridge.name };
     }
 
     /**
@@ -161,17 +158,13 @@ class TauriTcp extends SerialTransport {
     async getDevices(): Promise<TauriTcpDevice[]> {
         try {
             const bridges = await invoke<MdnsBridge[]>("mdns_browse");
-            this.handles.clear();
-            for (const bridge of bridges) {
-                const path = this._bridgePath(bridge);
-                if (path) {
-                    this.handles.set(path, bridge);
-                }
-            }
+            this.devices = bridges
+                .map((bridge) => this._bridgePort(bridge))
+                .filter((port): port is TauriTcpDevice => port !== null);
         } catch (e) {
             console.warn(`${this.logHead} mDNS browse failed:`, e);
         }
-        return this._entries();
+        return this.devices;
     }
 
     startDeviceMonitoring(): void {
@@ -199,8 +192,7 @@ class TauriTcp extends SerialTransport {
     }
 
     async checkDeviceChanges(): Promise<void> {
-        // Copy the old entries before getDevices() refreshes the map. Else the diff compares the new map with itself.
-        const previous = this._entries();
+        const previous = this.devices;
         const current = await this.getDevices();
         for (const removed of previous.filter((old) => !current.some((now) => now.path === old.path))) {
             this.dispatchEvent(new CustomEvent<TauriTcpDevice>("removedDevice", { detail: removed }));

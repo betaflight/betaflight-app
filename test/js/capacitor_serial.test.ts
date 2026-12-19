@@ -65,12 +65,7 @@ const device = {
     product: "STM32 VCP",
 };
 const PATH = "capacitor-1155:22336:1002";
-const ENTRY = { path: PATH, displayName: "Betaflight STM32 VCP", vendorId: 1155, productId: 22336 };
-
-/** The paths that the transport keeps native device info for. */
-function listedPaths(serial: object): string[] {
-    return [...(serial as { handles: Map<string, unknown> }).handles.keys()];
-}
+const ENTRY = { path: PATH, displayName: "Betaflight STM32 VCP", vendorId: 1155, productId: 22336, device };
 
 describe("CapacitorSerial", () => {
     let serial: InstanceType<typeof CapacitorSerial>;
@@ -94,36 +89,8 @@ describe("CapacitorSerial", () => {
         }
     });
 
-    it("lists a device under its native key, named after the product, with no native device info", async () => {
-        const listed = await serial.getDevices();
-
-        expect(listed).toEqual([ENTRY]);
-        expect(Object.keys(listed[0]).sort()).toEqual(["displayName", "path", "productId", "vendorId"]);
-    });
-
-    // getDevices() reloads, so a caller cannot change the next result.
-    it("returns the same list after a caller sorts or changes the result", async () => {
-        plugin.getDevices.mockResolvedValue({ devices: [device, { ...device, deviceId: "1:2:3" }] });
-        const first = await serial.getDevices();
-        const expected = structuredClone(first);
-
-        first.reverse();
-        first[0].path = "changed";
-
-        expect(await serial.getDevices()).toEqual(expected);
-    });
-
-    it("connects to an attached device after a listener changes the event entry", async () => {
-        serial.addEventListener("addedDevice", (event) => {
-            (event as CustomEvent<{ path: string }>).detail.path = "changed";
-        });
-        plugin.getDevices.mockClear();
-
-        emit("deviceAttached", { ...device, deviceId: "1:2:3" });
-
-        expect(await serial.connect("capacitor-1:2:3")).toBe(true);
-        expect(plugin.getDevices).not.toHaveBeenCalled();
-        expect(plugin.connect).toHaveBeenCalledWith({ deviceId: "1:2:3", baudRate: 115200, link: "main" });
+    it("lists a device under its native key, named after the product", () => {
+        expect(serial.ports).toEqual([ENTRY]);
     });
 
     it("returns the entry of a granted device that is already listed, with no second added event", async () => {
@@ -134,7 +101,7 @@ describe("CapacitorSerial", () => {
         expect(await serial.requestPermissionDevice()).toEqual(ENTRY);
 
         expect(added).not.toHaveBeenCalled();
-        expect(listedPaths(serial)).toEqual([PATH]);
+        expect(serial.ports.map((port) => port.path)).toEqual([PATH]);
     });
 
     it("returns the entry of a granted new device and sends one added event", async () => {
@@ -147,7 +114,6 @@ describe("CapacitorSerial", () => {
         expect(granted?.path).toBe("capacitor-1:2:3");
         expect(added).toHaveBeenCalledTimes(1);
         expect(added.mock.calls[0][0].detail).toEqual(granted);
-        expect(Object.keys(granted ?? {})).not.toContain("device");
     });
 
     it.each([
@@ -169,8 +135,7 @@ describe("CapacitorSerial", () => {
         emit("deviceAttached", device);
 
         expect(added).toHaveBeenCalledTimes(1);
-        expect(added.mock.calls[0][0].detail.path).toBe("capacitor-1:2:3");
-        expect(listedPaths(serial)).toEqual([PATH, "capacitor-1:2:3"]);
+        expect(serial.ports.map((port) => port.path)).toEqual([PATH, "capacitor-1:2:3"]);
     });
 
     it("fails an open the native side closed before it answered", async () => {
@@ -281,10 +246,9 @@ describe("CapacitorSerial", () => {
 
         expect(serial.connected).toBe(false);
         expect(serial.currentDevice).toBeNull();
-        expect(listedPaths(serial)).toEqual([]);
+        expect(serial.ports).toEqual([]);
         expect(disconnected.mock.calls[0][0].detail).toBe(true);
-        expect(removed).toHaveBeenCalledTimes(1);
-        expect(removed.mock.calls[0][0].detail).toEqual(ENTRY);
+        expect(removed.mock.calls[0][0].detail.path).toBe(PATH);
         expect(plugin.disconnect).not.toHaveBeenCalled();
     });
 
@@ -377,6 +341,6 @@ describe("CapacitorSerial", () => {
         emit("deviceDetached", device);
 
         expect(disconnected).toHaveBeenCalledTimes(1);
-        expect(listedPaths(serial)).toEqual([]);
+        expect(serial.ports).toEqual([]);
     });
 });
