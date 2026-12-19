@@ -20,11 +20,9 @@
  */
 
 /**
- * serial_backend.ts: the handshake and the application work of a connection (#5889 task 10). The
- * MSP handshake (onOpen and the requests that follow it), the virtual connect, the UI of a
- * connection and its teardown, and the live data. The session (connection_session.ts) opens and
- * closes the link and calls in here; the handshake calls back through the session hooks that it
- * gets when it starts, so this module does not import the session.
+ * The MSP handshake, the virtual connect, the connection UI and the live data. The session
+ * (connection_session.ts) opens and closes the link. The handshake calls back through the session
+ * hooks, so this module does not import the session.
  */
 import { i18n } from "./localization";
 // NOTE: this is a circular dependency, needs investigating
@@ -82,15 +80,14 @@ const logHead = "[SERIAL-BACKEND]";
 let connectionTimestamp: number | null = null;
 let liveDataRefreshTimerId: ReturnType<typeof setInterval> | false = false;
 
-/** What the handshake asks of the session (connection_session.ts), given when a handshake starts. */
+/** What the handshake asks of the session. */
 export interface SessionHooks {
     /** Ends a connect attempt that failed (the open, or the handshake). */
     abort(messageKey?: string): void;
-    /** Starts the handshake timeout again. */
     startHandshakeTimeout(): void;
     /** Stops the handshake timeout: the handshake is done, or waits for the user. */
     stopHandshakeTimeout(): void;
-    /** Disconnects (the handshake ends the session, for example after a reset to custom defaults). */
+    /** For example after a reset to custom defaults. */
     disconnect(): void;
     /** MSP.onTimeout: a request used all of its retries. */
     onLinkTimeout(): void;
@@ -98,7 +95,6 @@ export interface SessionHooks {
     dropTabAfterReconnect(): void;
 }
 
-// The hooks of the session that the current handshake runs in. Set when a handshake starts.
 let session: SessionHooks | null = null;
 
 function hooks(): SessionHooks {
@@ -220,22 +216,17 @@ export function teardownConnectionUi() {
     switchTab(target, { mode: "disconnected" });
 }
 
-/**
- * The application part of a connection reset: the live data, the MSP listeners, the tab UI and the
- * connection flags. The session resets its own part (connection_session.ts resetConnection).
- */
+/** The application part of a connection reset. The session resets its own part. */
 export function resetApplication() {
     const connectionStore = useConnectionStore();
     clearLiveDataRefreshTimer();
 
     MSP.clearListeners();
     MSP.onTimeout = null;
-    // Clear the FC-liveness timestamp so the next connection can't inherit stale traffic state
-    // from this one and mis-classify a fresh link as still-alive in the dead-link check.
+    // Else the dead-link check of the next connection reads stale traffic.
     MSP.last_received_timestamp = null;
 
-    // Remove it whatever the selection is now. The selection can fall back to virtual.
-    // A virtual connect does not add it.
+    // Always remove it: the selection can already be virtual.
     serial.removeEventListener("receive", read_serial_adapter);
 
     hide("#tabs ul.mode-connected");
@@ -247,10 +238,7 @@ export function resetApplication() {
     connectionStore.cliActive = false;
 }
 
-/**
- * Sets the connection timestamp, and copies it to the global CONNECTION object for the Vue
- * components after a small delay, so that the Vue app is mounted.
- */
+// The delay lets the Vue app mount before the copy to the global CONNECTION object.
 function setConnectionTimestamp(value: number | null) {
     connectionTimestamp = value;
     setTimeout(() => {
@@ -260,7 +248,6 @@ function setConnectionTimestamp(value: number | null) {
     }, 100);
 }
 
-/** Clears the connection timestamp when the link closes. */
 export function clearConnectionTimestamp() {
     setConnectionTimestamp(null);
 }
@@ -291,11 +278,7 @@ function read_serial_adapter(event: Event) {
     read_serial((event as CustomEvent<{ data: ReadInfo }>).detail.data);
 }
 
-/**
- * Starts the handshake on a link that the session opened.
- * @param openInfo - the detail of the "connect" event: false when the open failed
- * @param hooksOfSession - what the handshake asks of the session
- */
+/** @param openInfo - the detail of the "connect" event: false when the open failed */
 export function onOpen(openInfo: unknown, hooksOfSession: SessionHooks) {
     session = hooksOfSession;
     const connectionStore = useConnectionStore();
@@ -369,10 +352,7 @@ export function onOpen(openInfo: unknown, hooksOfSession: SessionHooks) {
     }
 }
 
-/**
- * Completes a virtual connect: the virtual FC needs no MSP handshake.
- * @param hooksOfSession - what the application work asks of the session
- */
+/** The virtual FC needs no MSP handshake. */
 export function onOpenVirtual(hooksOfSession: SessionHooks) {
     session = hooksOfSession;
     const fcStore = useFlightControllerStore();

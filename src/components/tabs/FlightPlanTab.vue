@@ -98,9 +98,7 @@ const connectionStore = useConnectionStore();
 const { hasBuildOption } = useBuildOptions();
 const showClearDialog = ref(false);
 const dialogStore = useDialogStore();
-// A global dialog can be open when the tab mounts, for example the problems report after a
-// connect. The load prompt waits: it shows only while no global dialog is open, so that the two
-// modals do not overlap.
+// The load prompt waits while a global dialog (the problems report after a connect) is open.
 const loadPromptPending = ref(false);
 const showLoadPromptDialog = computed({
     get: () => loadPromptPending.value && dialogStore.activeDialog === null,
@@ -151,8 +149,7 @@ const handleClear = () => {
 const confirmClear = async () => {
     clearPlan();
     if (canUseFC.value) {
-        // The clear saves and reboots the FC: hold the save guard, so that no second save or
-        // clear starts while the save runs.
+        // The clear saves and reboots the FC: the save guard stops a second save or clear.
         await runSave(clearOnFC);
     }
     showClearDialog.value = false;

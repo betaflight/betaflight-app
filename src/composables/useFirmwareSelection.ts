@@ -61,11 +61,9 @@ export interface FirmwareSelectionDeps {
  */
 export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
     /**
-     * Fetches the commits of an unstable cloud build release, when expert mode shows them.
      * The commit list is optional: when its fetch fails, the release stays buildable at its
-     * default commit, with an empty list.
-     * @returns undefined when the commit list is not shown; else the commits (null when the
-     *   build server has none, or the fetch failed)
+     * default commit.
+     * @returns undefined when the list is not shown; null when the server has none or the fetch failed
      */
     const fetchCommitsToShow = async (detail: TargetDetail): Promise<CommitList | undefined> => {
         if (detail.cloudBuild !== true || !deps.state.expertMode || detail.releaseType !== "Unstable") {
@@ -79,12 +77,7 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         }
     };
 
-    /**
-     * Shows a target detail and what came with it. It writes all the state at once, after all
-     * the fetches, so that a result for a selection that changed writes nothing.
-     * @param detail - the target detail; nothing when there is none
-     * @param commits - from fetchCommitsToShow()
-     */
+    /** Writes all the state at once, after all the fetches. */
     const applyTargetDetail = (detail: TargetDetail | null | undefined, commits?: CommitList) => {
         if (!detail) {
             deps.enableLoadRemoteFileButton(false);
@@ -119,14 +112,12 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         deps.showReleaseNotes(detail);
     };
 
-    /** Fetches the target detail of a release, and the commits that come with it. */
     const fetchTarget = async (target: string, releaseStr: string) => {
         const detail = await deps.buildApi.loadTarget(target, releaseStr);
         const commits = detail ? await fetchCommitsToShow(detail) : undefined;
         return { detail, commits };
     };
 
-    /** Fetches the build options of a release: those of the build key when it has them. */
     const fetchBuildOptions = async (releaseStr: string) => {
         // validateBuildKey() already requires a 32-character key; the local check narrows it.
         const buildKey = deps.cloudBuildState.cloudBuildKey;
@@ -158,33 +149,23 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         }
 
         const target = deps.selection.selectedBoard;
-        // The target detail is that of the selected board and release. Clear it now, before
-        // the fetches: until the new one arrives (or when a fetch fails), Load Online must not
-        // build the release that was selected before.
+        // Clear the old target detail and board config before the fetches. Else a failed fetch
+        // lets Load Online build, or flash with the config of, the previous selection.
         deps.state.targetDetail = null;
-        // The board config from the build server comes with the target detail, so it goes with
-        // it: a new release without a configuration, or a failed fetch, must not leave the config
-        // of the previous selection to be written into the next flash. A local config file stays.
         if (!deps.state.isConfigLocal) {
             deps.clearBoardConfig();
         }
-        // A commit belongs to the release it was picked for (also a custom PR or branch entry).
-        // Without a pick, the build server builds the release at its default commit.
+        // A commit belongs to the release it was picked for.
         deps.state.selectedCommit = undefined;
         deps.state.commitOptions = [];
 
-        // With no board or release there is nothing to ask the build server for. The requests
-        // used to go out anyway, as ".../undefined", and their 404s ended in the same state.
         if (!target || !releaseStr) {
             applyTargetDetail(null);
             return;
         }
 
-        // The selection can change during each fetch below (another board, another version).
-        // A result for a board or version that is no longer selected must not replace the
-        // state of the selected one, so each fetch is followed by this check, and the state
-        // is written only after it. With A, then B, then A again, the board and version of the
-        // first A match again, so the check also requires that no later call started.
+        // The selection can change during each fetch. The request id also catches A, then B,
+        // then A again, where the board and version match again.
         const stillSelected = () =>
             requestId === latestRequestId &&
             deps.selection.selectedBoard === target &&

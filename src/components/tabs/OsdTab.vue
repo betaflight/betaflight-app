@@ -1690,11 +1690,7 @@ async function flashFont() {
     await uploadFontAndReboot(uploadFont);
 }
 
-/**
- * Sends the selected font to the FC.
- * @param leaseHeld - tells whether the upload lease is still held. A link drop during a wait ends it.
- * @returns true when the font was sent (the caller then reboots the FC)
- */
+/** @param leaseHeld - false after a link drop during a wait */
 async function uploadFont(leaseHeld: () => boolean): Promise<boolean> {
     // Wait for any background load (avoid uploading a partially replaced font).
     // Give up if the selected preset is still not the loaded font.

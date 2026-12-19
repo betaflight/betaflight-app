@@ -58,7 +58,6 @@ class AutoRestore {
     readonly boundHandleDisconnect = this.handleDisconnect.bind(this);
     readonly boundHandleSerialReceive = this.handleSerialReceive.bind(this);
     private _callback: AutoRestoreCallback | null = null;
-    /** The lease of the restore. The restore opens and closes the link through it. */
     private _lease: Lease | null = null;
     private _cliLines: string[] | null = null;
     // Count of CLI lines that returned an error (rejected/###ERROR) during restore.
@@ -102,7 +101,6 @@ class AutoRestore {
         this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
     }
 
-    /** Runs the restore on the open link. */
     async onConnect() {
         // CRITICAL: Reset FC state to clear stale data before any MSP queries
         const fcStore = useFlightControllerStore();
@@ -271,12 +269,7 @@ class AutoRestore {
         callback({ success, errors: errorMsg, skipped: this._skipped });
     }
 
-    /**
-     * Restores a backup to the selected device.
-     * @param lease - the lease of the restore: the restore runs under it and does not take its own
-     * @param cliLines - the CLI lines of the backup
-     * @param callback - told the result
-     */
+    /** @param lease - the restore runs under this lease and does not take its own */
     async execute(lease: Lease, cliLines: string[], callback: AutoRestoreCallback) {
         if (!this.canAttemptConnection()) {
             callback({ success: false, errors: i18n.getMessage("firmwareFlasherRestoreConnectionFailed") });

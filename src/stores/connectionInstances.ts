@@ -25,20 +25,17 @@ import "../js/pinia_instance"; // An active Pinia for callers outside components
 import { ConnectionManager } from "../js/connection_manager";
 import { ConnectionState } from "../js/connection_state";
 
-// The app instances of the connection manager and the connection state. They have the lifetime
-// of the other stores: a fresh Pinia makes new ones. markRaw keeps the store from wrapping them.
+// A fresh Pinia makes new instances. markRaw keeps the store from wrapping them.
 const useConnectionInstancesStore = defineStore("connectionInstances", () => {
     const manager = markRaw(new ConnectionManager());
     const state = markRaw(new ConnectionState(() => Boolean(manager.operation?.flash)));
     return { manager, state };
 });
 
-/** The connection manager of the app. */
 export function getConnectionManager(): ConnectionManager {
     return useConnectionInstancesStore().manager;
 }
 
-/** The connection state of the app. */
 export function getConnectionState(): ConnectionState {
     return useConnectionInstancesStore().state;
 }

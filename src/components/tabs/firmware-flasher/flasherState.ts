@@ -91,8 +91,7 @@ export interface TargetDetail {
 /**
  * The firmware flasher's UI state. FirmwareFlasherTab owns it and provides it to the
  * sub-tabs, which bind their controls straight into it; see FLASHER_STATE.
- * @param flashing - true while a flash runs. The tab passes "the flash holds its operation
- *   lease", which is read-only; tests can pass a writable ref.
+ * @param flashing - true while a flash holds its lease; tests can pass a writable ref.
  */
 export function createFlasherState(flashing: Readonly<Ref<boolean>> = ref(false)) {
     return reactive({
@@ -169,10 +168,7 @@ export function createFlasherState(flashing: Readonly<Ref<boolean>> = ref(false)
         flashManualBaudRate: 256000,
         // Dialog states
         dialogUnstableFirmwareAcknowledgementCheckbox: false,
-        /**
-         * True while a flash runs: from the Flash click until the flash ends. Read-only: it reads
-         * the flash lease (a write has no effect). The flash takes and ends its lease.
-         */
+        /** Read-only: it reads the flash lease (a write has no effect). */
         flashingInProgress: flashing,
         lastFlashResultText: "",
         lastFlashResultClass: "",

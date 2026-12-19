@@ -99,7 +99,6 @@ class AutoBackup {
     invalidCharCount = 0;
     /** Told whether the backup succeeded, so the caller can go on to flash. */
     callback: ((result: boolean) => void) | null = null;
-    /** The lease of the flash that the backup is a part of. The backup opens and closes the link through it. */
     lease: Lease | null = null;
     // Store bound handler references to ensure proper removal
     boundReadSerialAdapter: SerialListener | null = null;
@@ -135,8 +134,7 @@ class AutoBackup {
     }
 
     handleConnect(event: Event) {
-        // serial.connect reports the result in the detail of its "connect" event: false when the
-        // port did not open. The event object itself is always set.
+        // The detail is false when the port did not open. The event object is always set.
         const openInfo = (event as CustomEvent<unknown>).detail;
         console.log("Connected to serial port:", openInfo);
         if (openInfo) {
@@ -152,8 +150,7 @@ class AutoBackup {
         } else {
             gui_log(i18n.getMessage("serialPortOpenFail"));
             this.cleanupListeners();
-            // The port did not open, so the backup cannot run. Tell the caller, or the flash that
-            // waits for the backup keeps its lease and every tab change stays blocked.
+            // Tell the caller, or the waiting flash keeps its lease and blocks every tab change.
             this.callback?.(false);
         }
     }
@@ -395,11 +392,7 @@ class AutoBackup {
         this.sendSerial(`${line}\n`, callback);
     }
 
-    /**
-     * Backs up the configuration of the selected device.
-     * @param lease - the lease of the flash: the backup runs under it and does not take its own
-     * @param callback - told whether the backup succeeded
-     */
+    /** @param lease - the backup runs under the flash lease and does not take its own */
     execute(lease: Lease, callback: (result: boolean) => void) {
         // Reset state at the beginning of a new run
         this.resetBuffer();

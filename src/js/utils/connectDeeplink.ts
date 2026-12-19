@@ -36,10 +36,9 @@ const ALLOWED_SCHEMES = new Set(["ws:", "wss:", "tcp:"]);
 const MAX_TARGET_LENGTH = 512;
 
 /**
- * Whether a value may be used as a connect deeplink target: a ws://, wss:// or tcp:// URL with a
- * host, no fragment, at most MAX_TARGET_LENGTH characters.
+ * A deeplink target is a ws://, wss:// or tcp:// URL with a host, no fragment, at most
+ * MAX_TARGET_LENGTH characters.
  * @param value - the candidate target, already trimmed
- * @returns true when the value is an acceptable target
  */
 export function isDeeplinkTarget(value: string): boolean {
     if (!value || value.length > MAX_TARGET_LENGTH) {
@@ -59,10 +58,8 @@ export function isDeeplinkTarget(value: string): boolean {
 }
 
 /**
- * The value of a `?connect=` query parameter, trimmed. Untrusted input — whatever a link
- * contained: parseAddress(value, "deeplink") applies the deeplink rules (isDeeplinkTarget).
- * @param search - a URL query string, e.g. window.location.search ("?connect=wss://…").
- * @returns the trimmed value, or null when there is none.
+ * The trimmed value of a `?connect=` query parameter. It is untrusted: parseAddress(value,
+ * "deeplink") applies the deeplink rules.
  */
 export function parseConnectDeeplink(search: string): string | null {
     let value: string | null;

@@ -49,7 +49,6 @@ function readSerialAdapter(e: Event) {
 class MSPConnectorImpl {
     baud: number | undefined = undefined;
     port: ConnectableAddress | undefined = undefined;
-    /** The lease of the flash. The connector opens and closes the link through it. */
     lease: Lease | null = null;
     onConnectCallback: ConnectorCallback | undefined = undefined;
     onTimeoutCallback: ConnectorCallback | undefined = undefined;
@@ -78,7 +77,6 @@ class MSPConnectorImpl {
         });
     }
 
-    /** Closes the link through the lease of the flash. */
     private closeLink(callback: (result: unknown) => void): Promise<boolean> {
         if (!this.lease) {
             console.warn("MSPConnector: no lease, so no link to close");
@@ -141,10 +139,7 @@ class MSPConnectorImpl {
         connectionStore.connectionValid = false;
     }
 
-    /**
-     * Opens the link and reads the MSP API version.
-     * @param lease - the lease of the flash: the connector runs under it and does not take its own
-     */
+    /** @param lease - the connector runs under the flash lease and does not take its own */
     connect(
         lease: Lease,
         port: ConnectableAddress,

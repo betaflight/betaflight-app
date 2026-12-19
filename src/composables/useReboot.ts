@@ -35,16 +35,13 @@ import { i18n } from "@/js/localization";
  * @returns {Promise<void>} resolves once the EEPROM write is acknowledged
  */
 async function saveToEeprom(): Promise<void> {
-    // Never persist while arming is possible.
     mspHelper.disableArming();
     await MSP.promise(MSPCodes.MSP_EEPROM_WRITE);
     gui_log(i18n.getMessage("configurationEepromSaved"));
 }
 
 export function useReboot() {
-    // Reboot is owned end-to-end by connection_session.reinitializeConnection(): it sends the
-    // reboot command, drives the per-transport reconnect, shows the reboot progress dialog
-    // and settles the connection-state phase. This composable is just the Vue-tab entry point.
+    // connection_session.reinitializeConnection() owns the full reboot and reconnect.
     // Return the delegated call so callers keep the backend contract (it resolves to the
     // reboot timestamp).
     const reboot = () => reinitializeConnection();

@@ -147,10 +147,8 @@ export function readDumpAll(): Promise<string[]> {
     return send("diff all", { timeoutMs: DUMP_READ_TIMEOUT_MS });
 }
 
-// A `save`/`exit` reboots the FC. The reply ends on the "Rebooting" line (MSP decoder). If the port
-// closes before that line arrives, the command is drained with a connection-closed error (tagged in
-// MSP.disconnect_cleanup). That is also a successful outcome: the config is saved and the board is
-// restarting. Callers must not show it as an error.
+// A `save`/`exit` reboots the FC. When the port closes before the "Rebooting" line, the command
+// gets a connection-closed error. That is a success: callers must not show it as an error.
 export function isConnectionClosedError(error: unknown): boolean {
     return (
         typeof error === "object" && error !== null && "connectionClosed" in error && error.connectionClosed === true
@@ -208,12 +206,7 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
     return null;
 }
 
-/**
- * Save and reconnect. A CLI `save` reboots the FC. The reboot window opens before the save, while
- * the link is open, so that the reboot target is recorded. After the save, the session's reconnect
- * cycle (the one a Save & Reboot uses) drops the stale link, retries while Auto-Connect is on, and
- * ends the window on a deadline.
- */
+/** A CLI `save` reboots the FC. The reconnect cycle of the session reconnects. */
 export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
     let saveError: unknown = null;
     let response: string[] = [];
@@ -231,8 +224,7 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
         }
     }
 
-    // The FC refused the save (for example, a CLI batch with errors). It did not write the
-    // EEPROM and does not reboot, so close the reboot window and start no reconnect.
+    // A refused save (for example a CLI batch with errors) does not write the EEPROM or reboot.
     const refusal = findCliError(response);
     if (refusal) {
         reboot.cancel();
@@ -253,12 +245,8 @@ export async function saveAndLogFailure(): Promise<void> {
     }
 }
 
-/**
- * Leave the CLI with no save. The FC drops the changes that are not saved and reboots. As for
- * saveAndReconnect(), the reboot window opens before `exit`, and the reconnect starts after it.
- */
+/** Leaves the CLI with no save. The FC drops the changes and reboots. */
 export async function exitAndReconnect(): Promise<void> {
-    // As for saveAndReconnect(): no reconnect if a user disconnect ends this reboot cycle.
     const reboot = prepareRebootReconnect();
     try {
         await send("exit");

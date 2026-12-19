@@ -48,10 +48,7 @@ interface BoardTarget {
 /** Resolves truthy when the detected board is one the caller can build for. */
 type BoardDetectedCallback = (boardName: string) => boolean | Promise<boolean>;
 
-/**
- * The longest time from the connect to the board information. The probe holds the operation
- * lease, so a probe that hangs (an open or an FC that does not answer) must end.
- */
+// The probe holds the operation lease, so a probe that hangs must end.
 const PROBE_TIMEOUT_MS = 15000;
 
 class AutoDetect {
@@ -62,9 +59,7 @@ class AutoDetect {
     private _onBoardDetected?: BoardDetectedCallback;
     /** The teardown of the current attempt, so the failure paths can't run it twice. */
     private _cleanup: Promise<void> | null = null;
-    // The operation lease of the probe, from the connect to the end of teardown(). It also
-    // identifies the probe: a continuation of an earlier probe sees a different lease (or none)
-    // and does nothing, so it cannot end the current probe.
+    // Also identifies the probe: a continuation of an earlier probe sees a different lease.
     private _lease: Lease | null = null;
     // The board information is in, and the probe closes the link on purpose.
     private _boardInfoRead = false;
@@ -94,10 +89,6 @@ class AutoDetect {
         }
     }
 
-    /**
-     * Whether the probe can open the selected device now.
-     * @param address - the resolved selection
-     */
     canAttemptConnection(address: ConnectableAddress): boolean {
         if (!this.isAvailable(address)) {
             gui_log(i18n.getMessage("firmwareFlasherNoValidPort"));
@@ -118,10 +109,6 @@ class AutoDetect {
         return true;
     }
 
-    /**
-     * A listed device must still be in its list. A manual target must not be empty.
-     * @param address - the resolved selection
-     */
     private isAvailable(address: ConnectableAddress): boolean {
         if (isListedAddress(address)) {
             return !!useDevicesStore().findDevice(address);
@@ -145,7 +132,6 @@ class AutoDetect {
             return;
         }
 
-        // The probe owns the link while it runs, so that an automatic connect cannot open it too.
         const lease = getConnectionManager().acquireOperation("AutoDetect");
         if (!lease) {
             console.warn(
@@ -186,7 +172,6 @@ class AutoDetect {
         }
     }
 
-    /** True while the probe that holds this lease is the current probe. */
     private isCurrent(lease: Lease | null): boolean {
         return lease !== null && this._lease === lease && !lease.released;
     }
@@ -198,8 +183,7 @@ class AutoDetect {
     onClosed(result: unknown) {
         gui_log(i18n.getMessage(result ? "serialPortClosedOk" : "serialPortClosedFail"));
 
-        // A close before the probe started its own teardown is a drop of the link: end the
-        // probe, so that it does not hold the lease until the watchdog.
+        // A close before the teardown is a drop of the link.
         if (this._cleanup === null) {
             void this.cleanup();
         }
@@ -214,9 +198,8 @@ class AutoDetect {
         const board = fcStore.config.boardName;
         const onBoardDetected = this._onBoardDetected;
 
-        // The board information is in: close the link and end the lease now. The board check
-        // below can wait for the build server (a fetch with no timeout), and the lease blocks tab
-        // changes, Connect and Flash while it is held.
+        // End the lease now: the board check below can wait for the build server (no timeout),
+        // and the lease blocks tab changes, Connect and Flash.
         this._boardInfoRead = true;
         await this.cleanup();
 
@@ -286,7 +269,6 @@ class AutoDetect {
         }
     }
 
-    /** Asks the FC for its board information on the open link. */
     private startProbe(lease: Lease) {
         serial.removeEventListener("receive", this.boundHandleSerialReceive);
         serial.addEventListener("receive", this.boundHandleSerialReceive);
@@ -310,17 +292,14 @@ class AutoDetect {
     }
 
     cleanup(): Promise<void> {
-        // Record the teardown before it starts: its disconnect can send the close event at once,
-        // and onClosed must then see that the teardown runs.
+        // Set before the teardown starts: its disconnect can send the close event at once.
         this._cleanup ??= Promise.resolve().then(() => this.teardown());
         return this._cleanup;
     }
 
     private teardown(): void {
-        // The probe closes the link through its lease, which it ends at the end of the teardown.
         const lease = this._lease;
-        // Give up an open that runs (the watchdog can end the probe during the open). An open
-        // that completes later is closed by the facade, so the port does not stay held.
+        // The watchdog can end the probe during the open.
         lease?.cancelPendingOpen();
         // Do not wait for the close: the next open of the transport waits for it.
         lease?.disconnect().catch((error: unknown) => console.error("Serial disconnection failed:", error));
@@ -334,8 +313,7 @@ class AutoDetect {
         this._lease?.release();
         this._lease = null;
 
-        // Each probe that ends before the board information reports the failure once, here,
-        // whatever ended it: the watchdog, an MSP failure, a failed connect or a drop.
+        // Report the failure once, whatever ended the probe.
         if (!this._boardInfoRead) {
             gui_log(i18n.getMessage("firmwareFlasherBoardVerificationFail"));
         }

@@ -288,11 +288,8 @@ export function useBoardSelection(params: BoardSelectionParams) {
     };
 
     /**
-     * Loads the releases of a board and shows them, if the board is still selected when they
-     * arrive. The selection can change during the fetch: the user selects another board, or a
-     * second board detection selects one. A result for a board that is no longer selected must
-     * not replace the releases of the selected board.
-     * @param target - the board the releases are for
+     * Shows the releases only if the board is still selected: the user or a second board
+     * detection can change the selection during the fetch.
      * @throws when the build server lists no releases for the board
      */
     const loadReleases = async (target: string): Promise<void> => {
@@ -329,8 +326,7 @@ export function useBoardSelection(params: BoardSelectionParams) {
             console.error(`${logHead} Failed to load target releases:`, error);
         }
 
-        // The selection can change during loadReleases. The support URL of a board that is no
-        // longer selected must not replace that of the selected board.
+        // The selection can change during loadReleases.
         if (state.selectedBoard !== value) {
             return undefined;
         }

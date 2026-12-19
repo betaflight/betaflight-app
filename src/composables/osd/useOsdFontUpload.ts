@@ -25,12 +25,10 @@ import { reinitializeConnection } from "@/js/connection_session";
 import type { Lease } from "@/js/connection_manager";
 import { getConnectionManager } from "@/stores/connectionInstances";
 
-/** The owner name of the font upload lease. */
 export const FONT_UPLOAD_OWNER = "osd_font_upload";
 
 /** The OSD tab's font upload: its lease, and the reboot that applies the font on the FC. */
 export function useOsdFontUpload() {
-    // The lease of the upload in progress, or null.
     let uploadLease: Lease | null = null;
 
     /** Reboot the FC so it applies the font it has just received. */
@@ -45,13 +43,9 @@ export function useOsdFontUpload() {
     };
 
     /**
-     * Runs the font upload under an operation lease, then reboots the FC when the upload sent the
-     * font. The lease is a child lease of the session lease. It blocks tab switching and disconnect
-     * during the upload. It ends when the upload ends (also when it throws), or when the session
-     * ends. The reboot runs after the lease ends: it is a session action, and a connect toggle
-     * (the virtual FC) is refused while an operation lease is held.
-     * @param upload - the upload. It gets a function that tells whether the lease is still held;
-     *   it stops after a wait when the lease is lost. It returns true when it sent the font.
+     * Runs the upload under a child lease of the session, then reboots the FC. The reboot runs
+     * after the lease ends: a connect toggle (the virtual FC) is refused while it is held.
+     * @param upload - gets leaseHeld() to stop after a wait; returns true when it sent the font
      * @returns false when another operation holds the lease (the upload did not run)
      */
     const uploadFontAndReboot = async (upload: (leaseHeld: () => boolean) => Promise<boolean>): Promise<boolean> => {

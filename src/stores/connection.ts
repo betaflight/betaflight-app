@@ -25,9 +25,8 @@ import { getConnectionManager } from "./connectionInstances";
 import type { ResolvedAddress } from "../js/device_address";
 
 /**
- * A connection target: the address being connected to / currently connected, or `null` when
- * there is none. Taken when the attempt starts (device_address.resolveAddress), so a manual
- * target or virtual version edited later does not change it. Compare with `sameAddress`.
+ * Taken when the attempt starts, so a later edit of the manual target or virtual version does
+ * not change it. Compare with `sameAddress`.
  */
 export type ConnectionTarget = ResolvedAddress | null;
 
@@ -39,9 +38,7 @@ function clearMspQueue(): Promise<void> {
 }
 
 export const useConnectionStore = defineStore("connection", () => {
-    // The store owns the connection-target state (was GUI.connecting_to /
-    // GUI.connected_to). connectLock reads the connection manager: true while an operation lease
-    // is held; clearMspQueue reaches msp via dynamic import to stay cycle-free.
+    // clearMspQueue reaches msp via dynamic import to stay cycle-free.
     const connectingTo = ref<ConnectionTarget>(null);
     const connectedTo = ref<ConnectionTarget>(null);
 
@@ -49,8 +46,7 @@ export const useConnectionStore = defineStore("connection", () => {
     // bootloader is pending (1 = ROM bootloader, 4 = flash bootloader); 0 reboots to firmware.
     const bootloaderRebootMode = ref(0);
 
-    // Read-only: true while an operation lease is held (a flash, a board probe, an OSD font upload).
-    // An owner takes and ends its lease through the connection manager.
+    // True while an operation lease is held (a flash, a board probe, an OSD font upload).
     const connectLock = computed<boolean>(() => getConnectionManager().busy.value);
 
     // True once the MSP handshake has finished, the CLI-only fallback has opened, or the

@@ -230,14 +230,11 @@ export default defineComponent({
         const dialog = useDialog();
         const fcStore = useFlightControllerStore();
 
-        // A flash holds one operation lease from the Flash click until it ends, also across the
-        // backup, the unstable firmware dialog, the reboot to the bootloader and the DFU flash.
-        // The part of the flash that reaches its end releases it; the tab ends it where the flash
-        // ends in the tab (a cancel, a refused start) and when the tab unmounts.
+        // One lease from the Flash click to the end of the flash, across the backup, the dialogs
+        // and the reboot to the bootloader. The part of the flash that reaches its end releases it.
         const flashLease = shallowRef<Lease | null>(null);
         const flashing = computed(() => getConnectionManager().holdsOperation(flashLease.value));
 
-        /** Takes the flash lease. False (and a log) when another operation holds the link. */
         const beginFlash = (): boolean => {
             const lease = getConnectionManager().acquireOperation("firmware_flasher", { flash: true });
             if (!lease) {
@@ -251,13 +248,11 @@ export default defineComponent({
             return true;
         };
 
-        /** Ends the flash lease of this tab. Calling it again does nothing. */
         const endFlash = () => {
             flashLease.value?.release();
             flashLease.value = null;
         };
 
-        // The lease of a restore of the backup after a flash.
         let restoreLease: Lease | null = null;
 
         // Reactive state, provided to the sub-tabs below
@@ -952,8 +947,7 @@ export default defineComponent({
         onBeforeUnmount(() => {
             teardownEventBusListeners();
 
-            // Backstop: a flash or a restore that has not ended must not keep the link after the
-            // tab is gone, or every tab change and connect stays blocked until a reload.
+            // Else every tab change and connect stays blocked until a reload.
             if (flashing.value || restoreLease) {
                 console.warn(`${logHead} Tab closed while a flash or a restore holds the link: ending it`);
                 connectionStore.bootloaderRebootMode = 0;
@@ -1042,7 +1036,6 @@ export default defineComponent({
             });
         };
 
-        // The backup runs under the flash lease, as a part of the flash.
         const startBackup = async (callback: () => void) => {
             const aborted = function (message: string) {
                 endFlash();
@@ -1065,7 +1058,6 @@ export default defineComponent({
                 }, 100);
             };
 
-            // The backup opens and closes the link through the flash lease.
             const lease = flashLease.value;
             if (!lease) {
                 aborted("firmwareFlasherCanceledBackup");
@@ -1420,8 +1412,7 @@ export default defineComponent({
             if (state.flashButtonDisabled || activeFlasherStep.value !== "flash") {
                 return;
             }
-            // The flash takes its lease now, before the backup prompt and the unstable firmware
-            // dialog. It is refused while another owner (a board probe, a session) holds the link.
+            // Take the lease before the backup prompt and the unstable firmware dialog.
             if (!beginFlash()) {
                 return;
             }
@@ -1613,8 +1604,7 @@ export default defineComponent({
             state.dialogUnstableFirmwareAcknowledgementCheckbox = false;
             unstableFirmwareAcknowledgementCallback.value = null;
             unstableFirmwareOpen.value = false;
-            // The flash took its lease before it opened this dialog. The flash does not start, so
-            // end the lease, or the flash controls and every tab change stay blocked.
+            // The flash took its lease before this dialog. Else every tab change stays blocked.
             endFlash();
             resetFlashingState();
         };
@@ -1669,7 +1659,6 @@ export default defineComponent({
                     const hasDefaultsNoSave = fileLines.some((line) => line.trim().toLowerCase() === "defaults nosave");
                     const cliLines = hasDefaultsNoSave ? fileLines : ["defaults nosave", ...fileLines];
 
-                    // The restore owns the link until it ends: no tab change, connect or probe.
                     const lease = getConnectionManager().acquireOperation("backup_restore");
                     if (!lease) {
                         gui_log($t("tabSwitchWaitForOperation"));

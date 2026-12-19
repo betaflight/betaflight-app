@@ -381,8 +381,7 @@ export function useFlightPlan() {
         console.log("Cancelled editing");
     };
 
-    // Send a CLI command and return the response lines. send() has a timeout. A reply with
-    // `###ERROR` (for example, a refused `waypoint insert`) is a failure.
+    // A reply with `###ERROR` (for example a refused `waypoint insert`) is a failure.
     const sendCliCommand = async (cmd: string) => {
         const lines = await send(cmd);
         if (lines.length === 0) {
@@ -395,8 +394,6 @@ export function useFlightPlan() {
         return lines;
     };
 
-    // A CLI `save` reboots the FC. saveAndReconnect() opens the reboot window before it and
-    // reconnects after the reboot, as for a Presets save.
     const saveOnFC = async () => {
         const { ok, error } = await saveAndReconnect();
         if (!ok) {
@@ -486,9 +483,8 @@ export function useFlightPlan() {
         }
     };
 
-    // A waypoint command failed, so the FC RAM can hold a partial plan. Leave the CLI with no
-    // save: the FC drops the changes that are not saved and reboots with the plan in its EEPROM.
-    // When the port closed, `exit` cannot reach the FC. Send no `exit` and start no reconnect.
+    // After a failed waypoint command the FC RAM can hold a partial plan. `exit` drops it and
+    // reboots with the plan in EEPROM. After a port close, send no `exit`.
     const discardOnFC = async (error: unknown) => {
         console.error("A flight plan command failed on the FC:", error);
         gui_log(i18n.getMessage("flightPlanFCSaveError"));

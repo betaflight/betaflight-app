@@ -81,10 +81,7 @@ interface HexFlashSettings {
     selectedBoard?: string;
     localFirmwareLoaded?: boolean;
     showDialogVerifyBoard?: ShowDialogVerifyBoard;
-    /**
-     * The operation lease of the flash. The tab takes it at the Flash click (or for flash on
-     * connect). The part of the flash that reaches its end releases it.
-     */
+    /** Taken at the Flash click. The part of the flash that reaches its end releases it. */
     lease?: Lease | null;
 }
 
@@ -96,7 +93,6 @@ export interface StartFlashingOptions extends HexFlashSettings {
 }
 
 export interface FlashWorkflowOptions {
-    /** The operation lease of the flash, as for HexFlashSettings.lease. */
     lease?: Lease | null;
     firmwareType?: FirmwareType;
     filename?: string | null;
@@ -450,8 +446,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             // Discovery lists and selects the granted device.
             Discovery.requestDevicePermission("usb")
                 .then((address) => {
-                    // The request resolves null when the user cancels the chooser or the request
-                    // fails; fail into the catch below.
+                    // Null: the user cancelled the chooser or the request failed.
                     if (!address) {
                         throw new Error("No DFU device selected");
                     }
@@ -520,8 +515,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
             lease,
         } = options;
 
-        // The flash runs under its own operation lease. Without it (another operation holds the
-        // link, or the lease ended while the flash waited), the flash does not start.
+        // The lease can end while the flash waits.
         if (!getConnectionManager().holdsOperation(lease)) {
             console.warn(`${logHead} Flash refused: the flash does not hold the link`);
             resetFlashingState?.();
@@ -654,8 +648,6 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         // ESP32 .bin flow — flashed over the serial ROM bootloader via esptool-js.
         // Bypasses the STM32 MSP reboot-to-bootloader and the backup machinery.
         if (firmwareType === "BIN") {
-            // The flash lease keeps every other owner off the port for the long flash; finally
-            // ends it and the UI.
             try {
                 const flashed = await flashEspFirmware({ filename, lease });
                 if (!flashed) {
@@ -716,8 +708,7 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         if (options.dfuExitButtonDisabled) {
             return;
         }
-        // The DFU exit uses the USB link like a flash, so it holds an operation lease: a flash or
-        // a probe cannot start during it. The DFU protocol releases the lease when it ends.
+        // The DFU protocol releases the lease when it ends.
         const lease = getConnectionManager().acquireOperation("dfu_exit");
         if (!lease) {
             console.log(`${logHead} DFU exit refused: another operation holds the link`);
@@ -804,9 +795,8 @@ export function useFirmwareFlashing(params: FirmwareFlashingParams) {
         const onDeviceRemoved = async (devicePath: unknown) => {
             console.log(`${logHead} Device removed:`, devicePath);
 
-            // The backup taken before a flash ends with "exit", which reboots the board. The firmware about to be
-            // flashed must stay loaded. The flash lease is held from the Flash click through the backup, so
-            // connectLock is true during that reboot.
+            // The backup before a flash ends with "exit", which reboots the board. The flash lease
+            // keeps connectLock true then, so the firmware to flash stays loaded.
             if (connectionStore.connectLock || connectionStore.bootloaderRebootMode) {
                 return;
             }

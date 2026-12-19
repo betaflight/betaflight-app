@@ -81,8 +81,7 @@ type MspReadInfo = ArrayBuffer | ArrayLike<number> | { data: ArrayBuffer | Array
 
 type Timer = ReturnType<typeof setTimeout>;
 
-// The virtual FC answers no MSP. Ask the facade: protocol stays set after a disconnect, so check
-// that the link is open too (a request while disconnected must still fail).
+// The virtual FC answers no MSP. The protocol stays set after a disconnect, so check the link too.
 function virtualLinkOpen(): boolean {
     return serial.connected && serial.protocol === "virtual";
 }
@@ -224,9 +223,7 @@ const MSP = {
             // message received, store dataview
             this.dataView = new MspDataView(this.message_buffer, 0, this.message_length_expected);
         } else if (serial.shouldBypassCrc(expectedChecksum, this.message_checksum)) {
-            // BT-11/CC2541 bridges corrupt the MSP checksum to 0xff. The connected transport
-            // owns that rule (per device and per frame), so MSP asks the facade rather than
-            // checking serial.protocol === "bluetooth".
+            // BT-11/CC2541 bridges corrupt the MSP checksum to 0xff. The transport owns that rule.
             this.dataView = new MspDataView(this.message_buffer, 0, this.message_length_expected);
             this.crcError = false; // Override the CRC error for this specific case
         } else {
@@ -690,9 +687,7 @@ const MSP = {
         this.packet_error = 0; // reset CRC packet error counter for next session
 
         this.callbacks_cleanup(new MspCancelledError("Serial connection closed", undefined, "disconnected"));
-        // Tag the error so callers can tell an expected close from a command failure. A `save`/`exit`
-        // reboots the FC. Its reply ends on the "Rebooting" line, but the port can close before that
-        // line arrives. The save is then still done, and the board restarts.
+        // Tag the error: a `save`/`exit` reboots the FC, and the port can close before the reply.
         const closedError = Object.assign(new Error("Serial connection closed"), { connectionClosed: true });
         this._drain_cli_queue(closedError);
     },
@@ -723,8 +718,7 @@ const BYTE_HANDLERS: Partial<Record<number, (this: typeof MSP, chunk: number) =>
                 break;
             default:
                 this.cli_buffer.push(String.fromCodePoint(chunk));
-                // A reboot ends the reply with this line and no ETX.
-                // The link can stay open (BLE), so end the reply here.
+                // A reboot ends the reply with this line and no ETX, and a BLE link can stay open.
                 if (this.cli_buffer.length === CLI_REBOOT_LINE.length && this.cli_buffer.join("") === CLI_REBOOT_LINE) {
                     endCliReply(this);
                 }
