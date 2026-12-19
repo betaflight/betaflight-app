@@ -152,6 +152,17 @@ class TauriBle extends SerialTransport {
 
     // No OS device chooser on macOS — a scan surfaces the permission prompt and refreshes
     // the list. Return the first hit to mirror CapacitorBle's shape.
+    /** Removes the device from the list. The next scan can list it again. */
+    async forgetDevice(path: string): Promise<void> /* NOSONAR: implements the async SerialTransport interface */ {
+        const removed = this.devices.find((device) => device.path === path);
+        // An open link to the device stays, and so does the device.
+        if (!removed || this.connectionId === path) {
+            return;
+        }
+        this.devices = this.devices.filter((device) => device !== removed);
+        this.dispatchEvent(new CustomEvent<TauriBlePort>("removedDevice", { detail: removed }));
+    }
+
     async requestPermissionDevice(): Promise<TauriBlePort | null> {
         const devices = await this.getDevices();
         return devices?.[0] ?? null;

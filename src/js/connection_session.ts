@@ -386,15 +386,25 @@ function softResetForReboot() {
  * Ends the session after a CLI command rebooted the FC into a mode with no MSP (the bootloader or
  * mass storage). No reconnect can succeed, so no reboot window opens and no failure shows. No
  * enableArming request: the FC cannot answer it.
+ *
+ * The board is power-cycled to leave that mode, and this also resets its BLE module. A listed
+ * BLE device then does not connect again, so forget it: the user discovers it again.
  */
 export function endSessionForModeReboot() {
-    if (useConnectionStore().connectLock || !isConnected()) {
+    const connectionStore = useConnectionStore();
+    if (connectionStore.connectLock || !isConnected()) {
         return;
     }
+    // Read before finishClose(), which clears it.
+    const address = connectionStore.connectedTo;
     console.log(`${logHead} The FC rebooted into a mode with no MSP: ending the session`);
     prepareDisconnect();
     abandonReboot();
     finishClose();
+    // After the close starts: the facade waits for the close before it forgets the device.
+    if (address?.type === "bluetooth") {
+        void serial.forgetDevice(address);
+    }
 }
 
 // Unlike connectDisconnect(), this never starts a connect.

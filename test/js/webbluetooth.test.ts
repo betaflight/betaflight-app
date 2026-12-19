@@ -185,6 +185,43 @@ describe("WebBluetooth device list", () => {
     });
 });
 
+describe("WebBluetooth.forgetDevice", () => {
+    it("revokes the permission, then removes the device with a removedDevice event", async () => {
+        const device = Object.assign(makeFakeDevice("dev-forget"), { forget: vi.fn(async () => undefined) });
+        const path = bt.handleNewDevice(device).path;
+        const removed: string[] = [];
+        bt.addEventListener("removedDevice", (e) => removed.push(detail<{ path: string }>(e).path));
+
+        await bt.forgetDevice(path);
+
+        expect(device.forget).toHaveBeenCalledTimes(1);
+        expect(removed).toEqual([path]);
+        expect(await bt.getDevices()).toEqual([]);
+    });
+
+    it("removes the device also when the browser cannot revoke the permission", async () => {
+        const path = bt.handleNewDevice(makeFakeDevice("dev-no-forget")).path;
+        const removed: string[] = [];
+        bt.addEventListener("removedDevice", (e) => removed.push(detail<{ path: string }>(e).path));
+
+        await bt.forgetDevice(path);
+
+        expect(removed).toEqual([path]);
+        expect(await bt.getDevices()).toEqual([]);
+    });
+
+    it("keeps the device of an open link", async () => {
+        const device = Object.assign(makeFakeDevice("dev-open"), { forget: vi.fn(async () => undefined) });
+        const path = bt.handleNewDevice(device).path;
+        bt.device = device;
+
+        await bt.forgetDevice(path);
+
+        expect(device.forget).not.toHaveBeenCalled();
+        expect((await bt.getDevices()).map((port) => port.path)).toEqual([path]);
+    });
+});
+
 describe("WebBluetooth openCanceled abort contract", () => {
     it("disconnect() during an in-flight open signals openCanceled without tearing down", async () => {
         bt.openRequested = true;

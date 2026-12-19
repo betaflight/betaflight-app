@@ -70,6 +70,7 @@ const {
             cancelPendingOpen: vi.fn(),
             forceClose: vi.fn(),
             refuseConnect: vi.fn(),
+            forgetDevice: vi.fn(async () => undefined),
         },
         unmountVueTab: vi.fn(),
         switchTab: vi.fn(),
@@ -1959,6 +1960,45 @@ describe("connection_session reboot into a mode with no MSP", () => {
         expect(serial.connect).not.toHaveBeenCalled();
         expect(dialogStore.open).not.toHaveBeenCalled();
         expect(getConnectionState().state).toBe(State.IDLE);
+    });
+});
+
+// A power cycle ends that mode and resets the BLE module. The listed BLE device does not connect again.
+describe("connection_session reboot into a mode with no MSP — the BLE device", () => {
+    useRebootTimers();
+
+    it("forgets a BLE device after the close of its link starts", () => {
+        useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+        establishConnection();
+        serial.disconnect.mockClear();
+
+        endSessionForModeReboot();
+
+        expect(serial.forgetDevice).toHaveBeenCalledTimes(1);
+        expect(serial.forgetDevice).toHaveBeenCalledWith({ type: "bluetooth", id: "bluetooth_1" });
+        expect(serial.disconnect.mock.invocationCallOrder[0]).toBeLessThan(
+            serial.forgetDevice.mock.invocationCallOrder[0],
+        );
+    });
+
+    it("keeps a serial device", () => {
+        establishConnection();
+
+        endSessionForModeReboot();
+
+        expect(serial.forgetDevice).not.toHaveBeenCalled();
+    });
+
+    it("keeps a BLE device after a save reboot", () => {
+        useDevicesStore().selected = { type: "bluetooth", id: "bluetooth_1" };
+        useDevicesStore().autoConnect = false;
+        establishConnection();
+
+        reinitializeConnection();
+        vi.advanceTimersByTime(30000);
+
+        expect(serial.disconnect).toHaveBeenCalled();
+        expect(serial.forgetDevice).not.toHaveBeenCalled();
     });
 });
 

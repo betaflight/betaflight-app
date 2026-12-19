@@ -128,6 +128,29 @@ describe("CapacitorBle transport", () => {
         ]);
     });
 
+    it("forgets a device: removes it from the list with a removedDevice event", async () => {
+        await ble.getDevices();
+        const removed: unknown[] = [];
+        ble.addEventListener("removedDevice", (e) => removed.push((e as CustomEvent).detail));
+
+        await ble.forgetDevice(PATH);
+
+        expect(removed).toEqual([expect.objectContaining({ path: PATH })]);
+        expect(ble.devices).toEqual([]);
+    });
+
+    it("keeps the device of an open link when asked to forget it", async () => {
+        await ble.getDevices();
+        await ble.connect(PATH);
+        const removed = vi.fn();
+        ble.addEventListener("removedDevice", removed);
+
+        await ble.forgetDevice(PATH);
+
+        expect(removed).not.toHaveBeenCalled();
+        expect(ble.devices).toHaveLength(1);
+    });
+
     it("names an unnamed device after its address", async () => {
         plugin.getDevices.mockResolvedValue({ devices: [{ ...scanned, name: null }] });
 

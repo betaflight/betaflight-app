@@ -299,6 +299,27 @@ describe("serial.requestPermissionDevice", () => {
     });
 });
 
+describe("serial.forgetDevice", () => {
+    usePlatform();
+
+    it("forgets the device on its transport after the running close of the transport ends", async () => {
+        const transport = serial._instance("bluetooth") as SerialProtocol;
+        const steps: string[] = [];
+        Object.assign(transport, {
+            waitForClose: vi.fn(async () => {
+                steps.push("waitForClose");
+            }),
+            forgetDevice: vi.fn(async (path: string) => {
+                steps.push(`forget ${path}`);
+            }),
+        });
+
+        await serial.forgetDevice(listedBle("bluetooth_1"));
+
+        expect(steps).toEqual(["waitForClose", "forget bluetooth_1"]);
+    });
+});
+
 describe("serial.shouldBypassCrc — the checksum rule comes from the connected transport", () => {
     usePlatform();
 

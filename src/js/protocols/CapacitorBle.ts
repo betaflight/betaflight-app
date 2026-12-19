@@ -160,6 +160,17 @@ class CapacitorBle extends SerialTransport {
         }
     }
 
+    /** Removes the device from the list. The next scan can list it again. */
+    async forgetDevice(path: string): Promise<void> /* NOSONAR: implements the async SerialTransport interface */ {
+        const removed = this.devices.find((device) => device.path === path);
+        // An open link to the device stays, and so does the device.
+        if (!removed || this.connectionId === path) {
+            return;
+        }
+        this.devices = this.devices.filter((device) => device !== removed);
+        this.dispatchEvent(new CustomEvent<CapacitorBleDevice>("removedDevice", { detail: removed }));
+    }
+
     async requestPermissionDevice(): Promise<CapacitorBleDevice | null> {
         const devices = await this.getDevices();
         return devices[0] || null;

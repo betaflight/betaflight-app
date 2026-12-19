@@ -129,6 +129,14 @@ export abstract class SerialTransport extends EventTarget {
         return Promise.resolve(null);
     }
 
+    /**
+     * Removes a device from the list, so that the user must discover it again. Call it only when
+     * the link to the device is closed. The default keeps the list.
+     */
+    forgetDevice(_path: string): Promise<void> {
+        return Promise.resolve();
+    }
+
     /** Closes the link at once, without waiting, when the page unloads. The default does nothing. */
     forceClose(): void {
         // Nothing to close at once.

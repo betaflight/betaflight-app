@@ -117,6 +117,38 @@ describe("TauriBle.getDevices", () => {
     });
 });
 
+describe("TauriBle.forgetDevice", () => {
+    it("removes the device from the list with a removedDevice event", async () => {
+        mockCommands({
+            ble_scan: [
+                { id: "uuid-1", name: "FC" },
+                { id: "uuid-2", name: "FC2" },
+            ],
+        });
+        const ble = new TauriBle();
+        await ble.getDevices();
+        const removed = eventDetails(ble, "removedDevice");
+
+        await ble.forgetDevice("bluetooth_uuid-1");
+
+        expect(removed).toEqual([expect.objectContaining({ path: "bluetooth_uuid-1" })]);
+        expect(ble.devices.map((d) => d.path)).toEqual(["bluetooth_uuid-2"]);
+    });
+
+    it("keeps the device of an open link", async () => {
+        mockCommands({ ble_scan: [{ id: "uuid-1", name: "FC" }] });
+        const ble = new TauriBle();
+        await ble.getDevices();
+        ble.connectionId = "bluetooth_uuid-1";
+        const removed = eventDetails(ble, "removedDevice");
+
+        await ble.forgetDevice("bluetooth_uuid-1");
+
+        expect(removed).toEqual([]);
+        expect(ble.devices).toHaveLength(1);
+    });
+});
+
 describe("TauriBle.connect", () => {
     it("connects by the scanned id, hands Rust the GATT table, and reports success", async () => {
         mockCommands({ ble_scan: [{ id: "uuid-1", name: "FC" }], ble_connect: { serviceUuid: "svc-cc2541" } });

@@ -441,6 +441,23 @@ class Serial extends EventTarget {
         return result;
     }
 
+    /**
+     * Removes a device from the list of its transport, so that the user must discover it again.
+     * Waits for the running close of the transport first: do not forget a device with an open link.
+     */
+    async forgetDevice(address: ConnectableAddress): Promise<void> {
+        const protocol = this.selectProtocol(address);
+        if (!protocol) {
+            return;
+        }
+        try {
+            await protocol.waitForClose();
+            await protocol.forgetDevice(describeAddress(address));
+        } catch (error) {
+            console.error(`${this.logHead} Error forgetting device '${describeAddress(address)}':`, error);
+        }
+    }
+
     forceClose(): void {
         try {
             this._protocol?.forceClose();

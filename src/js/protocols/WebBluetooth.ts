@@ -70,6 +70,8 @@ export interface BleDevice extends EventTarget {
         connect(): Promise<BleServer>;
         disconnect(): void;
     };
+    /** Revokes the permission of the page for the device. Some browsers do not have it. */
+    forget?(): Promise<void>;
 }
 
 /** `navigator.bluetooth`. Its connect and disconnect events have the device as their target. */
@@ -200,6 +202,24 @@ class WebBluetooth extends SerialTransport {
 
         this.devices = this.devices.filter((port) => port.port !== device);
         this.dispatchEvent(new CustomEvent<WebBluetoothPort>("removedDevice", { detail: removed }));
+    }
+
+    /**
+     * Revokes the permission for the device and removes it from the list. The device does not
+     * come back after a reload: the user must discover it again.
+     */
+    async forgetDevice(path: string): Promise<void> {
+        const listed = this.devices.find((port) => port.path === path);
+        // An open link to the device stays, and so does the device.
+        if (!listed || listed.port === this.device) {
+            return;
+        }
+        try {
+            await listed.port.forget?.();
+        } catch (error) {
+            console.warn(`${this.logHead} Failed to revoke the permission for ${path}:`, error);
+        }
+        this.handleRemovedDevice(listed.port);
     }
 
     // Unsolicited disconnect (the device's gattserverdisconnected/disconnect event). Tear the
