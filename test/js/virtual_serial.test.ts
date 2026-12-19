@@ -23,7 +23,7 @@ describe("VirtualSerial EventTarget", () => {
         const events: string[] = [];
         vs.addEventListener("connect", () => events.push("connect"));
 
-        const ok = vs.connect("virtual", {});
+        const ok = await vs.connect("virtual", {});
 
         expect(ok).toBe(true);
         expect(vs.connected).toBe(true);

@@ -519,14 +519,8 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // lock the device picker while we are connecting / connected
     useDevicesStore().setPickerDisabled(true);
 
-    // Safety net for the pre-open phase: some protocols (e.g. a ws:// endpoint that errors
-    // before onopen) never emit a "connect" event, so onOpen never runs to clear connecting_to
-    // and the Connect button would spin forever. If the attempt neither opens nor becomes valid
-    // within the window, recover the UI and tell the user. The disconnect-during-connect path in
-    // onClosed normally handles this sooner; this covers protocols that signal nothing at all.
-    // Manual/TCP targets (e.g. an ELRS Wi-Fi module) have a longer handshake over a slow AP, so
-    // give them a wider window than the enumerated-serial default before the safety net calls
-    // the attempt failed.
+    // Fail an attempt that does not open and become valid in time, for example an open that
+    // hangs. A manual target (an ELRS Wi-Fi module on a slow AP) gets a longer time.
     const connectAttemptTimeout = address.type === "manual" ? 20000 : 10000;
     addTimeout(
         "connectAttempt",

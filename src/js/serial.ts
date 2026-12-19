@@ -91,7 +91,7 @@ type ListedDevice = SerialDevice | VirtualDevice;
  * example `send` on the virtual transport). What a transport can do is in its `capabilities`.
  */
 export interface SerialProtocol extends SerialTransport {
-    connect(path: string, options?: SerialConnectOptions): Promise<boolean | void> | boolean;
+    connect(path: string, options?: SerialConnectOptions): Promise<boolean>;
     disconnect(): Promise<boolean | void> | boolean;
     send(data: SerialPayload): Promise<SerialSendResult>;
     /** The facade reads a missing list as empty. */
@@ -103,12 +103,10 @@ export interface SerialProtocol extends SerialTransport {
     dispose?(): Promise<void>;
 }
 
-/** An open of a transport, from connect() until it settles. */
+/** An open of a transport, from connect() until connect() returns. */
 interface OpenRecord {
-    instance: SerialProtocol;
     /** Given up by cancelPendingOpen(). When it completes, its link is closed. */
     abandoned: boolean;
-    settled: boolean;
 }
 
 /** The serial facade: it routes each connect to the transport of the address type, and forwards the transport events. */
@@ -125,10 +123,7 @@ class Serial extends EventTarget {
      * the close ends (see _isStale).
      */
     _replacedCloses: WeakSet<SerialProtocol>;
-    /**
-     * The open that runs on each transport, until it settles: its "connect" or "disconnect"
-     * event, or the end of its connect() with a result. See cancelPendingOpen().
-     */
+    /** The open that runs on each transport. See cancelPendingOpen(). */
     _opens: Map<SerialProtocol, OpenRecord>;
 
     constructor() {
@@ -167,16 +162,11 @@ class Serial extends EventTarget {
 
             for (const eventType of [...deviceEvents, ...lifecycleEvents]) {
                 instance.addEventListener(eventType, (event: Event) => {
-                    // Drop lifecycle events arriving from a non-active transport, or from a close
-                    // that a newer connect has replaced. Each is about a link that is gone.
-                    // Before the stale test: an open that was given up must be closed also when
-                    // another transport is current now.
-                    if (
-                        (eventType === "connect" || eventType === "disconnect") &&
-                        this._settleByEvent(instance, event)
-                    ) {
+                    // Nobody waits for the open that was given up. connect() closes its link.
+                    if (eventType === "connect" && this._opens.get(instance)?.abandoned) {
                         return;
                     }
+                    // Drop the lifecycle events of a link that is gone.
                     if (lifecycleEvents.has(eventType) && this._isStale(instance)) {
                         return;
                     }
@@ -244,46 +234,6 @@ class Serial extends EventTarget {
         if (open) {
             open.abandoned = true;
         }
-    }
-
-    /**
-     * Settles an open. An open that was given up and opened is closed: nobody listens to it.
-     * @param open - the open
-     * @param opened - the link opened
-     */
-    _settleOpen(open: OpenRecord, opened: boolean): void {
-        if (open.settled) {
-            return;
-        }
-        open.settled = true;
-        if (this._opens.get(open.instance) === open) {
-            this._opens.delete(open.instance);
-        }
-        if (open.abandoned && opened) {
-            console.warn(`${this.logHead} An open that was given up completed: closing it`);
-            // Catch a throw and a rejection: this runs from an event of the transport.
-            Promise.resolve()
-                .then(() => open.instance.disconnect())
-                .catch((error: unknown) => console.error(`${this.logHead} Close of a given-up open failed:`, error));
-        }
-    }
-
-    /**
-     * Settles the running open of a transport at its "connect" or "disconnect" event (a failed
-     * WebSocket open sends only "disconnect").
-     * @param instance - the transport that sent the event
-     * @param event - the event
-     * @returns true when the open was given up: the caller drops the event
-     */
-    _settleByEvent(instance: SerialProtocol, event: Event): boolean {
-        const open = this._opens.get(instance);
-        // The "disconnect" of a close that this open replaced is about the old link, not the open.
-        if (!open || (event.type === "disconnect" && this._replacedCloses.has(instance))) {
-            return false;
-        }
-        const opened = event.type === "connect" && Boolean((event as CustomEvent<unknown>).detail);
-        this._settleOpen(open, opened);
-        return open.abandoned;
     }
 
     /**
@@ -375,15 +325,15 @@ class Serial extends EventTarget {
      * Connect to an address with options
      * @param address - what to connect to; resolve a selection first (DeviceAddress → ResolvedAddress)
      * @param options - Connection options (baudRate, etc.)
-     * @param callback - Called with the result too. The WebSocket transport resolves with no value.
+     * @param callback - Called with the result too.
+     * @returns true when the link opened
      */
     async connect(
         address: ConnectableAddress,
         options?: SerialConnectOptions,
-        callback?: (result: boolean | void) => void,
-    ): Promise<boolean | void> {
-        let result: boolean | void = false;
-        let open: OpenRecord | undefined;
+        callback?: (result: boolean) => void,
+    ): Promise<boolean> {
+        let result = false;
         try {
             // The transport waits for its own close before it opens. Drop the events of that close.
             // The transport of the new link can also still close (the facade closes a given-up
@@ -401,17 +351,7 @@ class Serial extends EventTarget {
                 console.warn(`${this.logHead} Connect refused: an open that was given up still runs`);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             } else if (protocol) {
-                open = { instance: protocol, abandoned: false, settled: false };
-                this._opens.set(protocol, open);
-                result = await protocol.connect(connectionPath(address), options);
-                // A result settles the open (WebSocket returns no value and settles by event).
-                if (typeof result === "boolean") {
-                    this._settleOpen(open, result);
-                }
-                // An open that was given up is not a connection, also when it completed.
-                if (open.abandoned) {
-                    result = false;
-                }
+                result = await this._open(protocol, connectionPath(address), options);
             } else {
                 // This platform has no transport for the address. Fail at once, as a transport
                 // does for a path it does not know: the caller waits for the "connect" event.
@@ -419,9 +359,6 @@ class Serial extends EventTarget {
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             }
         } catch (error) {
-            if (open) {
-                this._settleOpen(open, false);
-            }
             console.error(
                 `${this.logHead} Error during connection to '${describeAddress(address)}' with protocol '${this._protocol?.constructor?.name || "undefined"}':`,
                 error,
@@ -429,6 +366,30 @@ class Serial extends EventTarget {
         }
         callback?.(result);
         return result;
+    }
+
+    /**
+     * Opens a transport. An open that was given up is not a connection: when it opened, close it.
+     * @returns true when the link opened and nobody gave the open up
+     */
+    async _open(protocol: SerialProtocol, path: string, options?: SerialConnectOptions): Promise<boolean> {
+        const open: OpenRecord = { abandoned: false };
+        this._opens.set(protocol, open);
+        let opened = false;
+        try {
+            opened = await protocol.connect(path, options);
+        } finally {
+            if (this._opens.get(protocol) === open) {
+                this._opens.delete(protocol);
+            }
+        }
+        if (open.abandoned && opened) {
+            console.warn(`${this.logHead} An open that was given up completed: closing it`);
+            Promise.resolve()
+                .then(() => protocol.disconnect())
+                .catch((error: unknown) => console.error(`${this.logHead} Close of a given-up open failed:`, error));
+        }
+        return opened && !open.abandoned;
     }
 
     /**

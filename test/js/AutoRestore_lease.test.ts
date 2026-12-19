@@ -26,7 +26,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("../../src/js/serial", async () => {
     const serial = {
         connected: false,
-        connect: vi.fn(async (): Promise<boolean | undefined> => false),
+        connect: vi.fn(async (): Promise<boolean> => false),
         disconnect: vi.fn(async () => true),
         cancelPendingOpen: vi.fn(),
         refuseConnect: vi.fn(),
@@ -87,21 +87,6 @@ describe("AutoRestore — the link of the restore lease", () => {
         await AutoRestore.execute(lease, ["defaults nosave"], vi.fn());
 
         expect(serial.disconnect).not.toHaveBeenCalled();
-    });
-
-    it("waits for the connect event when the connect resolves with no value (WebSocket)", async () => {
-        vi.mocked(serial.connect).mockResolvedValueOnce(undefined);
-        const lease = getConnectionManager().acquireOperation("backup_restore")!;
-        const callback = vi.fn();
-
-        await AutoRestore.execute(lease, ["defaults nosave"], callback);
-
-        expect(callback).not.toHaveBeenCalled();
-        expect(serial.disconnect).not.toHaveBeenCalled();
-
-        // End the restore, so that the next test starts with no restore in progress.
-        AutoRestore._cleanup(false, null);
-        lease.release();
     });
 
     it("gives up an open that does not end in time and ends the restore", async () => {

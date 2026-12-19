@@ -62,11 +62,7 @@ type LinkCallback = (result: boolean | void) => void;
 
 /** The link that a lease opens and closes: the serial facade. */
 export interface LeaseLink {
-    connect(
-        address: ConnectableAddress,
-        options?: SerialConnectOptions,
-        callback?: LinkCallback,
-    ): Promise<boolean | void>;
+    connect(address: ConnectableAddress, options?: SerialConnectOptions, callback?: LinkCallback): Promise<boolean>;
     disconnect(callback?: LinkCallback): Promise<boolean | void>;
     cancelPendingOpen(): void;
     forceClose(): void;
@@ -96,11 +92,7 @@ export interface Lease {
      * Opens the link, as serial.connect() does. The lease must be held.
      * @returns the result of the open; false when the lease is not held
      */
-    connect(
-        address: ConnectableAddress,
-        options?: SerialConnectOptions,
-        callback?: LinkCallback,
-    ): Promise<boolean | void>;
+    connect(address: ConnectableAddress, options?: SerialConnectOptions, callback?: LinkCallback): Promise<boolean>;
     /**
      * Closes the link, as serial.disconnect() does. The lease must be held, or no lease is held.
      * @returns the result of the close; false when it is refused
@@ -188,14 +180,14 @@ class OwnedLease implements Lease {
         address: ConnectableAddress,
         options?: SerialConnectOptions,
         callback?: LinkCallback,
-    ): Promise<boolean | void> {
+    ): Promise<boolean> {
         if (!this.host.isLive(this)) {
             link().refuseConnect(`connect refused: the lease of "${this.owner}" is not held`);
             callback?.(false);
             return false;
         }
         const result = await link().connect(address, options, callback);
-        if (result !== false) {
+        if (result) {
             this.linkAddress = address;
         }
         return result;

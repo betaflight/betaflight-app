@@ -296,7 +296,7 @@ class WebBluetooth extends SerialTransport {
         });
     }
 
-    async connect(path: string, options: SerialConnectOptions): Promise<boolean | void> {
+    async connect(path: string, options: SerialConnectOptions): Promise<boolean> {
         // A newer open replaces this one. This open then stops, and does not change the state of
         // the newer open or send an event that its caller would get.
         const generation = ++this.openGeneration;
@@ -357,6 +357,7 @@ class WebBluetooth extends SerialTransport {
             console.log(`${this.logHead} Connection opened with ID: ${this.connectionId}, Baud: ${options.baudRate}`);
 
             this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: connectionInfo }));
+            return true;
         } else if (connectionInfo && this.openCanceled) {
             this.connectionId = path;
 
@@ -384,6 +385,7 @@ class WebBluetooth extends SerialTransport {
             console.log(`${this.logHead} Failed to open bluetooth port`);
             this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: false }));
         }
+        return false;
     }
 
     /**

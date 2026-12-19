@@ -50,8 +50,7 @@ type BoardDetectedCallback = (boardName: string) => boolean | Promise<boolean>;
 
 /**
  * The longest time from the connect to the board information. The probe holds the operation
- * lease, so a probe that hangs (a connect event that does not come, an FC that does not answer)
- * must end, or the lease blocks tab changes and connects.
+ * lease, so a probe that hangs (an open or an FC that does not answer) must end.
  */
 const PROBE_TIMEOUT_MS = 15000;
 
@@ -79,7 +78,6 @@ class AutoDetect {
     private _watchdog: ReturnType<typeof setTimeout> | null = null;
 
     // Store bound event handlers to make removal more reliable
-    readonly boundHandleConnect = this.handleConnect.bind(this);
     readonly boundHandleDisconnect = this.handleDisconnect.bind(this);
     readonly boundHandleSerialReceive = this.handleSerialReceive.bind(this);
 
@@ -172,39 +170,32 @@ class AutoDetect {
         }, PROBE_TIMEOUT_MS);
 
         this._cleanup = null;
-        let failed = false;
-        try {
-            // Register listeners just-in-time before connection attempt
-            this._onBoardDetected = onBoardDetected;
-            serial.addEventListener("connect", this.boundHandleConnect, { once: true });
-            serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
+        this._onBoardDetected = onBoardDetected;
+        serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
 
-            console.log("Connecting to serial port", describeAddress(address));
-            gui_log(i18n.getMessage("firmwareFlasherDetectBoardQuery"));
-            const result = await lease.connect(address, {
-                baudRate: DEFAULT_BAUDS,
-            });
-            // Only an explicit false is a failure here. WebSocket resolves with no value and
-            // reports the outcome through its connect event, which onConnect handles.
-            failed = result === false;
+        console.log("Connecting to serial port", describeAddress(address));
+        gui_log(i18n.getMessage("firmwareFlasherDetectBoardQuery"));
+        let opened = false;
+        try {
+            opened = await lease.connect(address, { baudRate: DEFAULT_BAUDS });
         } catch (error) {
             console.error("Failed to connect:", error);
-            failed = true;
-        } finally {
-            // A connect that returns after the watchdog ended this probe must not end a later one.
-            if (failed && this.isCurrent(lease)) {
-                await this.cleanup();
-            }
+        }
+        // A connect that returns after the watchdog ended this probe must not end a later one.
+        if (!this.isCurrent(lease)) {
+            return;
+        }
+        if (opened) {
+            this.startProbe(lease);
+        } else {
+            gui_log(i18n.getMessage("serialPortOpenFail"));
+            await this.cleanup();
         }
     }
 
     /** True while the probe that holds this lease is the current probe. */
     private isCurrent(lease: Lease | null): boolean {
         return lease !== null && this._lease === lease && !lease.released;
-    }
-
-    handleConnect(event: Event) {
-        this.onConnect((event as CustomEvent).detail);
     }
 
     handleDisconnect(event: Event) {
@@ -302,27 +293,20 @@ class AutoDetect {
         }
     }
 
-    onConnect(openInfo: unknown) {
-        if (openInfo) {
-            serial.removeEventListener("receive", this.boundHandleSerialReceive);
-            serial.addEventListener("receive", this.boundHandleSerialReceive);
+    /** Asks the FC for its board information on the open link. */
+    private startProbe(lease: Lease) {
+        serial.removeEventListener("receive", this.boundHandleSerialReceive);
+        serial.addEventListener("receive", this.boundHandleSerialReceive);
 
-            MSP.listen(mspHelper.process_data.bind(mspHelper));
-            // An MSP request that times out or is cancelled ends the probe: close the port and end
-            // the lease. Before, the rejection was not handled and the port stayed open. A
-            // rejection caused by the end of the probe (the watchdog or a close) is ignored.
-            const lease = this._lease;
-            this.requestBoardInformation().catch((error) => {
-                if (!this.isCurrent(lease)) {
-                    return;
-                }
-                console.error("Board probe failed:", error);
-                void this.cleanup();
-            });
-        } else {
-            gui_log(i18n.getMessage("serialPortOpenFail"));
+        MSP.listen(mspHelper.process_data.bind(mspHelper));
+        // An MSP request that fails ends the probe. Ignore a failure that the end of the probe caused.
+        this.requestBoardInformation().catch((error) => {
+            if (!this.isCurrent(lease)) {
+                return;
+            }
+            console.error("Board probe failed:", error);
             void this.cleanup();
-        }
+        });
     }
 
     private stopWatchdog(): void {
@@ -333,7 +317,6 @@ class AutoDetect {
     }
 
     cleanup(): Promise<void> {
-        // A failed connect can be reported both by its return value and by the connect event.
         // Record the teardown before it starts: its disconnect can send the close event at once,
         // and onClosed must then see that the teardown runs.
         this._cleanup ??= Promise.resolve().then(() => this.teardown());
@@ -366,7 +349,6 @@ class AutoDetect {
             // end in time, or the open failed and there was no link to close), it is still
             // registered. Remove it, or the close of a later link runs this probe's onClosed.
             serial.removeEventListener("receive", this.boundHandleSerialReceive);
-            serial.removeEventListener("connect", this.boundHandleConnect);
             serial.removeEventListener("disconnect", this.boundHandleDisconnect);
 
             // Clean up MSP listeners after disconnect (always run)

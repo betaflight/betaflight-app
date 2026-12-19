@@ -55,7 +55,6 @@ export interface AutoRestoreResult {
 type AutoRestoreCallback = (result: AutoRestoreResult) => void;
 
 class AutoRestore {
-    readonly boundHandleConnect = this.handleConnect.bind(this);
     readonly boundHandleDisconnect = this.handleDisconnect.bind(this);
     readonly boundHandleSerialReceive = this.handleSerialReceive.bind(this);
     private _callback: AutoRestoreCallback | null = null;
@@ -90,10 +89,6 @@ class AutoRestore {
         MSP.read((event as CustomEvent).detail.data);
     }
 
-    handleConnect(event: Event) {
-        void this.onConnect((event as CustomEvent).detail);
-    }
-
     handleDisconnect() {
         // A disconnect while saving means the FC rebooted after a successful save —
         // that is the expected success path, not a failure.
@@ -107,15 +102,8 @@ class AutoRestore {
         this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
     }
 
-    async onConnect(openInfo: unknown) {
-        // A "connect" event can fire for a failed attempt too (the serial wrapper
-        // normalizes the detail into a truthy object), so verify the transport is
-        // actually connected rather than relying on openInfo being falsy.
-        if (!openInfo || !serial.connected) {
-            this._cleanup(false, i18n.getMessage("serialPortOpenFail"));
-            return;
-        }
-
+    /** Runs the restore on the open link. */
+    async onConnect() {
         // CRITICAL: Reset FC state to clear stale data before any MSP queries
         const fcStore = useFlightControllerStore();
         fcStore.resetState();
@@ -274,7 +262,6 @@ class AutoRestore {
         });
 
         serial.removeEventListener("receive", this.boundHandleSerialReceive);
-        serial.removeEventListener("connect", this.boundHandleConnect);
         serial.removeEventListener("disconnect", this.boundHandleDisconnect);
 
         MSP.clearListeners();
@@ -314,34 +301,34 @@ class AutoRestore {
             return;
         }
 
-        try {
-            serial.addEventListener("connect", this.boundHandleConnect, { once: true });
-            serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
+        serial.addEventListener("disconnect", this.boundHandleDisconnect, { once: true });
 
-            // The open can wait for ever for a previous close that does not end (the transports
-            // do not limit that wait). Limit the open: when the time ends, give up the open and
-            // end the restore. onConnect replaces this timeout with the handshake timeout.
-            addTimeout(
-                TIMEOUT_NAME,
-                () => {
-                    lease.cancelPendingOpen();
-                    this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
-                },
-                CONNECT_TIMEOUT_MS,
-            );
-
-            const result = await lease.connect(address, { baudRate: baud });
-            // Only an explicit false is a failure here. WebSocket resolves with no value and
-            // reports the outcome through its connect event, which onConnect handles.
-            // A connect that returns after the timeout ended this restore must not end a later one.
-            if (result === false && this._callback === callback) {
+        // The open can wait for ever for a previous close that does not end (the transports
+        // do not limit that wait). Limit the open: when the time ends, give up the open and
+        // end the restore. onConnect replaces this timeout with the handshake timeout.
+        addTimeout(
+            TIMEOUT_NAME,
+            () => {
+                lease.cancelPendingOpen();
                 this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
-            }
+            },
+            CONNECT_TIMEOUT_MS,
+        );
+
+        let opened = false;
+        try {
+            opened = await lease.connect(address, { baudRate: baud });
         } catch (error) {
             console.error("AutoRestore: Connection exception:", error);
-            if (this._callback === callback) {
-                this._cleanup(false, i18n.getMessage("firmwareFlasherRestoreConnectionFailed"));
-            }
+        }
+        // A connect that returns after the timeout ended this restore must not end a later one.
+        if (this._callback !== callback) {
+            return;
+        }
+        if (opened) {
+            void this.onConnect();
+        } else {
+            this._cleanup(false, i18n.getMessage("serialPortOpenFail"));
         }
     }
 }

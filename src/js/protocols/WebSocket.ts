@@ -84,83 +84,79 @@ class Websocket extends SerialTransport {
         return new Uint8Array(buffer);
     }
 
-    async connect(path: string): Promise<boolean | void> /* NOSONAR: implements the async SerialProtocol interface */ {
+    async connect(path: string): Promise<boolean> /* NOSONAR: implements the async SerialProtocol interface */ {
         if (this.closing && !(await this.waitForCloseBeforeOpen())) {
             return false;
         }
         this.address = path;
         console.log(`${this.logHead} Connecting to ${this.address}`);
 
-        // A previous socket may still be pending or open (e.g. an attempt the reboot
-        // retry loop abandoned). Detach its handlers and close it so its late events
-        // cannot fire into the session this new attempt establishes.
-        if (this.ws) {
-            this.ws.onopen = this.ws.onclose = this.ws.onerror = this.ws.onmessage = null;
-            try {
-                this.ws.close();
-            } catch (e) {
-                console.error(`${this.logHead} Failed to close superseded socket: ${e}`);
-            }
-            this.ws = null;
+        // Close a socket that another open left. Its handlers see that it is not this.ws and do nothing.
+        try {
+            this.ws?.close();
+        } catch (e) {
+            console.error(`${this.logHead} Failed to close superseded socket: ${e}`);
         }
 
-        // Capture this attempt's socket: every handler below must no-op once this.ws
-        // has been replaced by a newer attempt, otherwise a stale onclose would run
-        // disconnect() against — and close — the newer socket.
         let ws: WebSocket;
         try {
             ws = new WebSocket(this.address, ["binary"]);
         } catch (e) {
-            // Invalid URL/scheme, e.g. a raw tcp:// manual override, which a browser
-            // cannot open (raw TCP needs the desktop app's native transport).
+            // A browser cannot open some URLs, for example raw tcp://.
             console.error(`${this.logHead} Failed to open ${this.address}:`, e);
+            this.ws = null;
             this.dispatchEvent(new CustomEvent<WebsocketConnectDetail>("connect", { detail: false }));
-            return;
+            return false;
         }
         this.ws = ws;
-        this.ws.onopen = (e: Event) => {
-            if (this.ws !== ws) {
-                return;
-            }
-            console.log(`${this.logHead} Connected: `, e);
-            this.connectionId = path;
-            this.connected = true;
-            this.dispatchEvent(
-                new CustomEvent<WebsocketConnectDetail>("connect", {
-                    detail: {
-                        socketId: this.address,
-                    },
-                }),
-            );
-        };
 
-        this.ws.onclose = async (e: CloseEvent) => {
-            if (this.ws !== ws) {
-                return;
-            }
-            console.log(`${this.logHead} Connection closed: `, e);
-
-            await this.disconnect();
-            this.dispatchEvent(new CustomEvent("disconnect", { detail: { socketId: this.address } }));
-        };
-
-        this.ws.onerror = (e: Event) => {
+        ws.onerror = (e: Event) => {
             console.error(`${this.logHead} Connection error: `, e);
         };
-
-        this.ws.onmessage = async (msg: MessageEvent<Blob>) => {
-            if (this.ws !== ws) {
-                return;
-            }
+        ws.onmessage = async (msg: MessageEvent<Blob>) => {
             const uint8Chunk = await this.blob2uint(msg.data);
-            // Re-check after the await: the socket may have been superseded while the
-            // blob decoded, and stale bytes must not leak into the new session's stream.
+            // Drop the bytes of a socket that another open replaced, also during the decode.
             if (this.ws !== ws) {
                 return;
             }
             this.handleReceiveBytes({ detail: uint8Chunk });
             this.dispatchEvent(new CustomEvent<Uint8Array>("receive", { detail: uint8Chunk }));
         };
+
+        let opened = false;
+        return new Promise<boolean>((resolve) => {
+            ws.onopen = (e: Event) => {
+                if (this.ws !== ws) {
+                    resolve(false);
+                    return;
+                }
+                console.log(`${this.logHead} Connected: `, e);
+                opened = true;
+                this.connectionId = path;
+                this.connected = true;
+                this.dispatchEvent(
+                    new CustomEvent<WebsocketConnectDetail>("connect", { detail: { socketId: this.address } }),
+                );
+                resolve(true);
+            };
+
+            ws.onclose = async (e: CloseEvent) => {
+                if (this.ws !== ws) {
+                    resolve(false);
+                    return;
+                }
+                console.log(`${this.logHead} Connection closed: `, e);
+                if (!opened) {
+                    // The socket closed before it opened: the open failed.
+                    this.ws = null;
+                    this.dispatchEvent(new CustomEvent<WebsocketConnectDetail>("connect", { detail: false }));
+                    resolve(false);
+                    return;
+                }
+                await this.disconnect();
+                this.dispatchEvent(new CustomEvent("disconnect", { detail: { socketId: this.address } }));
+            };
+        });
     }
 
     disconnect(): Promise<void> {

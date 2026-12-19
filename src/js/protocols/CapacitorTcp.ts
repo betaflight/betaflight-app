@@ -187,7 +187,7 @@ class CapacitorTcp extends SerialTransport {
         return [];
     }
 
-    async connect(path: string, _options?: unknown): Promise<boolean | void> {
+    async connect(path: string, _options?: unknown): Promise<boolean> {
         if (this.closing && !(await this.waitForCloseBeforeOpen())) {
             return false;
         }
@@ -211,11 +211,13 @@ class CapacitorTcp extends SerialTransport {
                 throw new Error("Connect failed");
             }
             this.dispatchEvent(new CustomEvent<CapacitorTcpConnectDetail>("connect", { detail: this.address }));
+            return true;
         } catch (e) {
             console.error(`${this.logHead}Failed to connect to socket: ${e}`);
             this.connected = false;
             this.connectionId = null;
             this.dispatchEvent(new CustomEvent<CapacitorTcpConnectDetail>("connect", { detail: false }));
+            return false;
         }
     }
 

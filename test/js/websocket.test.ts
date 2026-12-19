@@ -65,21 +65,27 @@ function closeEvent(): CloseEvent {
     return {} as CloseEvent;
 }
 
-describe("Websocket protocol — superseded socket guard (manual/SITL reconnect)", () => {
+describe("Websocket protocol", () => {
     beforeEach(() => {
         vi.stubGlobal("WebSocket", FakeWebSocket);
+        vi.spyOn(console, "log").mockImplementation(() => {});
     });
 
     afterEach(() => {
         vi.unstubAllGlobals();
-        // unstubAllGlobals doesn't restore vi.spyOn mocks (e.g. console.error); if a spec
-        // aborts before its own mockRestore, the spy would leak into later tests.
         vi.restoreAllMocks();
     });
 
-    it("signals a failed open (connect:false) when the WebSocket constructor throws (e.g. raw tcp://)", async () => {
-        // Browsers cannot open raw TCP — a tcp:// manual override throws inside the
-        // WebSocket constructor. That must surface as a failed open, not a silent death.
+    /** Starts an open and opens its socket, as the platform does. */
+    async function openSocket(socket: Websocket, url = "ws://localhost:5761"): Promise<WebSocket> {
+        const opening = socket.connect(url);
+        const ws = currentSocket(socket);
+        open(ws);
+        expect(await opening).toBe(true);
+        return ws;
+    }
+
+    it("fails the open when the WebSocket constructor throws (e.g. raw tcp://)", async () => {
         vi.stubGlobal(
             "WebSocket",
             class {
@@ -88,62 +94,67 @@ describe("Websocket protocol — superseded socket guard (manual/SITL reconnect)
                 }
             },
         );
-        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.spyOn(console, "error").mockImplementation(() => {});
         const socket = new Websocket();
         const connected = vi.fn();
         socket.addEventListener("connect", (e) => connected((e as CustomEvent<WebsocketConnectDetail>).detail));
 
-        await socket.connect("tcp://localhost:5761");
-
+        expect(await socket.connect("tcp://localhost:5761")).toBe(false);
         expect(connected).toHaveBeenCalledWith(false);
-        errSpy.mockRestore();
     });
 
-    it("a superseded socket's late onclose neither closes the new socket nor signals disconnect", async () => {
+    it("fails the open when the socket closes before it opens", async () => {
         const socket = new Websocket();
-
-        await socket.connect("ws://localhost:5761");
-        const first = currentSocket(socket);
-        // Capture the handler as the platform would hold it, before it is detached.
-        const firstOnClose = first.onclose;
-
-        await socket.connect("ws://localhost:5761");
-        const second = currentSocket(socket);
-
+        const connected = vi.fn();
         const disconnected = vi.fn();
+        socket.addEventListener("connect", (e) => connected((e as CustomEvent<WebsocketConnectDetail>).detail));
         socket.addEventListener("disconnect", disconnected);
 
-        // The reboot retry loop abandons attempt A and starts attempt B; A's socket
-        // then fails late. Its close must not tear down B's session.
-        await firstOnClose?.call(first, closeEvent());
-        expect(disconnected).not.toHaveBeenCalled();
-        expect(second.close).not.toHaveBeenCalled();
+        const opening = socket.connect("ws://localhost:5761");
+        const ws = currentSocket(socket);
+        await ws.onclose?.call(ws, closeEvent());
 
-        // The CURRENT socket's close still tears down normally.
-        await second.onclose?.call(second, closeEvent());
-        expect(disconnected).toHaveBeenCalledTimes(1);
-        expect(second.close).toHaveBeenCalled();
+        expect(await opening).toBe(false);
+        expect(connected).toHaveBeenCalledWith(false);
+        expect(disconnected).not.toHaveBeenCalled();
     });
 
-    it("onopen marks the transport connected and reports the address it opened", async () => {
-        vi.spyOn(console, "log").mockImplementation(() => {});
+    it("opens, reports the address, and sends one disconnect when the socket closes", async () => {
         const socket = new Websocket();
         const connected = vi.fn();
+        const disconnected = vi.fn();
         socket.addEventListener("connect", (e) => connected((e as CustomEvent<WebsocketConnectDetail>).detail));
+        socket.addEventListener("disconnect", disconnected);
 
-        await socket.connect("ws://sitl.local:5761");
-        expect(socket.connectionId).toBeNull();
-        open(currentSocket(socket));
+        const ws = await openSocket(socket, "ws://sitl.local:5761");
 
         expect(socket.connected).toBe(true);
         expect(socket.connectionId).toBe("ws://sitl.local:5761");
         expect(connected).toHaveBeenCalledWith({ socketId: "ws://sitl.local:5761" });
 
-        await socket.disconnect();
+        await ws.onclose?.call(ws, closeEvent());
+        expect(disconnected).toHaveBeenCalledTimes(1);
         expect(socket.connectionId).toBeNull();
     });
 
-    it("onmessage forwards and counts the frame, but drops it if superseded while the blob decoded", async () => {
+    it("fails a superseded open, and its late events do not touch the new socket", async () => {
+        const socket = new Websocket();
+        const disconnected = vi.fn();
+        socket.addEventListener("disconnect", disconnected);
+
+        const first = socket.connect("ws://localhost:5761");
+        const firstWs = currentSocket(socket);
+        const ws = await openSocket(socket);
+        expect(firstWs.close).toHaveBeenCalled();
+
+        await firstWs.onclose?.call(firstWs, closeEvent());
+        expect(await first).toBe(false);
+        expect(disconnected).not.toHaveBeenCalled();
+        expect(ws.close).not.toHaveBeenCalled();
+        expect(socket.connected).toBe(true);
+    });
+
+    it("forwards and counts a frame, but drops it if superseded while the blob decoded", async () => {
         const socket = new Websocket();
         const received = vi.fn();
         socket.addEventListener("receive", (e) => received((e as CustomEvent<Uint8Array>).detail));
@@ -156,31 +167,25 @@ describe("Websocket protocol — superseded socket guard (manual/SITL reconnect)
             .mockResolvedValueOnce(new Uint8Array([1, 2, 3]))
             .mockImplementationOnce(() => new Promise((resolve) => (finishDecode = resolve)));
 
-        await socket.connect("ws://localhost:5761");
-        const ws = currentSocket(socket);
+        const ws = await openSocket(socket);
         const frame = () => new MessageEvent("message", { data: new Blob() });
 
         await ws.onmessage?.call(ws, frame());
-        expect(received).toHaveBeenCalledTimes(1);
         expect(received).toHaveBeenCalledWith(new Uint8Array([1, 2, 3]));
         expect(socket.bytesReceived).toBe(3);
 
         // Start decoding a frame on the old socket, then reconnect before it resolves.
         const stale = ws.onmessage?.call(ws, frame());
-        await socket.connect("ws://localhost:5761");
+        void socket.connect("ws://localhost:5761");
         finishDecode(new Uint8Array([9]));
         await stale;
         expect(decode).toHaveBeenCalledTimes(2);
         expect(received).toHaveBeenCalledTimes(1);
-        expect(socket.bytesReceived).toBe(3);
     });
 
     it("send counts the bytes it wrote and reports them", async () => {
-        vi.spyOn(console, "log").mockImplementation(() => {});
         const socket = new Websocket();
-        await socket.connect("ws://localhost:5761");
-        const ws = currentSocket(socket);
-        open(ws);
+        const ws = await openSocket(socket);
 
         const result = await socket.send(new Uint8Array([1, 2, 3, 4]));
 
@@ -192,7 +197,7 @@ describe("Websocket protocol — superseded socket guard (manual/SITL reconnect)
     it("a send before the socket opens counts no bytes", async () => {
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
         const socket = new Websocket();
-        await socket.connect("ws://localhost:5761");
+        void socket.connect("ws://localhost:5761");
 
         const result = await socket.send(new Uint8Array([1, 2, 3, 4]));
 
@@ -211,11 +216,8 @@ describe("Websocket protocol — superseded socket guard (manual/SITL reconnect)
         ["CLOSING", FakeWebSocket.CLOSING],
         ["CLOSED", FakeWebSocket.CLOSED],
     ])("a send on a %s socket is not written and reports no bytes", async (_state, readyState) => {
-        vi.spyOn(console, "log").mockImplementation(() => {});
         const socket = new Websocket();
-        await socket.connect("ws://localhost:5761");
-        const ws = currentSocket(socket);
-        open(ws);
+        const ws = await openSocket(socket);
         (ws as unknown as FakeWebSocket).readyState = readyState;
         const cb = vi.fn();
 

@@ -67,7 +67,6 @@ beforeEach(() => {
     setActivePinia(createPinia());
     const devices = useDevicesStore();
     devices.setDevices("serial", [{ path: "serial_1", displayName: "STM32" }]);
-    // A network target: WebSocket resolves connect() with no value.
     devices.portOverride = "ws://10.0.0.1:81";
     devices.select({ type: "manual" });
     serial.connect.mockReset();
@@ -97,37 +96,6 @@ describe("AutoDetect.verifyBoard", () => {
         flash?.release();
     });
 
-    it("keeps a connection whose transport reports success only through the connect event", async () => {
-        // WebSocket resolves connect() with no value.
-        serial.connect.mockResolvedValue(undefined);
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.disconnect).not.toHaveBeenCalled();
-    });
-
-    it("tears down once when a failure is reported both by the result and by the connect event", async () => {
-        serial.connect.mockImplementation(async () => {
-            AutoDetect.onConnect(false);
-            return false;
-        });
-
-        await AutoDetect.verifyBoard(() => true);
-
-        expect(serial.disconnect).toHaveBeenCalledTimes(1);
-    });
-
-    it("tears down a failure reported only through the connect event", async () => {
-        serial.connect.mockResolvedValue(undefined);
-
-        await AutoDetect.verifyBoard(() => true);
-        AutoDetect.onConnect(false);
-
-        await vi.waitFor(() => expect(serial.disconnect).toHaveBeenCalledTimes(1));
-        expect(getConnectionManager().held.value).toBe(false);
-        expect(gui_log.mock.calls.filter((c) => c[0] === "firmwareFlasherBoardVerificationFail")).toHaveLength(1);
-    });
-
     it("tears down when connect throws", async () => {
         serial.connect.mockRejectedValue(new Error("boom"));
 
@@ -141,7 +109,7 @@ describe("AutoDetect target selection", () => {
     beforeEach(() => {
         const devices = useDevicesStore();
         devices.setDevices("serial", []);
-        serial.connect.mockResolvedValue(undefined);
+        serial.connect.mockResolvedValue(false);
     });
 
     it("probes a listed Bluetooth device when no serial port is listed", async () => {
@@ -224,7 +192,8 @@ describe("AutoDetect target selection", () => {
 
 describe("AutoDetect operation lease", () => {
     beforeEach(() => {
-        serial.connect.mockResolvedValue(undefined);
+        serial.connect.mockResolvedValue(true);
+        vi.mocked(MSP.promise).mockReturnValue(new Promise(() => {})); // an FC that does not answer
     });
 
     it("holds the operation lease while the probe runs", async () => {
@@ -283,7 +252,6 @@ describe("AutoDetect operation lease", () => {
         vi.mocked(MSP.promise).mockRejectedValueOnce(new Error("MSP timeout"));
         await AutoDetect.verifyBoard(() => true);
 
-        AutoDetect.onConnect(true);
         await vi.waitFor(() => expect(getConnectionManager().held.value).toBe(false));
 
         expect(serial.disconnect).toHaveBeenCalledTimes(1);
@@ -305,7 +273,7 @@ describe("AutoDetect probe lifecycle", () => {
     const failures = () => gui_log.mock.calls.filter((c) => c[0] === "firmwareFlasherBoardVerificationFail").length;
 
     beforeEach(() => {
-        serial.connect.mockResolvedValue(undefined);
+        serial.connect.mockResolvedValue(true);
         vi.mocked(MSP.promise).mockResolvedValue(undefined);
         const fcStore = useFlightControllerStore();
         fcStore.config.apiVersion = "1.38.0"; // no build info: the board information is all
@@ -325,7 +293,6 @@ describe("AutoDetect probe lifecycle", () => {
         );
         await AutoDetect.verifyBoard(check);
 
-        AutoDetect.onConnect(true);
         await vi.waitFor(() => expect(check).toHaveBeenCalledWith("STM32F405"));
 
         expect(leaseHeldInCheck).toBe(false);
@@ -335,7 +302,6 @@ describe("AutoDetect probe lifecycle", () => {
     it("does not report a failure when the probe closes the link after the board information", async () => {
         await AutoDetect.verifyBoard(async () => true);
 
-        AutoDetect.onConnect(true);
         await vi.waitFor(() => expect(getConnectionManager().held.value).toBe(false));
         AutoDetect.onClosed(true); // the close event of the probe's own disconnect
 
@@ -344,6 +310,7 @@ describe("AutoDetect probe lifecycle", () => {
     });
 
     it("ends the probe when the link drops before the board information", async () => {
+        vi.mocked(MSP.promise).mockReturnValue(new Promise(() => {}));
         await AutoDetect.verifyBoard(() => true);
         expect(getConnectionManager().busy.value).toBe(true);
 
@@ -363,7 +330,6 @@ describe("AutoDetect probe lifecycle", () => {
         );
         vi.mocked(MSP.disconnect_cleanup).mockImplementationOnce(() => rejectRequest(new Error("cancelled")));
         await AutoDetect.verifyBoard(() => true);
-        AutoDetect.onConnect(true);
 
         await vi.advanceTimersByTimeAsync(15000);
 
@@ -373,6 +339,7 @@ describe("AutoDetect probe lifecycle", () => {
 
     it("does not end a later probe when the connect of a timed-out probe returns", async () => {
         vi.useFakeTimers();
+        vi.mocked(MSP.promise).mockReturnValue(new Promise(() => {}));
         let finishFirstConnect: (result: boolean) => void = () => {};
         serial.connect.mockReturnValueOnce(
             new Promise<boolean>((resolve) => {
@@ -399,7 +366,8 @@ describe("AutoDetect probe lifecycle", () => {
 describe("AutoDetect close that stalls", () => {
     it("ends the lease when the close does not end in time", async () => {
         vi.useFakeTimers();
-        serial.connect.mockResolvedValue(undefined);
+        serial.connect.mockResolvedValue(true);
+        vi.mocked(MSP.promise).mockReturnValue(new Promise(() => {}));
         await AutoDetect.verifyBoard(() => true);
         serial.disconnect.mockReturnValueOnce(new Promise(() => {})); // a native close that never ends
 

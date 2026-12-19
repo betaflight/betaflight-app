@@ -47,14 +47,14 @@ class VirtualSerial extends SerialTransport {
         this.transmitting = false;
         this.outputBuffer = [];
     }
-    connect(_port?: unknown, _options?: unknown): boolean {
+    connect(_port?: unknown, _options?: unknown): Promise<boolean> {
         this.connected = true;
         this.connectionId = VIRTUAL;
         this.bitrate = 115200;
         // Synthetic connect: virtual has no underlying device, but emitting the
         // same events as a real transport lets the connection state drive it uniformly.
         this.dispatchEvent(new CustomEvent("connect", { detail: { connectionId: VIRTUAL } }));
-        return true;
+        return Promise.resolve(true);
     }
     disconnect(): boolean {
         this.connected = false;
