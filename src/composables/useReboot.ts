@@ -35,7 +35,7 @@ import { i18n } from "@/js/localization";
  * @returns {Promise<void>} resolves once the EEPROM write is acknowledged
  */
 async function saveToEeprom(): Promise<void> {
-    // Never persist while arming is possible. disableArming sends nothing when arming is already off.
+    // Never persist while arming is possible.
     mspHelper.disableArming();
     await MSP.promise(MSPCodes.MSP_EEPROM_WRITE);
     gui_log(i18n.getMessage("configurationEepromSaved"));

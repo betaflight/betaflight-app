@@ -786,17 +786,10 @@ class MspHelper {
         this.applyArmingState({ armingDisabled: false, runawayTakeoffPreventionDisabled: true }, onCompleteCallback);
     }
 
-    // Sends MSP_SET_ARMING_DISABLED only when the FC is not already in `target`.
+    // Always sends MSP_SET_ARMING_DISABLED: after a lost reply, the store can differ from the FC.
     private applyArmingState(target: ArmingState, onCompleteCallback?: () => void) {
         const fcStore = useFlightControllerStore();
-        if (
-            fcStore.config.armingDisabled === target.armingDisabled &&
-            fcStore.config.runawayTakeoffPreventionDisabled === target.runawayTakeoffPreventionDisabled
-        ) {
-            onCompleteCallback?.();
-            return;
-        }
-
+        // crunch reads the request from the store.
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
 

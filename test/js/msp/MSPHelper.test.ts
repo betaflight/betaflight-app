@@ -513,13 +513,11 @@ describe("MspHelper", () => {
             expect(fcStore.config.runawayTakeoffPreventionDisabled).toBe(false);
         });
 
-        it("does not send a request when the store has the target state", () => {
+        it("sends the request when the store already has the target state", () => {
             mspHelper.disableArming();
-            const callback = vi.fn();
-            mspHelper.disableArming(callback);
+            mspHelper.disableArming();
 
-            expect(send).toHaveBeenCalledTimes(1);
-            expect(callback).toHaveBeenCalledOnce();
+            expect(wireArmingDisabled()).toEqual([1, 1]);
         });
     });
 });
