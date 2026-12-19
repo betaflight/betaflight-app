@@ -453,6 +453,10 @@ async function checkReportProblems() {
     try {
         await MSP.promise(MSPCodes.MSP_STATUS);
     } catch (error) {
+        // A cancel means that the attempt was aborted: stop the handshake.
+        if (isMspCancelled(error)) {
+            return;
+        }
         console.error("Failed to request MSP_STATUS:", error);
     }
 
@@ -485,6 +489,9 @@ async function processBuildConfiguration() {
         try {
             await MSP.promise(MSPCodes.MSP2_GET_TEXT, mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.BUILDKEY));
         } catch (error) {
+            if (isMspCancelled(error)) {
+                return;
+            }
             console.error("Failed to request build key:", error);
         }
         gui_log(i18n.getMessage("buildKey", fcStore.config.buildKey));
@@ -540,6 +547,9 @@ async function processCraftName() {
             await MSP.promise(MSPCodes.MSP_NAME);
         }
     } catch (error) {
+        if (isMspCancelled(error)) {
+            return;
+        }
         console.error("Failed to request craft name:", error);
     }
 
@@ -559,6 +569,9 @@ async function processCraftName() {
                 mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.PILOT_NAME),
             );
         } catch (error) {
+            if (isMspCancelled(error)) {
+                return;
+            }
             console.error("Failed to request pilot name:", error);
         }
     }

@@ -519,6 +519,64 @@ describe("MspHelper", () => {
 
             expect(wireArmingDisabled()).toEqual([1, 1]);
         });
+
+        describe("with all replies lost", () => {
+            beforeEach(() => {
+                vi.useFakeTimers();
+            });
+
+            afterEach(() => {
+                MSP.callbacks_cleanup();
+                vi.useRealTimers();
+            });
+
+            it("resends only the last target state after disable, enable, disable", () => {
+                mspHelper.disableArming();
+                mspHelper.enableArming();
+                mspHelper.disableArming();
+                expect(wireArmingDisabled()).toEqual([1, 0, 1]);
+
+                vi.advanceTimersByTime(MSP.TIMEOUT * MSP.MAX_RETRIES);
+
+                // MAX_RETRIES - 1 resends, all of them of the last request.
+                expect(wireArmingDisabled()).toEqual([1, 0, 1, 1, 1]);
+                // The entries stay queued for a late reply.
+                expect(MSP.callbacks.filter((e) => e.code === MSPCodes.MSP_SET_ARMING_DISABLED)).toHaveLength(3);
+            });
+
+            it("resends the last target state after enable, disable, enable", () => {
+                mspHelper.enableArming();
+                mspHelper.disableArming();
+                mspHelper.enableArming();
+
+                vi.advanceTimersByTime(MSP.TIMEOUT * MSP.MAX_RETRIES);
+
+                expect(wireArmingDisabled()).toEqual([0, 1, 0, 0, 0]);
+            });
+
+            it("runs all pending callbacks on one reply, the newest first", () => {
+                const order: string[] = [];
+                mspHelper.disableArming(() => order.push("disable 1"));
+                mspHelper.enableArming(() => order.push("enable"));
+                mspHelper.disableArming(() => order.push("disable 2"));
+                vi.advanceTimersByTime(MSP.TIMEOUT);
+
+                mspHelper.process_data({
+                    code: MSPCodes.MSP_SET_ARMING_DISABLED,
+                    dataView: new MspDataView(new ArrayBuffer(0)),
+                    crcError: false,
+                    unsupported: 0,
+                    callbacks: MSP.callbacks,
+                });
+
+                expect(order).toEqual(["disable 2", "enable", "disable 1"]);
+                expect(MSP.callbacks).toHaveLength(0);
+                // No timer is left to resend.
+                send.mockClear();
+                vi.advanceTimersByTime(MSP.TIMEOUT * MSP.MAX_RETRIES);
+                expect(send).not.toHaveBeenCalled();
+            });
+        });
     });
 });
 

@@ -25,7 +25,7 @@ import Websocket, { type WebsocketConnectDetail } from "../../src/js/protocols/W
 // Minimal stand-in for the browser WebSocket: the protocol assigns the on* handlers
 // directly, so tests can capture and invoke them like the platform would. Like the real
 // one, it starts CONNECTING and refuses to send until it is open.
-class FakeWebSocket {
+class FakeWebSocket extends EventTarget {
     // Own constants: once stubbed, the global WebSocket IS this class, so
     // WebSocket.OPEN would read these too.
     static readonly CONNECTING = 0;
@@ -44,6 +44,7 @@ class FakeWebSocket {
     });
 
     constructor(url: string, protocols: string[]) {
+        super();
         this.url = url;
         this.protocols = protocols;
     }
@@ -61,8 +62,12 @@ function open(ws: WebSocket): void {
     ws.onopen?.call(ws, new Event("open"));
 }
 
-function closeEvent(): CloseEvent {
-    return {} as CloseEvent;
+/** Closes the socket as the platform does: the state changes, then onclose and the listeners run. */
+function fireClose(ws: WebSocket): Promise<void> | undefined {
+    (ws as unknown as FakeWebSocket).readyState = FakeWebSocket.CLOSED;
+    const handled = ws.onclose?.call(ws, new Event("close") as CloseEvent) as Promise<void> | undefined;
+    ws.dispatchEvent(new Event("close"));
+    return handled;
 }
 
 describe("Websocket protocol", () => {
@@ -112,7 +117,7 @@ describe("Websocket protocol", () => {
 
         const opening = socket.connect("ws://localhost:5761");
         const ws = currentSocket(socket);
-        await ws.onclose?.call(ws, closeEvent());
+        await fireClose(ws);
 
         expect(await opening).toBe(false);
         expect(connected).toHaveBeenCalledWith(false);
@@ -132,7 +137,7 @@ describe("Websocket protocol", () => {
         expect(socket.connectionId).toBe("ws://sitl.local:5761");
         expect(connected).toHaveBeenCalledWith({ socketId: "ws://sitl.local:5761" });
 
-        await ws.onclose?.call(ws, closeEvent());
+        await fireClose(ws);
         expect(disconnected).toHaveBeenCalledTimes(1);
         expect(socket.connectionId).toBeNull();
     });
@@ -147,7 +152,7 @@ describe("Websocket protocol", () => {
         const ws = await openSocket(socket);
         expect(firstWs.close).toHaveBeenCalled();
 
-        await firstWs.onclose?.call(firstWs, closeEvent());
+        await fireClose(firstWs);
         expect(await first).toBe(false);
         expect(disconnected).not.toHaveBeenCalled();
         expect(ws.close).not.toHaveBeenCalled();
@@ -227,5 +232,35 @@ describe("Websocket protocol", () => {
         expect(result).toEqual({ bytesSent: 0 });
         expect(cb).toHaveBeenCalledWith({ error: null, bytesSent: 0 });
         expect(socket.bytesSent).toBe(0);
+    });
+
+    it("a close ends at the close event of the socket", async () => {
+        const socket = new Websocket();
+        const ws = await openSocket(socket);
+
+        let ended = false;
+        const closing = socket.disconnect().then((result) => {
+            ended = true;
+            return result;
+        });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(ws.close).toHaveBeenCalledTimes(1);
+        expect(ended).toBe(false);
+        expect(socket.closing).toBe(true);
+
+        await fireClose(ws);
+        await expect(closing).resolves.toBe(true);
+        expect(socket.closing).toBe(false);
+    });
+
+    it("a close with no socket, or of a closed socket, ends at once", async () => {
+        const socket = new Websocket();
+        await expect(socket.disconnect()).resolves.toBe(true);
+
+        const ws = await openSocket(socket);
+        (ws as unknown as FakeWebSocket).readyState = FakeWebSocket.CLOSED;
+        await expect(socket.disconnect()).resolves.toBe(true);
+        expect(ws.close).not.toHaveBeenCalled();
     });
 });

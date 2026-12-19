@@ -81,8 +81,11 @@ export interface SerialProtocol extends SerialTransport {
 interface OpenRecord {
     /** Given up by cancelPendingOpen(). When it completes, its link is closed. */
     abandoned: boolean;
-    /** Ends the wait for the close of the transport. */
-    endWait: () => void;
+    /**
+     * Stops the open. Before protocol.connect() starts, it ends the wait for the close. After,
+     * it closes the link of the transport. Gives the result of the close.
+     */
+    stop: () => Promise<boolean>;
 }
 
 /** The serial facade: it routes each connect to the transport of the address type, and forwards the transport events. */
@@ -155,15 +158,29 @@ class Serial extends EventTarget {
 
     /**
      * Gives up the open of the current transport, so that the port does not open later with nobody
-     * listening. An open that waits for a close does not open. An open that has started can
-     * complete: its "connect" event is dropped and its link is closed.
+     * listening. An open that waits for a close does not open. An open that has started is closed.
+     * If it completes, its "connect" event is dropped and its link is closed.
      */
     cancelPendingOpen(): void {
+        this._abandonOpen()?.catch((error: unknown) =>
+            console.error(`${this.logHead} Close of a given-up open failed:`, error),
+        );
+    }
+
+    /**
+     * Gives up the open of the current transport once. Returns the close that this starts, or
+     * undefined when no open runs. A second call does not close again.
+     */
+    _abandonOpen(): Promise<boolean> | undefined {
         const open = this._protocol ? this._opens.get(this._protocol) : undefined;
-        if (open) {
-            open.abandoned = true;
-            open.endWait();
+        if (!open) {
+            return undefined;
         }
+        if (open.abandoned) {
+            return Promise.resolve(true);
+        }
+        open.abandoned = true;
+        return open.stop();
     }
 
     /** Wraps `receive` data as { data, protocolType }, tags an object detail, and keeps a primitive. */
@@ -265,16 +282,24 @@ class Serial extends EventTarget {
         const waitEnded = new Promise<void>((resolve) => {
             endWait = resolve;
         });
-        const open: OpenRecord = { abandoned: false, endWait };
+        const open: OpenRecord = {
+            abandoned: false,
+            stop: () => {
+                endWait();
+                return Promise.resolve(true);
+            },
+        };
         this._opens.set(protocol, open);
         let opened = false;
         try {
             // Wait only when a close runs, so that the open starts in the same tick otherwise.
-            if (protocol.closing && !(await this._closedInTime(protocol, waitEnded))) {
+            if (protocol.closing && !(await this._closedInTime(Promise.race([protocol.waitForClose(), waitEnded])))) {
                 console.warn(`${this.logHead} The close did not end in ${CLOSE_TIMEOUT_MS} ms: the open fails`);
                 this.dispatchEvent(new CustomEvent("connect", { detail: false }));
             } else if (!open.abandoned) {
-                opened = await protocol.connect(path, options);
+                // From now on, a cancel closes the link. A WebSocket handshake then ends at once.
+                open.stop = async () => protocol.disconnect();
+                opened = await this._connectTransport(protocol, open, path, options);
             }
         } finally {
             if (this._opens.get(protocol) === open) {
@@ -290,27 +315,57 @@ class Serial extends EventTarget {
         return opened && !open.abandoned;
     }
 
-    /** Waits for the close of a transport for CLOSE_TIMEOUT_MS at most. Returns false at the timeout. */
-    async _closedInTime(protocol: SerialProtocol, waitEnded: Promise<void>): Promise<boolean> {
+    /**
+     * Opens the link of a transport. A transport that throws sent no "connect" event, so send
+     * "connect" with false for it, unless the open was given up.
+     */
+    async _connectTransport(
+        protocol: SerialProtocol,
+        open: OpenRecord,
+        path: string,
+        options?: SerialConnectOptions,
+    ): Promise<boolean> {
+        try {
+            return await protocol.connect(path, options);
+        } catch (error) {
+            if (!open.abandoned && this._protocol === protocol) {
+                this.dispatchEvent(new CustomEvent("connect", { detail: false }));
+            }
+            throw error;
+        }
+    }
+
+    /** Waits for a close for CLOSE_TIMEOUT_MS at most. Returns false at the timeout. */
+    async _closedInTime(close: Promise<unknown>): Promise<boolean> {
         let timer: ReturnType<typeof setTimeout> | undefined;
         const timedOut = new Promise<false>((resolve) => {
             timer = setTimeout(() => resolve(false), CLOSE_TIMEOUT_MS);
         });
-        const ended = Promise.race([protocol.waitForClose(), waitEnded]).then(() => true);
-        const closed = await Promise.race([ended, timedOut]);
-        clearTimeout(timer);
-        return closed;
+        try {
+            return await Promise.race([close.then(() => true), timedOut]);
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
-    /** Closes the link and gives the native port to a tool that drives it (esptool-js). Use a lease. */
+    /**
+     * Closes the link and gives the native port to a tool that drives it (esptool-js). Use a lease.
+     * Gives undefined when the close does not end in CLOSE_TIMEOUT_MS.
+     */
     async takeNativePort(address: ConnectableAddress): Promise<WebSerialPort | undefined> {
         const protocol = this.selectProtocol(address);
         const nativePort = protocol?.getNativePort(describeAddress(address));
         if (protocol && nativePort) {
-            if (protocol.connected) {
-                await protocol.disconnect();
+            const close = (async () => {
+                if (protocol.connected) {
+                    await protocol.disconnect();
+                }
+                await protocol.waitForClose();
+            })();
+            if (!(await this._closedInTime(close))) {
+                console.warn(`${this.logHead} The close did not end in ${CLOSE_TIMEOUT_MS} ms: no native port`);
+                return undefined;
             }
-            await protocol.waitForClose();
         }
         return nativePort;
     }
@@ -321,13 +376,12 @@ class Serial extends EventTarget {
         this.dispatchEvent(new CustomEvent("connect", { detail: false }));
     }
 
-    /** Closes the current link. A close gives up the open that runs. */
+    /** Closes the current link. A close gives up the open that runs, and closes the link once. */
     async disconnect(callback?: (result: boolean) => void): Promise<boolean> {
         let result = false;
         const protocol = this._protocol;
-        this.cancelPendingOpen();
         try {
-            result = (await protocol?.disconnect()) ?? false;
+            result = (await (this._abandonOpen() ?? protocol?.disconnect())) ?? false;
         } catch (error) {
             console.error(`${this.logHead} Error during disconnect:`, error);
         }

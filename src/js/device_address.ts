@@ -67,7 +67,7 @@ export type AddressSource = "deeplink" | "manual" | "bookmark";
 // A host name, IPv4, or [IPv6], with an optional port. mDNS names can have "_" (elrs_rx.local).
 const HOST = String.raw`(?:\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::\d+)?`;
 /** A case-insensitive pattern for "<scheme>://host[:port][/path]". */
-const urlPattern = (scheme: string): RegExp => new RegExp(`^(?:${scheme})://${HOST}(?:/.*)?$`, "i");
+const urlPattern = (scheme: string): RegExp => new RegExp(`^(?:${scheme})://${HOST}(?:[/?#].*)?$`, "i");
 const WEBSOCKET_URL = urlPattern("wss?");
 const TCP_URL = urlPattern("tcp");
 

@@ -356,6 +356,44 @@ describe("MSP promise semantics", () => {
             expect(legacyCallback).toHaveBeenCalledTimes(1);
             expect(legacyCallback).toHaveBeenCalledWith(expect.objectContaining({ command: EEPROM_WRITE_CODE }));
         });
+
+        it("sends and retries a later identical request after an earlier one used all its retries", async () => {
+            const first = vi.fn();
+            const second = vi.fn();
+            MSP.send_message(EEPROM_WRITE_CODE, false, false, first);
+            await vi.advanceTimersByTimeAsync(MSP.TIMEOUT * MSP.MAX_RETRIES);
+            expect(serialSendSpy).toHaveBeenCalledTimes(MSP.MAX_RETRIES);
+
+            // The used-up entry stays queued, but it does not cover the new request.
+            MSP.send_message(EEPROM_WRITE_CODE, false, false, second);
+            expect(serialSendSpy).toHaveBeenCalledTimes(MSP.MAX_RETRIES + 1);
+            await vi.advanceTimersByTimeAsync(MSP.TIMEOUT);
+            expect(serialSendSpy).toHaveBeenCalledTimes(MSP.MAX_RETRIES + 2);
+
+            // One reply settles both.
+            readFrame(v1ResponseFrame(EEPROM_WRITE_CODE));
+            expect(first).toHaveBeenCalledTimes(1);
+            expect(second).toHaveBeenCalledTimes(1);
+            expect(MSP.callbacks).toHaveLength(0);
+        });
+
+        it("does not send an identical payload-less request again while the first one still retries", () => {
+            MSP.send_message(
+                EEPROM_WRITE_CODE,
+                false,
+                false,
+                vi.fn(() => {}),
+            );
+            MSP.send_message(
+                EEPROM_WRITE_CODE,
+                false,
+                false,
+                vi.fn(() => {}),
+            );
+
+            expect(serialSendSpy).toHaveBeenCalledTimes(1);
+            expect(MSP.callbacks.filter((entry) => entry.timer != null)).toHaveLength(1);
+        });
     });
 
     describe("deduped errorAware awaiter", () => {

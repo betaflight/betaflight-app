@@ -46,6 +46,7 @@ import { serial } from "../../src/js/serial";
 import { useDevicesStore } from "../../src/stores/devices";
 import AutoRestore from "../../src/js/utils/AutoRestore";
 import { getConnectionManager } from "../../src/stores/connectionInstances";
+import { addTimeout } from "../../src/js/timers";
 
 const SERIAL_1 = { type: "serial", id: "serial_1" } as const;
 
@@ -77,6 +78,24 @@ describe("AutoRestore — the link of the restore lease", () => {
 
         expect(serial.connect).not.toHaveBeenCalled();
         expect(serial.disconnect).not.toHaveBeenCalled();
+        expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
+    });
+
+    it("ends the restore when the open does not end in time, and gives up the open", async () => {
+        vi.mocked(serial.connect).mockReturnValueOnce(new Promise<boolean>(() => {}));
+        const lease = getConnectionManager().acquireOperation("backup_restore")!;
+        const callback = vi.fn();
+
+        void AutoRestore.execute(lease, ["defaults nosave"], callback);
+        await Promise.resolve();
+        expect(serial.connect).toHaveBeenCalledTimes(1);
+        const [, onTimeout] = vi.mocked(addTimeout).mock.calls.find(([name]) => name === "msp_restore_timeout")!;
+
+        onTimeout();
+
+        expect(serial.cancelPendingOpen).toHaveBeenCalledTimes(1);
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(callback).toHaveBeenCalledTimes(1);
         expect(callback).toHaveBeenCalledWith(expect.objectContaining({ success: false }));
     });
 });

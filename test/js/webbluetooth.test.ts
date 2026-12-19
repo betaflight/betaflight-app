@@ -232,6 +232,29 @@ describe("WebBluetooth openCanceled abort contract", () => {
     });
 });
 
+describe("WebBluetooth open of a path that is not listed", () => {
+    it("fails with connect:false and sets no open state", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const results: unknown[] = [];
+        bt.addEventListener("connect", (e) => results.push(detail(e)));
+
+        await expect(bt.connect("bluetooth_missing", { baudRate: 115200 })).resolves.toBe(false);
+
+        expect(results).toEqual([false]);
+        expect(bt.openRequested).toBe(false);
+        expect(bt.device).toBeNull();
+    });
+
+    it("a later close after it closes the link and does not cancel an open", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        await bt.connect("bluetooth_missing", { baudRate: 115200 });
+
+        await bt.disconnect();
+
+        expect(bt.openCanceled).toBe(false);
+    });
+});
+
 describe("WebBluetooth notification teardown (deaf-session prevention)", () => {
     // On Linux/BlueZ, a notify session that is not stopped before gatt.disconnect() can make
     // the next startNotifications() do nothing. The next link then receives no data.

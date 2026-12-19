@@ -138,7 +138,8 @@ describe("serial facade — a connect during a close", () => {
     });
 });
 
-// Most transports cannot stop an open that has started. A given-up open must not leave a link open.
+// A cancel closes an open that has started. Most transports cannot stop the open with that close,
+// so a given-up open that completes must not leave a link open.
 describe("serial facade — an open that has started and is given up", () => {
     let transport: SerialProtocol;
     let completeOpen: (opened: boolean) => void;
@@ -165,9 +166,9 @@ describe("serial facade — an open that has started and is given up", () => {
     });
 
     it.each([
-        [true, 1],
-        [false, 0],
-    ])("drops the connect event of an open that completes with %s, and closes %i links", async (result, closes) => {
+        [true, 2],
+        [false, 1],
+    ])("drops the connect event of an open that completes with %s, and closes %i times", async (result, closes) => {
         const events = recordLifecycle();
         const connected = serial.connect(VIRTUAL);
 
@@ -194,7 +195,7 @@ describe("serial facade — an open that has started and is given up", () => {
         completeFirst(true); // the old open completes late
         events.stop();
         await expect(first).resolves.toBe(false);
-        expect(transport.disconnect).toHaveBeenCalledTimes(1);
+        expect(transport.disconnect).toHaveBeenCalledTimes(2); // the cancel, and the link that opened
         expect(events.seen).toEqual(["connect"]); // its own event was dropped
 
         const third = serial.connect(VIRTUAL); // the transport is free again
@@ -210,6 +211,25 @@ describe("serial facade — an open that has started and is given up", () => {
         completeOpen(true);
         await first;
 
+        expect(transport.disconnect).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+        ["serial.disconnect()", () => serial.disconnect()],
+        [
+            "cancelPendingOpen() and then serial.disconnect()",
+            () => {
+                serial.cancelPendingOpen();
+                return serial.disconnect();
+            },
+        ],
+    ])("%s during an open closes the transport once", async (_name, close) => {
+        const connected = serial.connect(VIRTUAL);
+
+        await expect(close()).resolves.toBe(true);
+        completeOpen(false);
+
+        await expect(connected).resolves.toBe(false);
         expect(transport.disconnect).toHaveBeenCalledTimes(1);
     });
 
@@ -225,5 +245,130 @@ describe("serial facade — an open that has started and is given up", () => {
 
         expect(events.seen).toEqual(["disconnect"]);
         expect(transport.disconnect).not.toHaveBeenCalled();
+    });
+});
+
+describe("serial facade — a transport whose open throws", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        serial._protocol = null;
+    });
+
+    it("sends one connect event with false, for the session that waits for it", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const transport = virtualSlot();
+        vi.spyOn(transport, "connect").mockRejectedValue(new Error("native open failed"));
+        const details: unknown[] = [];
+        const listener = (event: Event) => details.push((event as CustomEvent).detail);
+        serial.addEventListener("connect", listener);
+
+        await expect(serial.connect(VIRTUAL)).resolves.toBe(false);
+        serial.removeEventListener("connect", listener);
+
+        expect(details).toEqual([false]);
+    });
+
+    it("sends no event for an open that was given up", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const transport = virtualSlot();
+        let fail!: (error: Error) => void;
+        vi.spyOn(transport, "connect").mockReturnValue(new Promise<boolean>((_resolve, reject) => (fail = reject)));
+        vi.spyOn(transport, "disconnect").mockResolvedValue(true);
+        const events = recordLifecycle();
+
+        const connected = serial.connect(VIRTUAL);
+        serial.cancelPendingOpen();
+        fail(new Error("native open failed"));
+        await expect(connected).resolves.toBe(false);
+        events.stop();
+
+        expect(events.seen).toEqual([]);
+    });
+});
+
+describe("serial facade — takeNativePort", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+    });
+
+    it("gives no port when the close does not end in time", async () => {
+        vi.useFakeTimers();
+        vi.spyOn(console, "warn").mockImplementation(() => {});
+        const transport = virtualSlot();
+        vi.spyOn(transport, "getNativePort").mockReturnValue({} as ReturnType<SerialProtocol["getNativePort"]>);
+        vi.spyOn(transport, "connected", "get").mockReturnValue(true);
+        vi.spyOn(transport, "disconnect").mockReturnValue(new Promise<boolean>(() => {}));
+
+        const taken = serial.takeNativePort(VIRTUAL);
+        await vi.advanceTimersByTimeAsync(CLOSE_TIMEOUT_MS);
+
+        await expect(taken).resolves.toBeUndefined();
+    });
+});
+
+// A WebSocket handshake can wait a long time. A cancel closes the socket, so the slot is free at once.
+describe("serial facade — a cancel during a WebSocket handshake", () => {
+    const WS = { type: "manual", target: "ws://localhost:5761" } as const;
+
+    class HandshakeSocket extends EventTarget {
+        static readonly CONNECTING = 0;
+        static readonly OPEN = 1;
+        static readonly CLOSING = 2;
+        static readonly CLOSED = 3;
+        static readonly made: HandshakeSocket[] = [];
+        readyState = HandshakeSocket.CONNECTING;
+        onopen: ((event: Event) => void) | null = null;
+        onclose: ((event: Event) => unknown) | null = null;
+        close = vi.fn(() => {
+            if (this.readyState === HandshakeSocket.CLOSED) {
+                return;
+            }
+            this.readyState = HandshakeSocket.CLOSED;
+            queueMicrotask(() => {
+                this.onclose?.(new Event("close"));
+                this.dispatchEvent(new Event("close"));
+            });
+        });
+
+        constructor() {
+            super();
+            HandshakeSocket.made.push(this);
+        }
+
+        open(): void {
+            this.readyState = HandshakeSocket.OPEN;
+            this.onopen?.(new Event("open"));
+        }
+    }
+
+    beforeEach(() => {
+        HandshakeSocket.made.length = 0;
+        vi.stubGlobal("WebSocket", HandshakeSocket);
+        vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
+        serial._protocol = null;
+    });
+
+    it("closes the socket, and the next connect is not refused", async () => {
+        const events = recordLifecycle();
+        const first = serial.connect(WS);
+        expect(HandshakeSocket.made).toHaveLength(1);
+
+        serial.cancelPendingOpen();
+        expect(HandshakeSocket.made[0].close).toHaveBeenCalledTimes(1);
+        await expect(first).resolves.toBe(false);
+        expect(events.seen).toEqual([]);
+
+        const second = serial.connect(WS);
+        await vi.waitFor(() => expect(HandshakeSocket.made).toHaveLength(2));
+        HandshakeSocket.made[1].open();
+        await expect(second).resolves.toBe(true);
+        events.stop();
+        expect(events.seen).toEqual(["connect"]);
     });
 });

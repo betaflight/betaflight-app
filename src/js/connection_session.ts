@@ -74,9 +74,9 @@ const isConnected = () => getConnectionState().linkOpen;
 
 const REBOOT_CONNECT_MAX_TIME_MS = 10000;
 // A BLE bridge (SpeedyBee) accepts GATT connections while the FC boots and drops them when the
-// FC resets the bridge. Thus the first attempts after a reboot fail, and BLE/manual need more time.
+// FC resets the bridge. Thus the first attempts after a reboot fail, and driven links need more time.
 const REBOOT_CONNECT_MAX_TIME_DRIVEN_MS = 20000;
-// A BLE/manual link survives an FC reboot and gets no disconnect event. The reboot cycle waits
+// A BLE, manual or TCP link survives an FC reboot and gets no disconnect event. The reboot cycle waits
 // for the reboot command to flush, drops the stale link, then retries at this interval.
 const REBOOT_FLUSH_DELAY_MS = 1500;
 const REBOOT_RECONNECT_RETRY_MS = 1000;
@@ -111,10 +111,13 @@ function closeSessionLink() {
     void sessionLease?.disconnect();
 }
 
-/** BLE and manual links do not re-enumerate after an FC reboot and get no disconnect event. */
+/**
+ * BLE, manual and listed TCP (mDNS) links do not re-enumerate after an FC reboot and get no
+ * disconnect event: the bridge keeps the link open.
+ */
 function isDrivenRebootTarget(target: RebootTarget | null): boolean {
-    const address = target?.address;
-    return address?.type === "bluetooth" || address?.type === "manual";
+    const type = target?.address?.type;
+    return type === "bluetooth" || type === "manual" || type === "tcp";
 }
 
 /** A serial port behind a USB-UART bridge stays open across an FC reboot. */
@@ -290,6 +293,16 @@ function prepareDisconnect() {
     tabSwitchCleanup(() => (useNavigationStore().tabSwitchInProgress = false));
 }
 
+// The fallback close of the current disconnect, or null.
+let closeTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearCloseTimer() {
+    if (closeTimer !== null) {
+        clearTimeout(closeTimer);
+        closeTimer = null;
+    }
+}
+
 function beginDisconnect() {
     console.log(`${logHead} Intentional disconnect (user action / removed device / failed handshake)`);
     prepareDisconnect();
@@ -298,13 +311,17 @@ function beginDisconnect() {
 
     // The FC keeps arming disabled until it gets the release, so send it. A request that gets no
     // reply or is cancelled gives no callback, so the close also starts after the retry time.
-    const closeTimer = setTimeout(() => {
+    // A second click replaces the timer. Only the callback of the newest click closes the link.
+    clearCloseTimer();
+    const timer = setTimeout(() => {
         MSP.callbacks_cleanup(); // a late reply must not start a second close
         finishClose();
     }, MSP.TIMEOUT * MSP.MAX_RETRIES);
+    closeTimer = timer;
     mspHelper.enableArming(() => {
-        clearTimeout(closeTimer);
-        finishClose();
+        if (closeTimer === timer) {
+            finishClose();
+        }
     });
 }
 
@@ -460,6 +477,7 @@ export function connectDisconnect({ automatic = false } = {}) {
 function finishClose() {
     const connectionStore = useConnectionStore();
     const wasConnected = connectionStore.connectionValid;
+    clearCloseTimer();
 
     closeSessionLink();
 
@@ -586,6 +604,8 @@ function abortConnection(messageKey?: string, report = true) {
     }
 
     resetConnection();
+    // Pending handshake requests reject with MspCancelledError now, so the handshake chain stops.
+    MSP.disconnect_cleanup();
     // The transport can still wait for an earlier close before it opens. Cancel that open:
     // otherwise the port opens later with nobody listening, and stays held.
     sessionLease?.cancelPendingOpen();
@@ -823,29 +843,36 @@ class RebootCycle {
 
     /** @param retried - the loop retried the connect (Auto-Connect on, no flasher tab) */
     private end(retried: boolean) {
+        const state = getConnectionState();
         const valid = useConnectionStore().connectionValid;
-        const endAttempt = !valid && this.attemptRuns();
+        const inFlight = !valid && attemptInFlight();
+        // During the window, only the cycle starts automatic attempts. A user attempt is not ended.
+        const endAttempt = inFlight && state.automaticAttempt;
+        const userAttempt = inFlight && !state.automaticAttempt;
         endRebootCycle();
-        // The window reports the failure once.
-        if (endAttempt) {
-            abortConnection(undefined, false);
-        }
-        getConnectionState().concludeReboot(valid);
-        if (!valid) {
-            dropTabAfterReconnect();
-            reportRebootFailure(retried);
+        if (userAttempt) {
+            // The user attempt keeps its phase and reports its own result.
+            state.closeRebootWindow();
+        } else {
+            // The window reports the failure once.
+            if (endAttempt) {
+                abortConnection(undefined, false);
+            }
+            state.concludeReboot(valid);
+            if (!valid) {
+                dropTabAfterReconnect();
+                reportRebootFailure(retried);
+            }
         }
         releaseKeptRebootLink();
         endSessionIfOver();
     }
+}
 
-    /** During the window, only the cycle starts automatic attempts. A user connect is not ended. */
-    private attemptRuns(): boolean {
-        const state = getConnectionState();
-        const inFlight =
-            Boolean(useConnectionStore().connectingTo) || (state.linkOpen && state.state === ConnPhase.HANDSHAKING);
-        return inFlight && state.automaticAttempt;
-    }
+/** A connect attempt opens the link, or its handshake runs. */
+function attemptInFlight(): boolean {
+    const state = getConnectionState();
+    return Boolean(useConnectionStore().connectingTo) || (state.linkOpen && state.state === ConnPhase.HANDSHAKING);
 }
 
 function rebootDeviceBack(target: RebootTarget | null): boolean {

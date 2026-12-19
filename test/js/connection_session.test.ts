@@ -213,7 +213,7 @@ vi.mock("../../src/js/sensor_helpers", () => ({ __esModule: true, have_sensor: (
 vi.mock("../../src/js/utils/updateTabList", () => ({ __esModule: true, updateTabList: vi.fn() }));
 vi.mock("../../src/js/utils/applyExpertMode", () => ({ __esModule: true, applyExpertMode: vi.fn() }));
 vi.mock("../../src/js/ConfigStorage", () => ({ __esModule: true, get: () => ({}), set: vi.fn() }));
-vi.mock("../../src/js/utils/connection", () => ({ __esModule: true, ispConnected: () => false }));
+vi.mock("../../src/js/utils/connection", () => ({ __esModule: true, ispConnected: vi.fn(() => false) }));
 vi.mock("../../src/components/eventBus", () => ({
     __esModule: true,
     EventBus: { $on: vi.fn(), $emit: vi.fn() },
@@ -236,6 +236,9 @@ import { EventBus } from "../../src/components/eventBus";
 import { State } from "../../src/js/connection_state";
 import { registerLeaseLink } from "../../src/js/connection_manager";
 import { bit_check } from "../../src/js/bit";
+import BuildApi from "../../src/js/BuildApi";
+import { ispConnected } from "../../src/js/utils/connection";
+import { MspCancelledError } from "../../src/js/msp/mspErrors";
 
 // As in the real store: connectLock is read-only and reads the connection manager.
 Object.defineProperty(connectionStore, "connectLock", {
@@ -316,6 +319,28 @@ function useRebootTimers() {
 
 function infoDialogCount() {
     return dialogStore.open.mock.calls.filter((c) => c[0] === "InformationDialog").length;
+}
+
+// Answers the last request of the code that the mocked MSP chain sent.
+function replyTo(code: keyof typeof MSPCodes) {
+    const call = vi
+        .mocked(MSP.send_message)
+        .mock.calls.filter((c) => c[0] === MSPCodes[code])
+        .at(-1);
+    expect(call).toBeDefined();
+    (call![3] as () => void)();
+}
+
+// Drives the MSP handshake of the open link through MSP_BOARD_INFO.
+function replyHandshakeToBoardInfo(apiVersion: string) {
+    const fcStore = useFlightControllerStore();
+    fcStore.config.apiVersion = apiVersion;
+    replyTo("MSP_API_VERSION");
+    fcStore.config.flightControllerIdentifier = "BTFL";
+    replyTo("MSP_FC_VARIANT");
+    replyTo("MSP_FC_VERSION");
+    replyTo("MSP_BUILD_INFO");
+    replyTo("MSP_BOARD_INFO");
 }
 
 // Granting permission from the Connect button starts two connects (the addedDevice event and
@@ -886,6 +911,26 @@ describe("connection_session reboot target — recorded when the reboot starts",
         expect(serial.disconnect).toHaveBeenCalledTimes(1);
     });
 
+    // An mDNS TCP bridge keeps its socket open while the FC reboots, as a manual link does.
+    it("drops a listed TCP link at the flush and reconnects it", () => {
+        useDevicesStore().selected = { type: "tcp", id: "tcp://betaflight.local:5761" };
+        useDevicesStore().autoConnect = true;
+        establishConnection();
+        serial.disconnect.mockClear();
+        serial.connect.mockClear();
+
+        reinitializeConnection();
+        expect(getConnectionState().rebootWindowMs).toBe(20000);
+
+        vi.advanceTimersByTime(1500);
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(getConnectionState().linkOpen).toBe(false);
+
+        vi.advanceTimersByTime(1000);
+        expect(serial.connect).toHaveBeenCalledTimes(1);
+        expect(useConnectionStore().connectingTo).toEqual({ type: "tcp", id: "tcp://betaflight.local:5761" });
+    });
+
     // A manual target is in no device list, so a device event moves the selection to another
     // device while the manual link stays open. The reboot is about the open link.
     it("records the open manual link when the selection moved to another device before the reboot", () => {
@@ -1059,11 +1104,48 @@ describe("connection_session reboot target — recorded when the reboot starts",
             serialHandlers.connect({ detail: true });
             serial.disconnect.mockClear();
 
+            dialogStore.open.mockClear();
+            vi.mocked(gui_log).mockClear();
+
             vi.advanceTimersByTime(2000);
 
             expect(getConnectionState().isRebootWindowOpen).toBe(false);
             expect(getConnectionState().linkOpen).toBe(true);
             expect(serial.disconnect).not.toHaveBeenCalled();
+            // The attempt reports its own result: no failure notice, and the phase stays.
+            expect(failureDialogs()).toBe(0);
+            expect(gui_log).not.toHaveBeenCalledWith("rebootFlightControllerFailed");
+            expect(getConnectionState().state).toBe(State.HANDSHAKING);
+        });
+
+        it("lets a user handshake that outlives the window connect without a failure notice", async () => {
+            useDevicesStore().autoConnect = true;
+            useNavigationStore().activeTab = "presets";
+            establishConnection();
+            reinitializeConnection();
+            serialHandlers.disconnect({ detail: true });
+            serial.connect.mockImplementation(() => {});
+            vi.advanceTimersByTime(9000);
+            fireConnectAttemptWatchdog();
+            connectDisconnect();
+            serialHandlers.connect({ detail: true });
+            dialogStore.open.mockClear();
+            vi.mocked(gui_log).mockClear();
+            vi.advanceTimersByTime(2000);
+            expect(getConnectionState().isRebootWindowOpen).toBe(false);
+
+            useFlightControllerStore().config.deviceIdentifier = "0123";
+            replyHandshakeToBoardInfo("1.46.0");
+            await vi.advanceTimersByTimeAsync(0);
+            const setRtc = mspHelperInstance.disableArming.mock.calls.at(-1)?.[0] as () => void;
+            expect(setRtc).toBeTypeOf("function");
+            setRtc();
+            replyTo("MSP_SET_RTC");
+
+            expect(useConnectionStore().connectionValid).toBe(true);
+            expect(getConnectionState().state).toBe(State.CONNECTED);
+            expect(failureDialogs()).toBe(0);
+            expect(gui_log).not.toHaveBeenCalledWith("rebootFlightControllerFailed");
         });
 
         // A link that sends bytes gets one more stall slice. A silent link is dropped for a retry.
@@ -1798,5 +1880,161 @@ describe("connection_session MSP unresponsive-FC teardown", () => {
         MSP.onTimeout!(MSPCodes.MSP_ANALOG);
 
         expect(serial.disconnect).not.toHaveBeenCalled();
+    });
+});
+
+describe("connection_session repeated user disconnect", () => {
+    useRebootTimers();
+
+    it("arms one fallback close, which does not close the next link", () => {
+        establishConnection();
+        mspHelperInstance.enableArming.mockClear();
+        serial.disconnect.mockClear();
+
+        disconnect();
+        vi.advanceTimersByTime(1000);
+        disconnect(); // a second click before the reply
+        expect(mspHelperInstance.enableArming).toHaveBeenCalledTimes(2);
+        const firstClickDone = mspHelperInstance.enableArming.mock.calls[0][0] as () => void;
+
+        // The timer of the first click is gone.
+        vi.advanceTimersByTime(2000);
+        expect(serial.disconnect).not.toHaveBeenCalled();
+
+        vi.advanceTimersByTime(1000);
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        expect(MSP.callbacks_cleanup).toHaveBeenCalledTimes(1);
+        serialHandlers.disconnect({ detail: true });
+
+        // The user connects again.
+        serial.connect.mockClear();
+        establishConnection();
+        serial.disconnect.mockClear();
+        vi.mocked(MSP.callbacks_cleanup).mockClear();
+
+        firstClickDone(); // a stale callback of the old link
+        vi.advanceTimersByTime(10000);
+
+        expect(serial.disconnect).not.toHaveBeenCalled();
+        expect(MSP.callbacks_cleanup).not.toHaveBeenCalled();
+        expect(getConnectionState().linkOpen).toBe(true);
+    });
+
+    it("closes once when the reply runs the callbacks of both clicks", () => {
+        establishConnection();
+        mspHelperInstance.enableArming.mockClear();
+        serial.disconnect.mockClear();
+
+        disconnect();
+        disconnect();
+        // One reply settles both requests, the newest first.
+        const [first, second] = mspHelperInstance.enableArming.mock.calls.map((c) => c[0] as () => void);
+        second();
+        first();
+
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+        vi.advanceTimersByTime(10000);
+        expect(serial.disconnect).toHaveBeenCalledTimes(1);
+    });
+});
+
+describe("connection_session aborted handshake", () => {
+    useRebootTimers();
+
+    // Requests wait until the test answers them. The queue cleanup cancels them, as in MSP.
+    let pending: Array<(error: Error) => void>;
+
+    beforeEach(() => {
+        pending = [];
+        vi.mocked(MSP.promise).mockImplementation(() => {
+            if (!serial.connected) {
+                return Promise.reject(new MspCancelledError("closed", undefined, "disconnected"));
+            }
+            return new Promise((_resolve, reject) => pending.push(reject));
+        });
+        vi.mocked(MSP.disconnect_cleanup).mockImplementation(() => {
+            for (const reject of pending.splice(0)) {
+                reject(new MspCancelledError("closed", undefined, "disconnected"));
+            }
+        });
+    });
+
+    afterEach(() => {
+        vi.mocked(MSP.promise).mockImplementation(() => Promise.resolve(undefined));
+        vi.mocked(MSP.disconnect_cleanup).mockImplementation(() => {});
+        vi.mocked(BuildApi).mockReset();
+        vi.mocked(ispConnected).mockReturnValue(false);
+        serial.connect.mockReset();
+    });
+
+    it("stops the handshake chain when the reboot window ends the retry that waits for a reply", async () => {
+        useDevicesStore().autoConnect = true;
+        useNavigationStore().activeTab = "presets";
+        establishConnection();
+        reinitializeConnection();
+        serialHandlers.disconnect({ detail: true });
+        serial.connect.mockImplementation(() => {
+            setTimeout(() => {
+                serial.connected = true;
+                serialHandlers.connect?.({ detail: true });
+            }, 0);
+        });
+        vi.advanceTimersByTime(5000);
+        expect(getConnectionState().state).toBe(State.HANDSHAKING);
+
+        replyHandshakeToBoardInfo("1.46.0");
+        expect(MSP.promise).toHaveBeenLastCalledWith(MSPCodes.MSP_STATUS);
+        expect(pending).toHaveLength(1);
+        vi.mocked(MSP.disconnect_cleanup).mockClear();
+
+        await vi.advanceTimersByTimeAsync(6000);
+
+        // The abort cancelled the request at once, and the chain sent no next request.
+        expect(getConnectionState().isRebootWindowOpen).toBe(false);
+        expect(MSP.disconnect_cleanup).toHaveBeenCalled();
+        expect(pending).toHaveLength(0);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_UID);
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+        expect(useConnectionStore().connectionValid).toBe(false);
+        expect(getConnectionState().state).not.toBe(State.CONNECTED);
+        expect(selectDefaultTabWhenConnected).not.toHaveBeenCalled();
+    });
+
+    it("does not finish the open when the build options arrive after the teardown", async () => {
+        let resolveOptions: (value: unknown) => void = () => {};
+        vi.mocked(BuildApi).mockImplementation(function () {
+            return { requestBuildOptions: () => new Promise((resolve) => (resolveOptions = resolve)) };
+        } as unknown as () => BuildApi);
+        vi.mocked(ispConnected).mockReturnValue(true);
+        // Each request gets its reply at once.
+        vi.mocked(MSP.promise).mockImplementation(() =>
+            serial.connected
+                ? Promise.resolve(undefined)
+                : Promise.reject(new MspCancelledError("closed", undefined, "disconnected")),
+        );
+
+        serial.connected = true;
+        establishConnection();
+        getConnectionState().setPhase(State.HANDSHAKING);
+        const fcStore = useFlightControllerStore();
+        fcStore.config.deviceIdentifier = "0123";
+        fcStore.config.buildKey = "0123456789abcdef0123456789abcdef";
+        replyHandshakeToBoardInfo("1.45.0");
+        await vi.advanceTimersByTimeAsync(0);
+        expect(MSP.promise).toHaveBeenLastCalledWith(MSPCodes.MSP2_GET_TEXT, expect.anything());
+
+        // The user disconnects during the fetch. The FC does not answer the arming release.
+        disconnect();
+        vi.advanceTimersByTime(MSP.TIMEOUT * MSP.MAX_RETRIES);
+        expect(getConnectionState().linkOpen).toBe(false);
+        serial.connected = false;
+        mspHelperInstance.disableArming.mockClear();
+
+        resolveOptions({ request: { options: ["USE_GPS"] } });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+        expect(useConnectionStore().connectionValid).toBe(false);
+        expect(selectDefaultTabWhenConnected).not.toHaveBeenCalled();
     });
 });

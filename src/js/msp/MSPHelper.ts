@@ -793,6 +793,8 @@ class MspHelper {
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
 
+        // Only the newest state must resend. The older entries stay queued for the reply.
+        MSP.stopRetries(MSPCodes.MSP_SET_ARMING_DISABLED);
         MSP.send_message(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), false, () => {
             if (target.armingDisabled) {
                 gui_log(i18n.getMessage("armingDisabled"));

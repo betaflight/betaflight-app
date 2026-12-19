@@ -237,15 +237,26 @@ class TauriDfuTransport extends UsbDfuDescriptors implements DfuTransport {
         // as WebUSB's disconnect and connect events would.
         const samePort = (a: TauriDfuPort, b: TauriDfuPort) =>
             a.path === b.path && a.port.deviceName === b.port.deviceName;
-        const removedPorts = this.ports.filter((old) => !currentPorts.some((port) => samePort(port, old)));
-        const addedPorts = currentPorts.filter((port) => !this.ports.some((old) => samePort(old, port)));
+        // Two devices can share a path. While a device that was in the last list stays attached,
+        // its path stays listed: do not report a removal or an addition for that path.
+        const surviving = currentPorts.filter((port) => this.ports.some((old) => samePort(old, port)));
+        const pathKept = (path: string) => surviving.some((port) => port.path === path);
+        const removedPorts = this.ports.filter(
+            (old) => !currentPorts.some((port) => samePort(port, old)) && !pathKept(old.path),
+        );
+        const addedPorts = currentPorts.filter(
+            (port) => !this.ports.some((old) => samePort(old, port)) && !pathKept(port.path),
+        );
         this.ports = currentPorts;
 
+        // Forget the open device when it left the bus. open() can open a device that the last
+        // poll did not list, so check the full enumeration, not the removed ports.
+        if (this.currentDeviceName && !currentPorts.some((port) => port.port.deviceName === this.currentDeviceName)) {
+            this.currentDeviceName = null;
+            this._invalidateDescriptorCache();
+        }
+
         for (const removed of removedPorts) {
-            if (removed.port.deviceName === this.currentDeviceName) {
-                this.currentDeviceName = null;
-                this._invalidateDescriptorCache();
-            }
             this.dispatchEvent(new CustomEvent("removedDevice", { detail: removed }));
         }
         for (const added of addedPorts) {

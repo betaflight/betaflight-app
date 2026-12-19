@@ -228,6 +228,71 @@ describe("TauriDfuTransport hotplug", () => {
         expect(transport.currentDeviceName).toBeNull();
     });
 
+    it("forgets an open device that leaves before a poll lists it, and drops its descriptors", async () => {
+        // open() enumerates fresh, so the poll list does not hold the device yet.
+        const transport = await makeOpenTransport();
+        transport._configDescriptor = new Uint8Array([9, 2]);
+
+        handlers.dfu_list_devices = () => [];
+        await transport._checkDeviceChanges();
+
+        expect(transport.currentDeviceName).toBeNull();
+        expect(transport._configDescriptor).toBeUndefined();
+    });
+
+    it("keeps the open device when the enumeration fails", async () => {
+        const transport = await makeOpenTransport();
+        transport._configDescriptor = new Uint8Array([9, 2]);
+
+        handlers.dfu_list_devices = () => {
+            throw { kind: "other", message: "enumeration failed" };
+        };
+        await transport._checkDeviceChanges();
+
+        expect(transport.currentDeviceName).toBe("001:12");
+        expect(transport._configDescriptor).toEqual(new Uint8Array([9, 2]));
+    });
+
+    describe("two devices on one path", () => {
+        // No serial number in the descriptor of a clone: both boards get the same path.
+        const boardA = stmDfu({ deviceName: "001:12", serialNumber: "SAME" });
+        const boardB = stmDfu({ deviceName: "001:13", serialNumber: "SAME" });
+
+        async function watch(before: NativeUsbDevice[], after: NativeUsbDevice[]) {
+            const transport = makeTransport();
+            handlers.dfu_list_devices = () => before;
+            await transport._checkDeviceChanges();
+            const events: string[] = [];
+            transport.addEventListener("removedDevice", (e) =>
+                events.push(`removed ${(e as CustomEvent).detail.port.deviceName}`),
+            );
+            transport.addEventListener("addedDevice", (e) =>
+                events.push(`added ${(e as CustomEvent).detail.port.deviceName}`),
+            );
+            handlers.dfu_list_devices = () => after;
+            await transport._checkDeviceChanges();
+            return events;
+        }
+
+        it("does not report the path as removed while one of its devices stays", async () => {
+            expect(await watch([boardA, boardB], [boardA])).toEqual([]);
+        });
+
+        it("does not report the path as added when a second device comes on it", async () => {
+            expect(await watch([boardA], [boardA, boardB])).toEqual([]);
+        });
+
+        it("does not report a device that re-enumerates while another device keeps the path", async () => {
+            const reEnumerated = stmDfu({ deviceName: "001:42", serialNumber: "SAME" });
+            expect(await watch([boardA, boardB], [boardA, reEnumerated])).toEqual([]);
+        });
+
+        it("reports the path as removed and added when all its devices re-enumerate", async () => {
+            const reEnumerated = stmDfu({ deviceName: "001:42", serialNumber: "SAME" });
+            expect(await watch([boardA], [reEnumerated])).toEqual(["removed 001:12", "added 001:42"]);
+        });
+    });
+
     it("polls on its own once constructed", async () => {
         vi.useFakeTimers();
         handlers.dfu_list_devices = () => [stmDfu()];

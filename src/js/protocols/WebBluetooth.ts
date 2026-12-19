@@ -309,6 +309,14 @@ class WebBluetooth extends SerialTransport {
     }
 
     async connect(path: string, options: SerialConnectOptions): Promise<boolean> {
+        // Find the device before the open changes a state.
+        const device = this.devices.find((listed) => listed.path === path)?.port;
+        if (!device) {
+            console.error(`${this.logHead} No listed device with ID: ${path}`);
+            this.dispatchEvent(new CustomEvent<boolean>("connect", { detail: false }));
+            return false;
+        }
+
         // A newer open replaces this one. This open then stops, and does not change the state of
         // the newer open or send an event that its caller would get.
         const generation = ++this.openGeneration;
@@ -319,8 +327,6 @@ class WebBluetooth extends SerialTransport {
         this.openCanceled = false;
         this.closeRequested = false;
 
-        // An unknown path throws here, and serial.connect() logs the rejection.
-        const device = this.devices.find((listed) => listed.path === path)!.port;
         this.device = device;
 
         console.log(`${this.logHead} Opening connection with ID: ${path}, Baud: ${options.baudRate}`);

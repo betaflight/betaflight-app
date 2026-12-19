@@ -183,28 +183,32 @@ describe("useFirmwareFlashing refused start", () => {
     });
 
     it.each([
-        ["a UF2 file is saved", "UF2", async (): Promise<boolean> => true],
-        ["a UF2 file is not saved", "UF2", async (): Promise<boolean> => false],
+        ["a UF2 file is saved", "UF2", async (): Promise<boolean> => true, null],
+        ["a UF2 file is not saved", "UF2", async (): Promise<boolean> => false, null],
         [
             "the UF2 save throws",
             "UF2",
             async (): Promise<boolean> => {
                 throw new Error("disk full");
             },
+            "disk full",
         ],
         // No ESP32 image is loaded, so the flash fails at once.
-        ["an ESP32 flash ends", "BIN", undefined],
-    ] as const)("ends the flash lease when %s", async (_name, firmwareType, saveFirmware) => {
+        ["an ESP32 flash ends", "BIN", undefined, null],
+    ] as const)("ends the flash lease when %s", async (_name, firmwareType, saveFirmware, expectedError) => {
         const lease = flashLease();
 
-        await flasher(firmwareWithDefaultsArea())
-            .runFlashWorkflow({
-                lease,
-                firmwareType,
-                saveFirmware: saveFirmware && vi.fn(saveFirmware),
-                initiateFlashing: vi.fn(async () => {}),
-            })
-            .catch(() => {});
+        const run = flasher(firmwareWithDefaultsArea()).runFlashWorkflow({
+            lease,
+            firmwareType,
+            saveFirmware: saveFirmware && vi.fn(saveFirmware),
+            initiateFlashing: vi.fn(async () => {}),
+        });
+        if (expectedError) {
+            await expect(run).rejects.toThrow(expectedError);
+        } else {
+            await expect(run).resolves.toBeUndefined();
+        }
 
         expect(lease?.released).toBe(true);
     });

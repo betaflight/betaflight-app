@@ -24,7 +24,7 @@ import { MspCancelledError, MspTimeoutError } from "./msp/mspErrors";
 import { MspDataView } from "./msp/mspBytes";
 import { useNavigationStore } from "../stores/navigation";
 import { useConnectionStore } from "../stores/connection";
-import { pinia } from "./pinia_instance";
+import "./pinia_instance"; // An active Pinia for the store calls below.
 
 /** A request payload: the encoders read `.length` and index it, so an array-like of bytes. */
 export type MspPayload = ArrayLike<number> | false | undefined;
@@ -148,12 +148,13 @@ const MSP = {
     callbacks: [] as MspRequest[],
     parked: new Map<number, MspRequest[]>(), // errorAware requests parked behind an in-flight same-code request
     onTimeout: null as ((code: number) => void) | null, // invoked with the code when an errorAware request exhausts MAX_RETRIES
-    // CRC error count; lives in the connection store so the status bar stays reactive.
+    // CRC error count; lives in the connection store so the status bar stays reactive. Use the
+    // active Pinia: a store call with a Pinia argument also makes that Pinia active.
     get packet_error(): number {
-        return useConnectionStore(pinia).packetErrors;
+        return useConnectionStore().packetErrors;
     },
     set packet_error(value: number) {
-        useConnectionStore(pinia).packetErrors = value;
+        useConnectionStore().packetErrors = value;
     },
     unsupported: 0,
 
@@ -498,7 +499,11 @@ const MSP = {
             }
         }
 
-        const requestExists = this.callbacks.some((i) => i.code === code && this._buffer_matches(i, view));
+        // Only an entry that still retries covers this request. An entry without a timer (retries
+        // stopped or used up) stays queued for its reply, but the new request sends and retries.
+        const requestExists = this.callbacks.some(
+            (i) => i.code === code && i.timer != null && this._buffer_matches(i, view),
+        );
 
         const obj: MspRequest = {
             code,
@@ -529,6 +534,19 @@ const MSP = {
         }
 
         return true;
+    },
+    /**
+     * Stops the resends of the pending legacy requests of a code. The entries stay queued, so the
+     * next reply still settles them. Use it before a new request that replaces their payload.
+     * @param {number} code MSP command code
+     */
+    stopRetries(code: number) {
+        for (const entry of this.callbacks) {
+            if (entry.code === code && !entry.errorAware) {
+                clearTimeout(entry.timer ?? undefined);
+                entry.timer = null;
+            }
+        }
     },
     _arm_timer(obj: MspRequest) {
         obj.timer = setTimeout(() => this._on_timeout(obj), this.TIMEOUT);
