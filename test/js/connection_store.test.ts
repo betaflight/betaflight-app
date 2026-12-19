@@ -84,7 +84,7 @@ describe("connectLock reads the connection manager", () => {
         getConnectionManager().acquireOperation("osd_font_upload", { parent: session });
         expect(store.connectLock).toBe(true);
 
-        getConnectionManager().endSession();
+        getConnectionManager().session?.release();
 
         expect(store.connectLock).toBe(false);
     });

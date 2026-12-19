@@ -116,33 +116,33 @@ const REBOOT_HANDSHAKE_STALL_MS = 3000;
 // Cleared on any real transport close.
 let rebootLinkKept = false;
 
-// The session lease of the interactive MSP session (connection_manager.ts). Taken at the first
-// connect; the reconnect after a reboot uses it again. It ends when the session ends (the
-// connection state settles to IDLE, or to FAILED with no reboot window).
+// The session lease (connection_manager.ts). The session takes it at a connect and keeps it
+// through a reboot window. endSessionIfOver() releases it.
 let sessionLease: Lease | null = null;
 
-/**
- * Holds the session lease for a connect: the one that the session already holds (a reboot
- * reconnect), or a new one.
- * @returns the session lease, or null when another owner holds a lease
- */
+/** @returns the session lease that the session holds, or a new one; null when another owner holds a lease */
 function holdSessionLease(): Lease | null {
-    if (sessionLease && sessionLease === getConnectionManager().session) {
-        return sessionLease;
+    if (!sessionLease || sessionLease !== getConnectionManager().session) {
+        sessionLease = getConnectionManager().acquireSession("connection_session");
     }
-    const next = getConnectionManager().acquireSession("connection_session");
-    // Keep the ended lease when the acquire is refused: it still closes the link of the ended
-    // session (a BLE link kept through a reboot) once the other owner has ended.
-    if (next) {
-        sessionLease = next;
-    }
-    return next;
+    return sessionLease;
 }
 
 /**
- * Closes the link of the session through its lease. The session ends its lease before some
- * closes (the connection state ends it when the link closes); a lease that ended still closes
- * the link while no other owner holds a lease.
+ * Releases the session lease when the session is over: no reboot window is open, the link is
+ * closed and no connect attempt is in flight. Call it after the close of the link started.
+ */
+function endSessionIfOver() {
+    const state = getConnectionState();
+    if (state.isRebootWindowOpen || state.linkOpen || useConnectionStore().connectingTo) {
+        return;
+    }
+    sessionLease?.release();
+    sessionLease = null;
+}
+
+/**
+ * Closes the link of the session through its lease.
  * @returns true when a close started, false when no session lease is held
  */
 function closeSessionLink(): boolean {
@@ -673,6 +673,7 @@ function finishClose(): boolean {
     teardownSessionUi();
 
     getConnectionState().setLinkOpen(false);
+    endSessionIfOver();
 
     return closePending;
 }
@@ -852,6 +853,7 @@ function abortConnection(messageKey?: string) {
         return;
     }
     closeRejectedLink();
+    endSessionIfOver();
 }
 
 /**
@@ -955,6 +957,7 @@ function onClosed(result: unknown) {
         rebootFailurePending = false;
         showConnectionFailedDialog(i18n.getMessage("rebootFlightControllerFailed"));
     }
+    endSessionIfOver();
 }
 
 /**
@@ -1109,6 +1112,7 @@ export function cancelRebootReconnect(token: number) {
         return;
     }
     getConnectionState().concludeReboot(useConnectionStore().connectionValid);
+    endSessionIfOver();
 }
 
 // A reboot window that ends without a reconnect (timed out, Auto-Connect off, board unplugged)
@@ -1165,6 +1169,7 @@ function rebootReconnect() {
             rebootReconnectTimerId = false;
             getConnectionState().concludeReboot(false);
             dropTabAfterReconnect();
+            endSessionIfOver();
             return;
         }
 
@@ -1305,6 +1310,7 @@ function endRebootReconnect(retried: boolean, graceSpent: boolean) {
         reportRebootFailure(retried, closePending);
     }
     releaseKeptRebootLink();
+    endSessionIfOver();
 }
 
 /**

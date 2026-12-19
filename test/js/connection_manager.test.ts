@@ -20,11 +20,8 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPinia, setActivePinia } from "pinia";
 import { ConnectionManager, registerLeaseLink, type LeaseLink } from "../../src/js/connection_manager";
 import type { ConnectableAddress } from "../../src/js/device_address";
-import { State } from "../../src/js/connection_state";
-import { getConnectionManager, getConnectionState } from "../../src/stores/connectionInstances";
 
 describe("ConnectionManager — who may take a lease", () => {
     let manager: ConnectionManager;
@@ -79,7 +76,7 @@ describe("ConnectionManager — who may take a lease", () => {
         const session = manager.acquireSession("backend")!;
         const upload = manager.acquireOperation("osd", { parent: session })!;
 
-        manager.endSession();
+        manager.session?.release();
 
         expect(upload.released).toBe(true);
         expect(manager.busy.value).toBe(false);
@@ -291,81 +288,5 @@ describe("the link calls of a lease", () => {
         const lease = manager.acquireOperation("flash")!;
 
         await expect(lease.connect(address)).rejects.toThrow(/no link is registered/);
-    });
-});
-
-describe("the session lease follows the connection state", () => {
-    beforeEach(() => {
-        setActivePinia(createPinia());
-    });
-
-    it("ends when the state settles to IDLE", () => {
-        getConnectionManager().acquireSession("backend");
-        getConnectionState().attemptStarted();
-
-        getConnectionState().notifyClosed();
-
-        expect(getConnectionManager().session).toBeNull();
-    });
-
-    it("ends when an attempt fails outside a reboot", () => {
-        getConnectionManager().acquireSession("backend");
-
-        getConnectionState().setPhase(State.FAILED);
-
-        expect(getConnectionManager().session).toBeNull();
-    });
-
-    // The reboot reconnect runs under the lease that the session holds.
-    it("stays through a failed retry inside the reboot window, and ends when the window ends", () => {
-        getConnectionManager().acquireSession("backend");
-        const state = getConnectionState();
-        state.requestReboot(10000);
-        state.reconnectStarted();
-
-        state.setPhase(State.FAILED);
-        state.notifyClosed();
-        expect(getConnectionManager().session).not.toBeNull();
-
-        state.concludeReboot(false);
-        expect(getConnectionManager().session).toBeNull();
-    });
-
-    // A user disconnect settles the phase before the close is complete.
-    it("stays while the link is open, and ends when the link closes", () => {
-        getConnectionManager().acquireSession("backend");
-        const state = getConnectionState();
-        state.setLinkOpen(true);
-
-        state.concludeReboot(false); // IDLE, as a user disconnect sets it
-
-        expect(getConnectionManager().session).not.toBeNull();
-        state.setLinkOpen(false);
-        expect(getConnectionManager().session).toBeNull();
-    });
-
-    // The window can end while a retry is in its handshake. The retry can still complete.
-    it("stays when the reboot window ends while a retry is in its handshake", () => {
-        getConnectionManager().acquireSession("backend");
-        const state = getConnectionState();
-        state.requestReboot(10000);
-        state.reconnectStarted();
-        state.setLinkOpen(true);
-        state.setPhase(State.HANDSHAKING);
-
-        state.concludeReboot(false);
-        expect(getConnectionManager().session).not.toBeNull();
-
-        state.setPhase(State.CONNECTED);
-        expect(getConnectionManager().session).not.toBeNull();
-    });
-
-    it("stays when the reboot reconnects", () => {
-        getConnectionManager().acquireSession("backend");
-        getConnectionState().requestReboot(10000);
-
-        getConnectionState().concludeReboot(true);
-
-        expect(getConnectionManager().session).not.toBeNull();
     });
 });

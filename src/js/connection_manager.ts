@@ -41,8 +41,8 @@
  * and lease.takeNativePort(). No other module calls them on the serial facade.
  * - A lease opens the link, or takes the native port, only while it is held.
  * - A lease closes the link while it is held, and also after it ended while no other lease is
- *   held: the session ends its lease before its teardown closes the link. A lease that ended
- *   cannot close the link of a later owner.
+ *   held: the serial flash ends its lease before it closes the link. A lease that ended cannot
+ *   close the link of a later owner.
  * - A refused connect returns false and sends a "connect" event with false, as a failed open
  *   does, so an owner that waits for that event does not wait forever.
  * - forceClose() on the manager closes the link at a page unload, whoever holds it.
@@ -351,11 +351,6 @@ export class ConnectionManager {
      */
     forceClose(): void {
         link().forceClose();
-    }
-
-    /** Ends the session lease and its child lease. The connection state calls it when the session ends. */
-    endSession(): void {
-        this._session.value?.release();
     }
 
     /**

@@ -29,7 +29,7 @@ import { ConnectionState } from "../js/connection_state";
 // of the other stores: a fresh Pinia makes new ones. markRaw keeps the store from wrapping them.
 const useConnectionInstancesStore = defineStore("connectionInstances", () => {
     const manager = markRaw(new ConnectionManager());
-    const state = markRaw(new ConnectionState(manager));
+    const state = markRaw(new ConnectionState(() => Boolean(manager.operation?.flash)));
     return { manager, state };
 });
 

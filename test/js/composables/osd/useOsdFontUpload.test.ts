@@ -125,7 +125,7 @@ describe("useOsdFontUpload", () => {
         });
         expect(manager.busy.value).toBe(true);
 
-        manager.endSession();
+        manager.session?.release();
         expect(manager.busy.value).toBe(false);
 
         // A new operation can start, and the end of the old upload does not end it.

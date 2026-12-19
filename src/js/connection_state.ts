@@ -25,7 +25,7 @@
  * Tracks the current lifecycle PHASE plus the operational flags the session reads (linkOpen,
  * intentionalDisconnect, the attempt's origin). Read by the serial and reboot paths —
  * connection_session, serial_backend, discovery. FLASHING is not stored: the state shows it
- * while the flash lease of the connection manager is held. The UI reads the connection store's
+ * while the isFlashing getter that the owner gives in is true. The UI reads the connection store's
  * connectionValid, not this. State lives in Vue `ref`s, so a `computed` over a getter would track
  * it if a consumer ever needs that. Leaf module: at runtime it imports only `vue` (no Pinia, no
  * serial_backend or connection_session; the discovery import is type-only), so the
@@ -39,7 +39,6 @@
  * loop then uses the new selection.
  */
 import { ref } from "vue";
-import type { ConnectionManager } from "./connection_manager";
 import type { DeviceDescriptor } from "./discovery";
 import type { ResolvedAddress } from "./device_address";
 
@@ -107,8 +106,8 @@ function rebootOwns(phase: Phase): boolean {
 }
 
 export class ConnectionState {
-    /** The manager whose session lease ends when the session is over, and whose flash lease shows FLASHING. */
-    constructor(private readonly manager: Pick<ConnectionManager, "endSession" | "operation">) {}
+    /** @param isFlashing - true while a firmware flash owns the link; the state then shows FLASHING */
+    constructor(private readonly isFlashing: () => boolean = () => false) {}
 
     private readonly _state = ref<Phase>(State.IDLE);
     // The next close is user-initiated (so the disconnect handler doesn't run
@@ -127,13 +126,9 @@ export class ConnectionState {
     // The attempt in flight was started by the app, not the user.
     private readonly _automaticAttempt = ref(false);
 
-    /**
-     * The phase. FLASHING while a flash lease is held, else the stored phase. The decisions in
-     * this class read the stored phase: a flash lease, which has no parent, cannot be held with a
-     * session lease, so a flash is never in a reboot window or a handshake.
-     */
+    /** The phase: FLASHING during a flash, else the stored phase. The decisions here read the stored phase. */
     get state(): Phase {
-        return this.manager.operation?.flash ? State.FLASHING : this._state.value;
+        return this.isFlashing() ? State.FLASHING : this._state.value;
     }
 
     /** A connect/reconnect attempt is in flight — keep the current port selected, no fallback. */
@@ -161,28 +156,9 @@ export class ConnectionState {
         return !this._automaticAttempt.value || this._linkOpen.value;
     }
 
-    /** Set the lifecycle phase. See endSessionIfOver() for the end of the session lease. */
+    /** Set the lifecycle phase. */
     setPhase(phase: Phase): void {
         this._state.value = phase;
-        this.endSessionIfOver();
-    }
-
-    /**
-     * Ends the session lease when the session is over: the phase has settled to IDLE or FAILED,
-     * no reboot window is open, and the link is closed. All three are necessary:
-     * - A user disconnect settles the phase before the close completes. The link is still open
-     *   then, so the lease stays until the close starts. finishClose clears linkOpen when it starts
-     *   the transport close, not when that close completes.
-     * - Inside the reboot window, a failed retry and the close after it keep the lease, because
-     *   the reboot reconnect runs under it. concludeReboot() removes the window first.
-     * - A reboot reconnect that is in its handshake when the window ends keeps the lease. If it
-     *   completes, the session continues under the same lease; if it fails, its close ends it.
-     */
-    private endSessionIfOver(): void {
-        const phase = this._state.value;
-        if ((phase === State.IDLE || phase === State.FAILED) && !this.isRebootWindowOpen && !this._linkOpen.value) {
-            this.manager.endSession();
-        }
     }
 
     // ---- Reboot / reconnect window ----------------------------------------
@@ -299,9 +275,6 @@ export class ConnectionState {
 
     setLinkOpen(open: boolean): void {
         this._linkOpen.value = Boolean(open);
-        if (!open) {
-            this.endSessionIfOver();
-        }
     }
 
     /** Hard shutdown for page unload (pagehide): collapse to IDLE, ungated. */

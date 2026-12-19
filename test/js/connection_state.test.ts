@@ -32,7 +32,7 @@ import { getConnectionState } from "../../src/stores/connectionInstances";
 // explicitly, and a reconnect just re-uses the previously-selected port.
 // ---------------------------------------------------------------------------
 
-const make = () => new ConnectionState({ endSession: () => {}, operation: null });
+const make = () => new ConnectionState();
 
 describe("phase + readiness", () => {
     it("starts IDLE", () => {
@@ -175,7 +175,7 @@ describe("reboot / reconnect window", () => {
 describe("flashing", () => {
     it("is FLASHING while a flash lease is held, and shows the stored phase after the release", () => {
         const manager = new ConnectionManager();
-        const c = new ConnectionState(manager);
+        const c = new ConnectionState(() => Boolean(manager.operation?.flash));
         const lease = manager.acquireOperation("firmware_flasher", { flash: true })!;
         expect(c.state).toBe(State.FLASHING);
 
@@ -185,7 +185,7 @@ describe("flashing", () => {
 
     it("is not FLASHING while an operation lease that is not a flash is held", () => {
         const manager = new ConnectionManager();
-        const c = new ConnectionState(manager);
+        const c = new ConnectionState(() => Boolean(manager.operation?.flash));
         manager.acquireOperation("AutoDetect");
         expect(c.state).toBe(State.IDLE);
     });
