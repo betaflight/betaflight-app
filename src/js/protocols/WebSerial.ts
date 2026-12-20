@@ -96,6 +96,9 @@ export interface WebSerialSendResult {
 /** The options `connect` opens with when the caller gives none. Read, never written. */
 const DEFAULT_CONNECT_OPTIONS: Readonly<SerialConnectOptions> = Object.freeze({ baudRate: 115200 });
 
+/** The longest time the close waits for the read loop to release the reader. */
+const READ_LOOP_STOP_TIMEOUT_MS = 1000;
+
 /** The W3C `SerialOptions` for the facade options. Throws an Error for a value that Web Serial cannot use. */
 export function webSerialOpenOptions(options: SerialConnectOptions): WebSerialOptions {
     return { baudRate: options.baudRate ?? DEFAULT_CONNECT_OPTIONS.baudRate!, ...serialLineOptions(options) };
@@ -158,6 +161,8 @@ class WebSerial extends SerialTransport {
     reader: ReadableStreamDefaultReader<Uint8Array> | null;
     writer: WritableStreamDefaultWriter<WebSerialPayload> | null;
     reading: boolean;
+    /** The read loop that runs now. It ends when it releases the reader. */
+    #readLoopDone: Promise<void> | null = null;
 
     isNeedBatchWrite = false;
 
@@ -354,7 +359,7 @@ class WebSerial extends SerialTransport {
 
                 // Start reading from the port. readLoop() catches its own failures.
                 this.reading = true;
-                void this.readLoop();
+                this.#readLoopDone = this.readLoop();
 
                 return true;
             } else if (connectionInfo && this.openCanceled) {
@@ -439,7 +444,9 @@ class WebSerial extends SerialTransport {
                 }
             }
 
-            // Don't try to release the reader lock - streamAsyncIterable will handle it
+            // The read loop releases the reader lock. Chrome does not close a port while its
+            // readable stream has a lock, so wait for the loop to end.
+            await this.#waitForReadLoop();
             this.reader = null;
 
             // Release writer lock if it exists
@@ -486,6 +493,24 @@ class WebSerial extends SerialTransport {
                 this.openCanceled = false;
             }
         }
+    }
+
+    /** Waits for the read loop to end, at most READ_LOOP_STOP_TIMEOUT_MS. Never rejects. */
+    async #waitForReadLoop(): Promise<void> {
+        const done = this.#readLoopDone;
+        this.#readLoopDone = null;
+        if (!done) {
+            return;
+        }
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const deadline = new Promise<void>((resolve) => {
+            timer = setTimeout(() => {
+                console.warn(`${logHead} Read loop did not stop in ${READ_LOOP_STOP_TIMEOUT_MS} ms`);
+                resolve();
+            }, READ_LOOP_STOP_TIMEOUT_MS);
+        });
+        await Promise.race([done, deadline]);
+        clearTimeout(timer);
     }
 
     forceClose(): void {

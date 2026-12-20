@@ -225,6 +225,36 @@ describe("WebSerial stable device identity", () => {
             vi.mocked(port.close).mock.invocationCallOrder[0],
         );
     });
+
+    it("waits for the read loop to release the reader before it closes the port", async () => {
+        const port = makeFakePort();
+        // The pending read ends some time after cancel() resolves.
+        let endRead: (result: ReadableStreamReadResult<Uint8Array>) => void = () => {};
+        const reader = {
+            read: vi.fn(
+                () =>
+                    new Promise<ReadableStreamReadResult<Uint8Array>>((resolve) => {
+                        endRead = resolve;
+                    }),
+            ),
+            cancel: vi.fn(async () => {
+                setTimeout(() => endRead({ done: true, value: undefined }), 20);
+            }),
+            releaseLock: vi.fn(),
+        };
+        Object.defineProperty(port, "readable", { get: () => ({ getReader: () => reader }) });
+        const [path] = await listPorts(ws, port);
+
+        await ws.connect(path, { baudRate: 115200 });
+        await vi.waitFor(() => expect(reader.read).toHaveBeenCalled());
+        await ws.disconnect();
+
+        expect(reader.releaseLock).toHaveBeenCalledTimes(1);
+        expect(port.close).toHaveBeenCalledTimes(1);
+        expect(reader.releaseLock.mock.invocationCallOrder[0]).toBeLessThan(
+            vi.mocked(port.close).mock.invocationCallOrder[0],
+        );
+    });
 });
 
 describe("WebSerial device list", () => {
