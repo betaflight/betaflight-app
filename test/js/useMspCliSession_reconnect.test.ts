@@ -181,6 +181,34 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         errSpy.mockRestore();
     });
 
+    // The transport sent no byte of the save: the FC does not reboot, and the session stays.
+    it("reports a save that was not sent, and closes the reboot window with no reconnect", async () => {
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error('Not sent: "save"'), { notSent: true }));
+        });
+
+        const result = await saveAndReconnect();
+
+        expect(result.ok).toBe(false);
+        expect(rebootCycle.cancel).toHaveBeenCalledTimes(1);
+        expect(rebootCycle.schedule).not.toHaveBeenCalled();
+    });
+
+    // A sent save with no reply can reboot the FC: the reconnect starts.
+    it("starts the reconnect after a sent save with no reply", async () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], new Error('Timed out after 5000ms waiting for response to "save"'));
+        });
+
+        const result = await saveAndReconnect();
+
+        expect(result.ok).toBe(false);
+        expect(rebootCycle.cancel).not.toHaveBeenCalled();
+        expect(rebootCycle.schedule).toHaveBeenCalledTimes(1);
+        errSpy.mockRestore();
+    });
+
     // Presets and Backups show a failed save in the log; a save that reboots logs nothing.
     it("logs a failed save, and does not log a save that reboots", async () => {
         const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});

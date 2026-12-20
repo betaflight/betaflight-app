@@ -156,6 +156,11 @@ export function isConnectionClosedError(error: unknown): boolean {
     );
 }
 
+// The transport sent no byte of the command, so the FC did not get it.
+export function isNotSentError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && "notSent" in error && error.notSent === true;
+}
+
 // `send` resolves with whatever the FC replied, and a command the FC refused replies normally —
 // the refusal is a line in the response, not a transport error. Callers that need to know whether
 // a command took effect have to look for it.
@@ -223,6 +228,12 @@ export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
             saveError = error;
             console.error("The save failed:", error);
         }
+    }
+
+    // The FC did not get the save, so it does not reboot. A save with no reply can reboot it.
+    if (isNotSentError(saveError)) {
+        reboot.cancel();
+        return { ok: false, error: saveError };
     }
 
     // A refused save (for example a CLI batch with errors) does not write the EEPROM or reboot.

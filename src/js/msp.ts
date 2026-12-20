@@ -354,7 +354,14 @@ const MSP = {
             }, entry.timeoutMs);
         }
 
-        void serial.send(this.encode_message_cli(entry.command));
+        void serial.send(this.encode_message_cli(entry.command)).then(({ bytesSent }) => {
+            // No byte left: the FC did not get the command, so no reply comes. A partial write can
+            // still get a reply, so it waits for the timeout.
+            if (bytesSent === 0 && this.cli_in_flight === entry) {
+                const error = Object.assign(new Error(`Not sent: "${entry.command}"`), { notSent: true });
+                this._finish_cli([], error);
+            }
+        });
     },
     _finish_cli(lines: string[], error: Error | null) {
         const entry = this.cli_in_flight;

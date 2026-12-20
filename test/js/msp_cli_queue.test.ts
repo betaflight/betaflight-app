@@ -24,7 +24,9 @@ describe("MSP CLI queue", () => {
 
     beforeEach(() => {
         vi.useFakeTimers();
-        serialSendSpy = vi.spyOn(serial, "send").mockImplementation(async () => ({ bytesSent: 0 }));
+        serialSendSpy = vi
+            .spyOn(serial, "send")
+            .mockImplementation(async (data) => ({ bytesSent: (data as ArrayBuffer).byteLength }));
         MSP.cli_queue.length = 0;
         MSP.cli_in_flight = null;
         MSP.cli_callback = null;
@@ -183,5 +185,25 @@ describe("MSP CLI queue", () => {
         expect(MSP.cli_in_flight).toBeNull();
         expect(MSP.cli_callback).toBeNull();
         expect(MSP.cli_discarding).toBe(false);
+    });
+
+    it("ends a command that was not sent at once, and waits for the reply of a partial write", async () => {
+        const results: { cmd: string; error?: Error | null }[] = [];
+        serialSendSpy.mockImplementationOnce(async () => ({ bytesSent: 0 }));
+        serialSendSpy.mockImplementationOnce(async () => ({ bytesSent: 1 }));
+
+        MSP.send_cli_command("save", (_lines, error) => results.push({ cmd: "save", error }), { timeoutMs: 5000 });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].error?.message).toMatch(/Not sent/);
+        expect(results[0].error).toHaveProperty("notSent", true);
+
+        await vi.advanceTimersByTimeAsync(MSP.cli_drain_grace_ms);
+        MSP.send_cli_command("get", (_lines, error) => results.push({ cmd: "get", error }), { timeoutMs: 5000 });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(results).toHaveLength(1);
+        expect(MSP.cli_in_flight?.command).toBe("get");
     });
 });
