@@ -62,6 +62,7 @@ export interface RebootTarget {
 
 /** The open reboot reconnect window; see ConnectionState.requestReboot. */
 interface RebootWindow {
+    /** performance.now() time: a change of the system clock does not move the window. */
     startedAt: number;
     durationMs: number;
     target: RebootTarget | null;
@@ -156,7 +157,7 @@ export class ConnectionState {
      *   not devices.
      */
     requestReboot(windowMs = 10000, target: RebootTarget | null = null): void {
-        this._rebootWindow.value = { startedAt: Date.now(), durationMs: windowMs, target };
+        this._rebootWindow.value = { startedAt: performance.now(), durationMs: windowMs, target };
         if (this.isReconnecting) {
             return;
         }
@@ -178,7 +179,7 @@ export class ConnectionState {
         return this._rebootWindow.value?.target ?? null;
     }
 
-    /** Start timestamp of the open reboot window (0 if none). */
+    /** Start time of the open reboot window, in performance.now() time (0 if none). */
     get rebootWindowStartedAt(): number {
         return this._rebootWindow.value?.startedAt ?? 0;
     }
@@ -186,7 +187,7 @@ export class ConnectionState {
     /** The open reboot window has run past its duration. False when no window is open. */
     get rebootWindowExpired(): boolean {
         const window = this._rebootWindow.value;
-        return window !== null && Date.now() - window.startedAt > window.durationMs;
+        return window !== null && performance.now() - window.startedAt > window.durationMs;
     }
 
     /** Enter the reconnect-wait phase (from a reboot, or a CLI save-and-reconnect). */

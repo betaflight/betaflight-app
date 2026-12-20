@@ -161,6 +161,7 @@ const MSP = {
     TIMEOUT: 1000,
     MAX_RETRIES: 3,
 
+    // performance.now() time of the last received bytes: a change of the system clock does not move it.
     last_received_timestamp: null as number | null,
     listeners: [] as MspListener[],
 
@@ -204,7 +205,7 @@ const MSP = {
 
             this._decode_byte(chunk);
         }
-        this.last_received_timestamp = Date.now();
+        this.last_received_timestamp = performance.now();
     },
     _decode_byte(chunk: number): void {
         const handler = BYTE_HANDLERS[this.state];

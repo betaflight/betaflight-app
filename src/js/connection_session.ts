@@ -572,7 +572,7 @@ function setConnectionTimeout() {
             if (rebootLoopRuns()) {
                 // Bytes in the last stall slice: the FC answers slowly (BLE chunks MSP). Wait one more slice.
                 const lastReceived = MSP.last_received_timestamp;
-                if (lastReceived !== null && Date.now() - lastReceived < REBOOT_HANDSHAKE_STALL_MS) {
+                if (lastReceived !== null && performance.now() - lastReceived < REBOOT_HANDSHAKE_STALL_MS) {
                     setConnectionTimeout();
                     return;
                 }
@@ -725,7 +725,7 @@ function handleConnectionTimeout() {
     }
 
     const lastReceived = MSP.last_received_timestamp;
-    if (lastReceived !== null && Date.now() - lastReceived < DEAD_LINK_TIMEOUT) {
+    if (lastReceived !== null && performance.now() - lastReceived < DEAD_LINK_TIMEOUT) {
         return;
     }
 

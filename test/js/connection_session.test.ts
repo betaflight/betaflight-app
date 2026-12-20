@@ -1194,7 +1194,7 @@ describe("connection_session reboot target — recorded when the reboot starts",
             const stalls = () => timers.addTimeout.mock.calls.filter((c) => c[0] === "connecting");
             const slices = stalls().length;
 
-            MSP.last_received_timestamp = Date.now();
+            MSP.last_received_timestamp = performance.now();
             (stalls().at(-1)![1] as () => void)();
             expect(stalls()).toHaveLength(slices + 1);
             expect(getConnectionState().linkOpen).toBe(true);
@@ -2047,7 +2047,7 @@ describe("connection_session MSP unresponsive-FC teardown", () => {
         dialogStore.open.mockClear();
 
         // No inbound bytes for longer than DEAD_LINK_TIMEOUT (5 s).
-        MSP.last_received_timestamp = Date.now() - 10_000;
+        MSP.last_received_timestamp = performance.now() - 10_000;
 
         MSP.onTimeout!(MSPCodes.MSP_ANALOG);
 
@@ -2069,7 +2069,7 @@ describe("connection_session MSP unresponsive-FC teardown", () => {
         getConnectionState().setLinkOpen(true);
         serial.disconnect.mockClear();
 
-        MSP.last_received_timestamp = Date.now();
+        MSP.last_received_timestamp = performance.now();
 
         MSP.onTimeout!(MSPCodes.MSP_ANALOG);
 

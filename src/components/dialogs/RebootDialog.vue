@@ -26,8 +26,9 @@ const open = ref(false);
 const startedAt = getConnectionState().rebootWindowStartedAt;
 const durationMs = getConnectionState().rebootWindowMs || 1;
 
-const now = ref(Date.now());
-const ticker = setInterval(() => (now.value = Date.now()), TICK_MS);
+// The same clock as the window start.
+const now = ref(performance.now());
+const ticker = setInterval(() => (now.value = performance.now()), TICK_MS);
 
 // The session's reconnect cycle (connection_session.ts) owns the window: it waits for the FC, retries, and
 // concludes. This dialog only reports what that owner decided.

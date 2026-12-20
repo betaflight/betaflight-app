@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { computed } from "vue";
 import { ConnectionState, State } from "../../src/js/connection_state";
@@ -157,6 +157,20 @@ describe("reboot / reconnect window", () => {
         rebooting.reconnectStarted();
         rebooting.notifyClosed(); // reboot owns the lifecycle — untouched
         expect(rebooting.state).toBe(State.RECONNECTING);
+    });
+
+    // A system clock that moves back must not extend the window.
+    it("ends the reboot window on time when the system clock moves back", () => {
+        vi.useFakeTimers();
+        try {
+            const c = make();
+            c.requestReboot(10000);
+            vi.setSystemTime(Date.now() - 60000);
+            vi.advanceTimersByTime(10001);
+            expect(c.rebootWindowExpired).toBe(true);
+        } finally {
+            vi.useRealTimers();
+        }
     });
 
     it("notifyClosed settles an unexpected drop mid-handshake to IDLE (not stuck)", () => {
