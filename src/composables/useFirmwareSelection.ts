@@ -107,7 +107,8 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
             deps.setBoardConfig(detail.configuration);
         }
 
-        deps.enableLoadRemoteFileButton(true);
+        // A cloud build uses the build options of this release, so Load Online waits for them.
+        deps.enableLoadRemoteFileButton(detail.cloudBuild !== true);
         deps.enableLoadFileButton(true);
         deps.showReleaseNotes(detail);
     };
@@ -188,13 +189,25 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         }
         applyTargetDetail(fetched.detail, fetched.commits);
 
+        let options: BuildOptionsResponse | null = null;
         try {
-            const options = await fetchBuildOptions(releaseStr);
-            if (stillSelected()) {
-                deps.buildOptions(options);
-            }
+            options = await fetchBuildOptions(releaseStr);
         } catch (error) {
             console.error("Failed to load build options:", error);
+        }
+        if (!stillSelected()) {
+            return;
+        }
+        // With no options, buildOptions() clears the options of the previous release.
+        deps.buildOptions(options);
+        if (fetched.detail?.cloudBuild === true) {
+            deps.enableLoadRemoteFileButton(!!options);
+            if (!options && !deps.state.localFirmwareLoaded) {
+                deps.flashingMessage(
+                    deps.$t("firmwareFlasherFailedToLoadBuildOptions"),
+                    deps.FLASH_MESSAGE_TYPES.INVALID,
+                );
+            }
         }
     };
 

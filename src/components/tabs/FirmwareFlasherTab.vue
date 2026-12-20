@@ -660,6 +660,17 @@ export default defineComponent({
 
         const buildOptions = (data: BuildOptionsResponse | null | undefined) => {
             if (!data) {
+                // Do not keep the options of the previous release.
+                state.radioProtocolOptions = [];
+                state.telemetryProtocolOptions = [];
+                state.osdProtocolOptions = [];
+                state.motorProtocolOptions = [];
+                state.optionsListOptions = [];
+                state.selectedRadioProtocol = undefined;
+                state.selectedTelemetryProtocol = undefined;
+                state.selectedOsdProtocol = undefined;
+                state.selectedMotorProtocol = undefined;
+                state.selectedOptions = [];
                 return;
             }
 

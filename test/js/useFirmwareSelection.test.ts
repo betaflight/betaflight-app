@@ -217,4 +217,61 @@ describe("useFirmwareSelection.selectFirmware", () => {
         expect(deps.loadFailed).not.toHaveBeenCalled();
         expect(deps.enableLoadRemoteFileButton).toHaveBeenLastCalledWith(true);
     });
+
+    it("enables Load Online for a cloud build only after the build options of the release load", async () => {
+        const { api, deps, selectFirmware } = setup();
+        api.loadTarget.mockResolvedValue(detail());
+        const options = deferred<unknown>();
+        api.loadOptions.mockReturnValue(options.promise);
+
+        const done = selectFirmware("4.6.0");
+        await vi.waitFor(() => expect(api.loadOptions).toHaveBeenCalled());
+        expect(deps.enableLoadRemoteFileButton).not.toHaveBeenCalledWith(true);
+
+        options.resolve({ radioProtocols: [] });
+        await done;
+
+        expect(deps.buildOptions).toHaveBeenCalledWith({ radioProtocols: [] });
+        expect(deps.enableLoadRemoteFileButton).toHaveBeenLastCalledWith(true);
+    });
+
+    it("clears the build options and keeps Load Online disabled when the options of a cloud build fail", async () => {
+        const { api, deps, selectFirmware } = setup();
+        api.loadTarget.mockResolvedValue(detail());
+        api.loadOptions.mockRejectedValue(new Error("500"));
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        await selectFirmware("4.6.0");
+
+        expect(deps.buildOptions).toHaveBeenCalledExactlyOnceWith(null);
+        expect(deps.enableLoadRemoteFileButton).not.toHaveBeenCalledWith(true);
+        expect(deps.flashingMessage).toHaveBeenLastCalledWith("firmwareFlasherFailedToLoadBuildOptions", "INVALID");
+    });
+
+    it("tells the user when the build server sends no options for a cloud build", async () => {
+        const { api, deps, selectFirmware } = setup();
+        api.loadTarget.mockResolvedValue(detail());
+        api.loadOptions.mockResolvedValue(null);
+
+        await selectFirmware("4.6.0");
+
+        expect(deps.buildOptions).toHaveBeenCalledExactlyOnceWith(null);
+        expect(deps.enableLoadRemoteFileButton).not.toHaveBeenCalledWith(true);
+        expect(deps.flashingMessage).toHaveBeenLastCalledWith("firmwareFlasherFailedToLoadBuildOptions", "INVALID");
+    });
+
+    it("enables Load Online for a release that is not a cloud build before the build options load", async () => {
+        const { api, deps, selectFirmware } = setup();
+        api.loadTarget.mockResolvedValue(detail({ cloudBuild: false }));
+        const options = deferred<unknown>();
+        api.loadOptions.mockReturnValue(options.promise);
+
+        const done = selectFirmware("4.6.0");
+        await vi.waitFor(() => expect(api.loadOptions).toHaveBeenCalled());
+        expect(deps.enableLoadRemoteFileButton).toHaveBeenLastCalledWith(true);
+
+        options.resolve(null);
+        await done;
+        expect(deps.enableLoadRemoteFileButton).toHaveBeenLastCalledWith(true);
+    });
 });

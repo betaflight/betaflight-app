@@ -4249,6 +4249,10 @@
     "firmwareFlasherFailedToLoadOnlineFirmware": {
         "message": "Failed to load remote firmware"
     },
+    "firmwareFlasherFailedToLoadBuildOptions": {
+        "message": "Failed to load the build options of this release. Select the release again to try again.",
+        "description": "Shown in the firmware flasher when the build server does not send the build options of a cloud build release"
+    },
     "firmwareFlasherCanceledBackup": {
         "message": "Backup cancelled, flashing aborted"
     },
