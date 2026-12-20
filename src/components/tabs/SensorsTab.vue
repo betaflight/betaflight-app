@@ -801,7 +801,7 @@
             <div class="content_toolbar toolbar_fixed_bottom">
                 <UButton
                     :label="$t('saveAndReboot')"
-                    :disabled="!canSave || launchingWizard"
+                    :disabled="!canSave || launchingWizard || isSavingCal"
                     :loading="isSaving"
                     @click="saveConfig"
                 />

@@ -522,6 +522,40 @@ describe("SensorsTab board alignment wizard", () => {
         expect(useFlightControllerStore().sensorAlignment.align_mag).toBe(1);
     });
 
+    it("disables Save and Reboot while the full Apply writes the offsets", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        const vm = wrapper.vm as unknown as {
+            fullCalResult: unknown;
+            sensorAlignment: { align_mag: number };
+            cal: { writeCalValues: unknown };
+            applyFullCal: () => Promise<void>;
+        };
+        vm.fullCalResult = {
+            preset: 1,
+            offsets: { x: 1, y: 2, z: 3 },
+            capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
+        };
+        vm.sensorAlignment.align_mag = 5; // an unsaved edit enables Save
+        await flushPromises();
+        let release!: () => void;
+        vm.cal.writeCalValues = vi.fn(
+            () =>
+                new Promise((resolve) => {
+                    release = () => resolve({ ok: false });
+                }),
+        );
+        const save = () => wrapper.findAllComponents(UButton).find((b) => b.props("label") === "saveAndReboot")!;
+        expect(save().props("disabled")).toBe(false);
+
+        const apply = vm.applyFullCal();
+        await flushPromises();
+        expect(save().props("disabled")).toBe(true);
+
+        release();
+        await apply;
+    });
+
     it("ignores a second click while the alignment is being read", async () => {
         const wrapper = mountTab();
         await flushPromises();
