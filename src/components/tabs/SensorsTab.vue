@@ -1951,6 +1951,17 @@ async function applyFullCal() {
     }
     isSavingCal.value = true;
     try {
+        // Write the new hard-iron offsets via the same path the offset editor uses.
+        const offsetResult = await cal.writeCalValues(r.offsets.x, r.offsets.y, r.offsets.z);
+        if (!offsetResult?.ok) {
+            gui_log(i18n.getMessage("magCalibrationSaveError"));
+            return;
+        }
+        magNeedsCalibration.value = false;
+
+        // The form can change during the offset write, so set it after the write, directly
+        // before the save: the board alignment of the solve, then the proposed alignment.
+        Object.assign(boardAlignment, solvedBoard);
         // Reflect the proposed alignment into the form. This makes it visible in the
         // alignment dropdown and persists it through the standard sensor-config save
         // (MSP_SET_SENSOR_ALIGNMENT + EEPROM), which is the proven path — not raw CLI.
@@ -1964,17 +1975,6 @@ async function applyFullCal() {
         if (geoRef) {
             magDeclination.value = roundOneDp(geoRef.declination);
         }
-
-        // Write the new hard-iron offsets via the same path the offset editor uses.
-        const offsetResult = await cal.writeCalValues(r.offsets.x, r.offsets.y, r.offsets.z);
-        if (!offsetResult?.ok) {
-            gui_log(i18n.getMessage("magCalibrationSaveError"));
-            return;
-        }
-        magNeedsCalibration.value = false;
-
-        // The form can change during the offset write. Save the board alignment of the solve.
-        Object.assign(boardAlignment, solvedBoard);
         // Persist alignment + declination to EEPROM and reboot (standard save flow).
         if (!(await saveConfig())) {
             gui_log(i18n.getMessage("magCalibrationSaveError"));

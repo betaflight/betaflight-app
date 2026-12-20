@@ -492,7 +492,7 @@ describe("SensorsTab board alignment wizard", () => {
         expect(gui_log).not.toHaveBeenCalledWith("magCalibrationFullApplied");
     });
 
-    it("saves the board alignment of the solve when the form changes during the offset write", async () => {
+    it("saves the solved alignments when the form changes during the offset write", async () => {
         data.sendSensorsConfig.mockResolvedValue(undefined);
         saveToEeprom.mockResolvedValue(undefined);
         writeFeaturePort.mockResolvedValue(undefined);
@@ -500,6 +500,7 @@ describe("SensorsTab board alignment wizard", () => {
         await flushPromises();
         const vm = wrapper.vm as unknown as {
             fullCalResult: unknown;
+            sensorAlignment: { align_mag: number };
             cal: { writeCalValues: unknown };
             applyFullCal: () => Promise<void>;
         };
@@ -510,6 +511,7 @@ describe("SensorsTab board alignment wizard", () => {
         };
         vm.cal.writeCalValues = vi.fn(async () => {
             wrapper.findAllComponents(AlignmentAngles)[0].vm.$emit("update:yaw", 180);
+            vm.sensorAlignment.align_mag = 5;
             return { ok: true };
         });
 
@@ -517,6 +519,7 @@ describe("SensorsTab board alignment wizard", () => {
 
         expect(data.sendSensorsConfig).toHaveBeenCalledOnce();
         expect(useFlightControllerStore().boardAlignment).toMatchObject({ roll: 0, pitch: 0, yaw: 90 });
+        expect(useFlightControllerStore().sensorAlignment.align_mag).toBe(1);
     });
 
     it("ignores a second click while the alignment is being read", async () => {
