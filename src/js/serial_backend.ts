@@ -79,6 +79,9 @@ const logHead = "[SERIAL-BACKEND]";
 
 let connectionTimestamp: number | null = null;
 let liveDataRefreshTimerId: ReturnType<typeof setInterval> | false = false;
+// Changes on each open and each reset. A cancelled MSP request stops the handshake, but a step
+// that waits for something else (an HTTP request) compares this value after the wait.
+let handshakeAttempt = 0;
 
 /** What the handshake asks of the session. */
 export interface SessionHooks {
@@ -237,6 +240,7 @@ export function resetApplication() {
     connectionStore.connectionValid = false;
     connectionStore.cliValid = false;
     connectionStore.cliActive = false;
+    handshakeAttempt++;
 }
 
 // The delay lets the Vue app mount before the copy to the global CONNECTION object.
@@ -282,6 +286,7 @@ function read_serial_adapter(event: Event) {
 /** @param openInfo - the detail of the "connect" event: false when the open failed */
 export function onOpen(openInfo: unknown, hooksOfSession: SessionHooks) {
     session = hooksOfSession;
+    handshakeAttempt++;
     const connectionStore = useConnectionStore();
     const fcStore = useFlightControllerStore();
     if (openInfo) {
@@ -505,13 +510,19 @@ async function processBuildConfiguration() {
             semver.lt(fcStore.config.apiVersion, API_VERSION_1_46)
         ) {
             const buildApi = new BuildApi();
+            const attempt = handshakeAttempt;
+            let options;
             try {
-                const options = await buildApi.requestBuildOptions(fcStore.config.buildKey);
-                if (options) {
-                    fcStore.config.buildOptions = options?.request?.options ?? [];
-                }
+                options = await buildApi.requestBuildOptions(fcStore.config.buildKey);
             } catch (error) {
                 console.error("Failed to request build options: ", error);
+            }
+            // The link closed or opened again during the request: this handshake is stale.
+            if (attempt !== handshakeAttempt) {
+                return;
+            }
+            if (options) {
+                fcStore.config.buildOptions = options?.request?.options ?? [];
             }
         }
     }

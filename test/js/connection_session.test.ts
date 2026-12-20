@@ -2242,4 +2242,43 @@ describe("connection_session aborted handshake", () => {
         expect(useConnectionStore().connectionValid).toBe(false);
         expect(selectDefaultTabWhenConnected).not.toHaveBeenCalled();
     });
+
+    // The stall drop closes the link during the fetch, and the next retry opens a new link.
+    it("stops the stale handshake when a new link opens during the build options fetch", async () => {
+        let resolveOptions: (value: unknown) => void = () => {};
+        vi.mocked(BuildApi).mockImplementation(function () {
+            return { requestBuildOptions: () => new Promise((resolve) => (resolveOptions = resolve)) };
+        } as unknown as () => BuildApi);
+        vi.mocked(ispConnected).mockReturnValue(true);
+        vi.mocked(MSP.promise).mockImplementation(() =>
+            serial.connected
+                ? Promise.resolve(undefined)
+                : Promise.reject(new MspCancelledError("closed", undefined, "disconnected")),
+        );
+
+        serial.connected = true;
+        establishConnection();
+        getConnectionState().setPhase(State.HANDSHAKING);
+        const fcStore = useFlightControllerStore();
+        fcStore.config.deviceIdentifier = "0123";
+        fcStore.config.buildKey = "0123456789abcdef0123456789abcdef";
+        replyHandshakeToBoardInfo("1.45.0");
+        await vi.advanceTimersByTimeAsync(0);
+
+        serialHandlers.disconnect({ detail: true });
+        expect(getConnectionState().linkOpen).toBe(false);
+        serial.connect.mockClear();
+        establishConnection();
+        expect(getConnectionState().linkOpen).toBe(true);
+        const requests = vi.mocked(MSP.promise).mock.calls.length;
+        mspHelperInstance.disableArming.mockClear();
+
+        resolveOptions({ request: { options: ["USE_GPS"] } });
+        await vi.advanceTimersByTimeAsync(0);
+
+        // The old chain writes nothing and sends nothing on the new link.
+        expect(fcStore.config.buildOptions).not.toContain("USE_GPS");
+        expect(MSP.promise).toHaveBeenCalledTimes(requests);
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+    });
 });
