@@ -142,9 +142,7 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         const result = await run();
 
         expect(order).toEqual(["prepare", command, "schedule"]);
-        if (result) {
-            expect(result.ok).toBe(true);
-        }
+        expect(result.ok).toBe(true);
         expect(errSpy).not.toHaveBeenCalled();
         errSpy.mockRestore();
     });
@@ -192,6 +190,35 @@ describe("useMspCliSession reconnect after a CLI reboot", () => {
         expect(result.ok).toBe(false);
         expect(rebootCycle.cancel).toHaveBeenCalledTimes(1);
         expect(rebootCycle.schedule).not.toHaveBeenCalled();
+    });
+
+    // The transport sent no byte of the exit: the FC does not reboot, and the session stays.
+    it("reports an exit that was not sent, and closes the reboot window with no reconnect", async () => {
+        const errSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error('Not sent: "exit"'), { notSent: true }));
+        });
+
+        const result = await exitAndReconnect();
+
+        expect(result.ok).toBe(false);
+        expect(rebootCycle.cancel).toHaveBeenCalledTimes(1);
+        expect(rebootCycle.schedule).not.toHaveBeenCalled();
+        expect(gui_log).toHaveBeenCalledWith("cliExitNotSent");
+        errSpy.mockRestore();
+    });
+
+    it("starts the reconnect after a sent exit that closes the port", async () => {
+        vi.mocked(MSP.send_cli_command).mockImplementation((_cmd, cb) => {
+            cb?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
+        });
+
+        const result = await exitAndReconnect();
+
+        expect(result).toEqual({ ok: true, error: null });
+        expect(rebootCycle.cancel).not.toHaveBeenCalled();
+        expect(rebootCycle.schedule).toHaveBeenCalledTimes(1);
+        expect(gui_log).not.toHaveBeenCalledWith("cliExitNotSent");
     });
 
     // A sent save with no reply can reboot the FC: the reconnect starts.

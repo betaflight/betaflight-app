@@ -212,41 +212,58 @@ export function findCliSettingAllowedValues(lines: string[] | null | undefined):
     return null;
 }
 
-/** A CLI `save` reboots the FC. The reconnect cycle of the session reconnects. */
-export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
-    let saveError: unknown = null;
+interface RebootCommandResult {
+    response: string[];
+    error: unknown;
+    reboot: ReturnType<typeof prepareRebootReconnect>;
+}
+
+/**
+ * Sends a command that reboots the FC, with the reboot window open. A port close is a success.
+ * When the transport sent no byte, the FC does not reboot: the reboot cycle is cancelled.
+ */
+async function sendRebootCommand(command: string, options?: SendOptions): Promise<RebootCommandResult> {
+    let error: unknown = null;
     let response: string[] = [];
-    // A user disconnect during the save ends this reboot cycle, and the reconnect does not start.
+    // A user disconnect during the command ends this reboot cycle, and the reconnect does not start.
     const reboot = prepareRebootReconnect();
     try {
-        response = await send("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
-    } catch (error) {
-        if (isConnectionClosedError(error)) {
-            // Save accepted; the FC is rebooting (the port closed before it could reply).
-            console.debug("Save reboot: connection closed before response (expected).");
+        response = await send(command, options);
+    } catch (sendError) {
+        if (isConnectionClosedError(sendError)) {
+            // The FC got the command and is rebooting (the port closed before it could reply).
+            console.debug(`${command} reboot: connection closed before response (expected).`);
         } else {
-            saveError = error;
-            console.error("The save failed:", error);
+            error = sendError;
+            console.error(`The ${command} failed:`, sendError);
         }
     }
 
-    // The FC did not get the save, so it does not reboot. A save with no reply can reboot it.
-    if (isNotSentError(saveError)) {
+    // The FC did not get the command, so it does not reboot. A command with no reply can reboot it.
+    if (isNotSentError(error)) {
         reboot.cancel();
-        return { ok: false, error: saveError };
+    }
+    return { response, error, reboot };
+}
+
+/** A CLI `save` reboots the FC. The reconnect cycle of the session reconnects. */
+export async function saveAndReconnect(): Promise<SaveAndReconnectResult> {
+    const { response, error, reboot } = await sendRebootCommand("save", { timeoutMs: SAVE_COMMAND_TIMEOUT_MS });
+    if (isNotSentError(error)) {
+        return { ok: false, error };
     }
 
     // A refused save (for example a CLI batch with errors) does not write the EEPROM or reboot.
     const refusal = findCliError(response);
     if (refusal) {
         reboot.cancel();
-        const error = new Error(refusal);
-        console.error("The FC refused the save:", error);
-        return { ok: false, error };
+        const refusalError = new Error(refusal);
+        console.error("The FC refused the save:", refusalError);
+        return { ok: false, error: refusalError };
     }
 
     reboot.schedule();
-    return { ok: saveError === null, error: saveError };
+    return { ok: error === null, error };
 }
 
 /** saveAndReconnect() for a tab that does not handle the failure itself: it shows the failure in the log. */
@@ -258,18 +275,15 @@ export async function saveAndLogFailure(): Promise<void> {
 }
 
 /** Leaves the CLI with no save. The FC drops the changes and reboots. */
-export async function exitAndReconnect(): Promise<void> {
-    const reboot = prepareRebootReconnect();
-    try {
-        await send("exit");
-    } catch (error) {
-        // `exit` reboots the FC; the port closing before it replies is expected, not a failure.
-        if (!isConnectionClosedError(error)) {
-            console.error("Failed to send exit:", error);
-        }
-    } finally {
+export async function exitAndReconnect(): Promise<SaveAndReconnectResult> {
+    const { error, reboot } = await sendRebootCommand("exit");
+    if (isNotSentError(error)) {
+        // The FC did not get the exit, so it stays in CLI mode.
+        gui_log(i18n.getMessage("cliExitNotSent"));
+    } else {
         reboot.schedule();
     }
+    return { ok: error === null, error };
 }
 
 export function useMspCliSession(): MspCliSession {

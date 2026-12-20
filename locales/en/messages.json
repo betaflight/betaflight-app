@@ -2033,6 +2033,9 @@
     "configurationSaveFailed": {
         "message": "Failed to save configuration"
     },
+    "cliExitNotSent": {
+        "message": "The flight controller did not get the exit command. It stays in CLI mode."
+    },
     "configurationEepromSaved": {
         "message": "$t(eeprom_saved_ok.message)",
         "description": "Don't translate!!!"

@@ -332,7 +332,9 @@ const MSP = {
         this._process_cli_queue();
     },
     _process_cli_queue() {
-        if (this.cli_in_flight || this.cli_queue.length === 0) {
+        // During a drain, read() drops every byte, so the reply of a command sent now is lost.
+        // _end_cli_drain() starts the queue again.
+        if (this.cli_in_flight || this.cli_discarding || this.cli_queue.length === 0) {
             return;
         }
 
@@ -379,22 +381,23 @@ const MSP = {
             this.cli_timer = null;
         }
 
-        try {
-            entry.callback?.(lines, error);
-        } catch (callbackError) {
-            console.error("CLI callback threw:", callbackError);
-        }
-
-        if (error) {
-            // Drain any in-flight or soon-to-arrive response before sending the
-            // next command; the decoder will end drain on ETX, otherwise the
-            // grace timer forces progress.
+        // A failed command can still get a late reply. Drain it before the next command is sent:
+        // the decoder ends the drain on ETX, else the grace timer ends it. Start the drain before
+        // the callback, so a command that the callback queues waits for the drain to end.
+        // A command that was not sent gets no reply, so it needs no drain.
+        const notSent = (error as { notSent?: boolean } | null)?.notSent === true;
+        if (error && !notSent) {
             this.cli_discarding = true;
             if (this.cli_drain_timer) {
                 clearTimeout(this.cli_drain_timer);
             }
             this.cli_drain_timer = setTimeout(() => this._end_cli_drain(), this.cli_drain_grace_ms);
-            return;
+        }
+
+        try {
+            entry.callback?.(lines, error);
+        } catch (callbackError) {
+            console.error("CLI callback threw:", callbackError);
         }
 
         this._process_cli_queue();

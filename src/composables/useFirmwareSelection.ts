@@ -131,14 +131,8 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         return deps.buildApi.loadOptions(releaseStr);
     };
 
-    // Each selectFirmware call gets the next number. Only the latest call writes its results.
-    let latestRequestId = 0;
-
-    const selectFirmware = async (release: string | FirmwareVersionOption | undefined) => {
-        const requestId = ++latestRequestId;
-        // Extract release string from object if needed
-        const releaseStr = typeof release === "string" ? release : release?.release;
-
+    /** Clears the state of the previous selection before the fetches. */
+    const resetSelectionState = () => {
         if (!deps.state.localFirmwareLoaded) {
             deps.enableFlashButton(false);
             deps.clearLoadedFirmwareInfo();
@@ -149,7 +143,6 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
             }
         }
 
-        const target = deps.selection.selectedBoard;
         // Clear the old target detail and board config before the fetches. Else a failed fetch
         // lets Load Online build, or flash with the config of, the previous selection.
         deps.state.targetDetail = null;
@@ -159,7 +152,19 @@ export function useFirmwareSelection(deps: FirmwareSelectionDeps) {
         // A commit belongs to the release it was picked for.
         deps.state.selectedCommit = undefined;
         deps.state.commitOptions = [];
+    };
 
+    // Each selectFirmware call gets the next number. Only the latest call writes its results.
+    let latestRequestId = 0;
+
+    const selectFirmware = async (release: string | FirmwareVersionOption | undefined) => {
+        const requestId = ++latestRequestId;
+        // Extract release string from object if needed
+        const releaseStr = typeof release === "string" ? release : release?.release;
+
+        resetSelectionState();
+
+        const target = deps.selection.selectedBoard;
         if (!target || !releaseStr) {
             applyTargetDetail(null);
             return;

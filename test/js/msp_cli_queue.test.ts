@@ -206,4 +206,60 @@ describe("MSP CLI queue", () => {
         expect(results).toHaveLength(1);
         expect(MSP.cli_in_flight?.command).toBe("get");
     });
+    it("holds a command queued during a drain until the drain ends, then gives it its reply", () => {
+        const results: { cmd: string; lines?: string[]; error?: Error | null }[] = [];
+        MSP.send_cli_command("slow", (_lines, error) => results.push({ cmd: "slow", error }), { timeoutMs: 100 });
+        vi.advanceTimersByTime(150);
+        expect(MSP.cli_discarding).toBe(true);
+
+        MSP.send_cli_command("get", (lines, error) => results.push({ cmd: "get", lines, error }));
+        expect(serialSendSpy).toHaveBeenCalledTimes(1);
+
+        MSP.read(toReadInfo(responseBytes("late-slow")));
+        expect(MSP.cli_discarding).toBe(false);
+        expect(serialSendSpy).toHaveBeenCalledTimes(2);
+
+        MSP.read(toReadInfo(responseBytes("get-response")));
+        expect(results[1]).toEqual({ cmd: "get", lines: ["get-response", ""], error: null });
+        expect(MSP.cli_in_flight).toBeNull();
+    });
+
+    it("holds a command that the callback of a failed command queues until the drain ends", () => {
+        const results: { cmd: string; lines?: string[]; error?: Error | null }[] = [];
+        MSP.send_cli_command(
+            "slow",
+            (_lines, error) => {
+                results.push({ cmd: "slow", error });
+                MSP.send_cli_command("retry", (lines, retryError) =>
+                    results.push({ cmd: "retry", lines, error: retryError }),
+                );
+            },
+            { timeoutMs: 100 },
+        );
+
+        vi.advanceTimersByTime(150);
+        expect(MSP.cli_discarding).toBe(true);
+        expect(serialSendSpy).toHaveBeenCalledTimes(1);
+
+        MSP.read(toReadInfo(responseBytes("late-slow")));
+        expect(serialSendSpy).toHaveBeenCalledTimes(2);
+
+        MSP.read(toReadInfo(responseBytes("retry-response")));
+        expect(results[1]).toEqual({ cmd: "retry", lines: ["retry-response", ""], error: null });
+    });
+
+    it("starts no drain after a command that was not sent, and sends the next command at once", async () => {
+        const results: { cmd: string; error?: Error | null }[] = [];
+        serialSendSpy.mockImplementationOnce(async () => ({ bytesSent: 0 }));
+
+        MSP.send_cli_command("save", (_lines, error) => results.push({ cmd: "save", error }), { timeoutMs: 5000 });
+        MSP.send_cli_command("get", (_lines, error) => results.push({ cmd: "get", error }), { timeoutMs: 5000 });
+        await vi.advanceTimersByTimeAsync(0);
+
+        expect(results).toHaveLength(1);
+        expect(results[0].error).toHaveProperty("notSent", true);
+        expect(MSP.cli_discarding).toBe(false);
+        expect(serialSendSpy).toHaveBeenCalledTimes(2);
+        expect(MSP.cli_in_flight?.command).toBe("get");
+    });
 });

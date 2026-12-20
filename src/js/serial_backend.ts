@@ -502,32 +502,46 @@ async function processBuildConfiguration() {
         }
         gui_log(i18n.getMessage("buildKey", fcStore.config.buildKey));
 
-        // firmware 1_45 or higher is required to support cloud build options
-        // firmware 1_46 or higher retrieves build options from the flight controller
-        if (
-            fcStore.config.buildKey.length === 32 &&
-            ispConnected() &&
-            semver.lt(fcStore.config.apiVersion, API_VERSION_1_46)
-        ) {
-            const buildApi = new BuildApi();
-            const attempt = handshakeAttempt;
-            let options;
-            try {
-                options = await buildApi.requestBuildOptions(fcStore.config.buildKey);
-            } catch (error) {
-                console.error("Failed to request build options: ", error);
-            }
-            // The link closed or opened again during the request: this handshake is stale.
-            if (attempt !== handshakeAttempt) {
-                return;
-            }
-            if (options) {
-                fcStore.config.buildOptions = options?.request?.options ?? [];
-            }
+        if (!(await requestCloudBuildOptions())) {
+            return;
         }
     }
 
     await processCraftName();
+}
+
+/**
+ * Gets the build options of the firmware from the cloud build server.
+ * @returns false when the handshake is stale
+ */
+async function requestCloudBuildOptions(): Promise<boolean> {
+    const fcStore = useFlightControllerStore();
+    // firmware 1_45 or higher is required to support cloud build options
+    // firmware 1_46 or higher retrieves build options from the flight controller
+    if (
+        fcStore.config.buildKey.length !== 32 ||
+        !ispConnected() ||
+        !semver.lt(fcStore.config.apiVersion, API_VERSION_1_46)
+    ) {
+        return true;
+    }
+
+    const buildApi = new BuildApi();
+    const attempt = handshakeAttempt;
+    let options;
+    try {
+        options = await buildApi.requestBuildOptions(fcStore.config.buildKey);
+    } catch (error) {
+        console.error("Failed to request build options: ", error);
+    }
+    // The link closed or opened again during the request: this handshake is stale.
+    if (attempt !== handshakeAttempt) {
+        return false;
+    }
+    if (options) {
+        fcStore.config.buildOptions = options?.request?.options ?? [];
+    }
+    return true;
 }
 
 async function processUid() {
