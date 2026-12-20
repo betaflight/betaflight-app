@@ -1973,6 +1973,8 @@ async function applyFullCal() {
         }
         magNeedsCalibration.value = false;
 
+        // The form can change during the offset write. Save the board alignment of the solve.
+        Object.assign(boardAlignment, solvedBoard);
         // Persist alignment + declination to EEPROM and reboot (standard save flow).
         if (!(await saveConfig())) {
             gui_log(i18n.getMessage("magCalibrationSaveError"));

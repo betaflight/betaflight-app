@@ -492,6 +492,33 @@ describe("SensorsTab board alignment wizard", () => {
         expect(gui_log).not.toHaveBeenCalledWith("magCalibrationFullApplied");
     });
 
+    it("saves the board alignment of the solve when the form changes during the offset write", async () => {
+        data.sendSensorsConfig.mockResolvedValue(undefined);
+        saveToEeprom.mockResolvedValue(undefined);
+        writeFeaturePort.mockResolvedValue(undefined);
+        const wrapper = mountTab();
+        await flushPromises();
+        const vm = wrapper.vm as unknown as {
+            fullCalResult: unknown;
+            cal: { writeCalValues: unknown };
+            applyFullCal: () => Promise<void>;
+        };
+        vm.fullCalResult = {
+            preset: 1,
+            offsets: { x: 1, y: 2, z: 3 },
+            capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
+        };
+        vm.cal.writeCalValues = vi.fn(async () => {
+            wrapper.findAllComponents(AlignmentAngles)[0].vm.$emit("update:yaw", 180);
+            return { ok: true };
+        });
+
+        await vm.applyFullCal();
+
+        expect(data.sendSensorsConfig).toHaveBeenCalledOnce();
+        expect(useFlightControllerStore().boardAlignment).toMatchObject({ roll: 0, pitch: 0, yaw: 90 });
+    });
+
     it("ignores a second click while the alignment is being read", async () => {
         const wrapper = mountTab();
         await flushPromises();
