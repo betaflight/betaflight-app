@@ -4,14 +4,12 @@
             <div class="tab_title">{{ $t("tabSensorConfig") }}</div>
             <WikiButton docUrl="sensors" />
 
-            <SensorSetupSteps :steps="setupSteps" @select="scrollToSetupStep" />
-
             <!-- Top: Left config columns + Right 3D preview -->
             <div class="sensor-top">
                 <!-- Left column -->
                 <div class="sensor-left">
                     <!-- SENSOR HARDWARE -->
-                    <UiBox ref="hardwareBox" :title="$t('sensorConfigHardware')" type="neutral" collapsible>
+                    <UiBox :title="$t('sensorConfigHardware')" type="neutral" collapsible>
                         <!-- Active Gyro / IMU (API 1.47+) -->
                         <template v-if="showMultiGyro">
                             <SettingRow
@@ -155,7 +153,6 @@
                             />
                         </SettingRow>
                         <!-- Board Alignment -->
-                        <div ref="boardAlignmentSection"></div>
                         <SettingRow :label="$t('configurationBoardAlignment')" fullWidth>
                             <HelpIcon :text="$t('configurationBoardAlignmentHelp')" />
                         </SettingRow>
@@ -218,25 +215,7 @@
                     </UiBox>
 
                     <!-- ACCELEROMETER -->
-                    <UiBox
-                        v-if="hasAccSensor"
-                        ref="accBox"
-                        v-model:open="accBoxOpen"
-                        :title="$t('sensorConfigAccelerometer')"
-                        type="neutral"
-                        collapsible
-                    >
-                        <p v-if="accCalibrationLock" class="calibration-blocked-note">
-                            <UIcon name="i-lucide-lock" class="size-4 shrink-0" />
-                            <span>{{ $t(accCalibrationLock) }}</span>
-                        </p>
-                        <div
-                            v-else-if="stepStatus('acc') === 'stale'"
-                            class="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-[var(--warning-500)]/15 text-[var(--warning-700)] mb-2"
-                        >
-                            <UIcon name="i-lucide-refresh-cw" class="size-4 shrink-0" />
-                            <span>{{ $t("sensorSetupRecalibrateAfterBoardAlignment") }}</span>
-                        </div>
+                    <UiBox v-if="hasAccSensor" :title="$t('sensorConfigAccelerometer')" type="neutral" collapsible>
                         <div
                             v-if="accNeedsCalibration"
                             class="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-[var(--warning-500)]/15 text-[var(--warning-700)] mb-2"
@@ -249,7 +228,7 @@
                             :label="
                                 calibratingAccel ? $t('initialSetupButtonCalibratingText') : $t('sensorConfigCalibrate')
                             "
-                            :disabled="calibratingAccel || !!accCalibrationLock"
+                            :disabled="calibratingAccel"
                             :loading="calibratingAccel"
                             size="xs"
                             class="w-fit"
@@ -324,25 +303,11 @@
             <!-- MAGNETOMETER (all mag items in one box) -->
             <UiBox
                 v-if="showMagSection"
-                ref="magBox"
-                v-model:open="magBoxOpen"
                 :title="$t('sensorConfigMagnetometer')"
                 type="neutral"
                 collapsible
                 class="mt-4"
             >
-                <p v-if="magCalibrationLock" class="calibration-blocked-note">
-                    <UIcon name="i-lucide-lock" class="size-4 shrink-0" />
-                    <span>{{ $t(magCalibrationLock) }}</span>
-                </p>
-                <div
-                    v-else-if="stepStatus('mag') === 'stale'"
-                    class="flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-[var(--warning-500)]/15 text-[var(--warning-700)]"
-                >
-                    <UIcon name="i-lucide-refresh-cw" class="size-4 shrink-0" />
-                    <span>{{ $t("sensorSetupRecalibrateAfterBoardAlignment") }}</span>
-                </div>
-
                 <!-- Alignment -->
                 <SettingRow v-if="showMagAlign" :label="$t('configurationMagAlignment')" fullWidth>
                     <USelect
@@ -480,12 +445,7 @@
                                     @click="startCheckMode()"
                                 />
                                 <UFieldGroup size="xs" orientation="horizontal" class="flex!">
-                                    <UButton
-                                        size="xs"
-                                        :label="$t('magCalibrationFull')"
-                                        :disabled="!!magCalibrationLock"
-                                        @click="startFullCal()"
-                                    >
+                                    <UButton size="xs" :label="$t('magCalibrationFull')" @click="startFullCal()">
                                         <template #trailing>
                                             <HelpIcon :text="$t('magCalibrationFullDesc')" />
                                         </template>
@@ -497,7 +457,6 @@
                                     >
                                         <UButton
                                             size="xs"
-                                            :disabled="!!magCalibrationLock"
                                             :icon="open ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
                                             :aria-label="$t('magCalibrationModeOptions')"
                                             :title="$t('magCalibrationModeOptions')"
@@ -782,7 +741,6 @@
                         size="xs"
                         class="w-fit"
                         :label="legacyCalButtonLabel"
-                        :disabled="!!magCalibrationLock"
                         :loading="calIsCalibrating || cal.starting"
                         @click="startLegacyFirmwareCal()"
                     >
@@ -930,8 +888,6 @@ import { isMspCliSupported, send as cliSend, findCliSettingValue } from "../../c
 import { degToRad } from "../../js/utils/common";
 import { useDialog } from "@/composables/useDialog";
 import { boardMatrixOf, parseAccCalibration } from "../../js/utils/boardAlignment";
-import { boardAlignmentUnsaved, sensorSetupSteps, type SensorSetupStepId } from "../../js/utils/sensorSetupSteps";
-import { useSensorCalibrationStore, fcCalibrationKey, type CalibratedSensor } from "@/stores/sensorCalibration";
 import {
     characterizeTumble,
     currentMatrixOf,
@@ -954,7 +910,6 @@ import WikiButton from "../elements/WikiButton.vue";
 import MagSphereView from "../dialogs/mag-calibration/MagSphereView.vue";
 import MagCalOffsetEditor from "../dialogs/mag-calibration/MagCalOffsetEditor.vue";
 import LiveSensorPanel from "./sensors/LiveSensorPanel.vue";
-import SensorSetupSteps from "./sensors/SensorSetupSteps.vue";
 import { registerTabSave } from "@/js/unsaved_changes";
 import { tabSwitchCleanup } from "@/js/tab_adapters";
 
@@ -1156,34 +1111,6 @@ const boardAlignment = reactive({
     pitch: 0,
     yaw: 0,
 });
-
-// What the FC applies: set on load, as only a save and reboot change it. Not fcStore.boardAlignment,
-// which saveConfig() overwrites with the form before persisting and keeps on failure. The FC
-// reports a sent but unapplied alignment, so a later re-read must not update this.
-const savedBoardAlignment = reactive({
-    roll: 0,
-    pitch: 0,
-    yaw: 0,
-});
-
-function setSavedBoardAlignment({ roll, pitch, yaw }: { roll: number; pitch: number; yaw: number }) {
-    savedBoardAlignment.roll = roll;
-    savedBoardAlignment.pitch = pitch;
-    savedBoardAlignment.yaw = yaw;
-}
-
-// The FC computes accel and mag calibration in the frame of the board alignment it applies, so a
-// calibration run while the form holds another alignment is wrong once that alignment is saved.
-const boardAlignmentPending = computed(() =>
-    boardAlignmentUnsaved({ savedBoardAlignment, formBoardAlignment: boardAlignment }),
-);
-
-const sensorCalibration = useSensorCalibrationStore();
-const fcKey = computed(() => fcCalibrationKey(fcStore.config.uid));
-
-function markCalibrated(sensor: CalibratedSensor, alignment: { roll: number; pitch: number; yaw: number }) {
-    sensorCalibration.markCalibrated(fcKey.value, sensor, alignment);
-}
 
 const dialog = useDialog();
 
@@ -1800,9 +1727,6 @@ const legacyCalButtonLabel = computed(() => {
 });
 
 async function startLegacyFirmwareCal() {
-    if (magCalibrationLock.value) {
-        return;
-    }
     lastCalStarter = startLegacyFirmwareCal;
     calGeoRef.value = getGeoReference();
     await cal.startCalibration("quick");
@@ -1849,7 +1773,7 @@ async function startCheckMode() {
 }
 
 async function startFullCal() {
-    if (!calGuidedAvailable.value || magCalibrationLock.value) {
+    if (!calGuidedAvailable.value) {
         return;
     }
     lastCalStarter = startFullCal;
@@ -1895,8 +1819,11 @@ async function acceptFullCal(manualGeoRef: GeoReference | null = null) {
                       yaw: fcStore.sensorAlignment.mag_align_yaw || 0,
                   }
                 : null;
-        // The alignment the FC applies: a failed save leaves its attempt in fcStore.boardAlignment.
-        const boardAtCapture = { ...savedBoardAlignment };
+        const boardAtCapture = {
+            roll: fcStore.boardAlignment.roll,
+            pitch: fcStore.boardAlignment.pitch,
+            yaw: fcStore.boardAlignment.yaw,
+        };
         const R_cur = currentMatrixOf(align_mag, customAngles);
         if (!R_cur) {
             // Unreachable: customAngles is set whenever align_mag is CUSTOM, the one case that yields null.
@@ -1942,7 +1869,6 @@ async function saveCalValues({ x, y, z }: Vec3) {
         if (result?.ok) {
             gui_log(i18n.getMessage("magCalibrationSaveSuccess"));
             magNeedsCalibration.value = x === 0 && y === 0 && z === 0;
-            markCalibrated("mag", savedBoardAlignment);
         } else {
             gui_log(i18n.getMessage("magCalibrationSaveError"));
         }
@@ -2046,8 +1972,6 @@ async function applyFullCal() {
             return;
         }
         magNeedsCalibration.value = false;
-        // The offsets were solved for the captured alignment, which the save below persists.
-        markCalibrated("mag", solvedBoard);
 
         // Persist alignment + declination to EEPROM and reboot (standard save flow).
         if (!(await saveConfig())) {
@@ -2156,7 +2080,6 @@ watch(
         if (done && cal.mode === "quick") {
             cal.completeCalibration();
             magNeedsCalibration.value = false;
-            markCalibrated("mag", savedBoardAlignment);
             gui_log(i18n.getMessage("initialSetupMagCalibEnded"));
             playCalCompletionBeep();
         }
@@ -2177,78 +2100,9 @@ const accNeedsCalibration = computed(() => {
 const calibratingAccel = ref(false);
 const { addTimeout } = useTimeout();
 
-// --- Setup steps (board alignment -> accelerometer -> magnetometer) ---
-
-const setupSteps = computed(() =>
-    sensorSetupSteps({
-        savedBoardAlignment,
-        formBoardAlignment: boardAlignment,
-        hasAcc: hasAccSensor.value,
-        accNeedsCalibration: accNeedsCalibration.value,
-        accCalibratedUnder: sensorCalibration.calibratedUnder(fcKey.value, "acc"),
-        hasMag: showMagSection.value,
-        magNeedsCalibration: magNeedsCalibration.value,
-        magCalibratedUnder: sensorCalibration.calibratedUnder(fcKey.value, "mag"),
-    }),
-);
-
-function stepStatus(id: SensorSetupStepId) {
-    return setupSteps.value.find((step) => step.id === id)?.status;
-}
-
-// Calibrating waits for the step before: the accelerometer for a saved board alignment, the
-// magnetometer for the accelerometer (its tilt solve uses the attitude), or for the board alignment
-// on a board without one. Each value is the note explaining why, or null when calibrating is allowed.
-function lockReason(previous: SensorSetupStepId): string | null {
-    if (boardAlignmentPending.value) {
-        return "sensorSetupSaveBoardAlignmentFirst";
-    }
-    if (stepStatus(previous) !== "done") {
-        return "sensorSetupCalibrateAccFirst";
-    }
-    return null;
-}
-const accCalibrationLock = computed(() => lockReason("board"));
-const magCalibrationLock = computed(() => lockReason(hasAccSensor.value ? "acc" : "board"));
-
-// A section waiting for an earlier step opens collapsed and opens once that step is done. Not
-// collapsed again later: editing the board alignment would fold a box away while it is in use.
-const accBoxOpen = ref(true);
-const magBoxOpen = ref(true);
-function collapseWaitingSections() {
-    accBoxOpen.value = !accCalibrationLock.value;
-    magBoxOpen.value = !magCalibrationLock.value;
-}
-watch(accCalibrationLock, (lock, wasLocked) => {
-    if (!lock && wasLocked) {
-        accBoxOpen.value = true;
-    }
-});
-watch(magCalibrationLock, (lock, wasLocked) => {
-    if (!lock && wasLocked) {
-        magBoxOpen.value = true;
-    }
-});
-
-type BoxRef = { $el: HTMLElement } | null;
-const boardAlignmentSection = ref<HTMLElement | null>(null);
-const hardwareBox = ref<BoxRef>(null);
-const accBox = ref<BoxRef>(null);
-const magBox = ref<BoxRef>(null);
-
-function scrollToSetupStep(id: SensorSetupStepId) {
-    // The board alignment rows sit inside the hardware box; when it is collapsed they have no
-    // layout box (offsetParent is null), so scroll to the box instead.
-    const anchor = boardAlignmentSection.value;
-    const board = anchor?.offsetParent ? anchor : hardwareBox.value?.$el;
-    const target = { board, acc: accBox.value?.$el, mag: magBox.value?.$el }[id];
-    target?.scrollIntoView({ behavior: "smooth", block: "center" });
-}
-
 // React to the firmware clearing the flag after calibration completes
 watch(accNeedsCalibration, (needsCal, wasNeeded) => {
     if (wasNeeded && !needsCal && calibratingAccel.value) {
-        markCalibrated("acc", savedBoardAlignment);
         resumeInterval("sensors_attitude");
         gui_log(i18n.getMessage("initialSetupAccelCalibEnded"));
         calibratingAccel.value = false;
@@ -2256,7 +2110,7 @@ watch(accNeedsCalibration, (needsCal, wasNeeded) => {
 });
 
 function onCalibrateAccel() {
-    if (calibratingAccel.value || accCalibrationLock.value) {
+    if (calibratingAccel.value) {
         return;
     }
     calibratingAccel.value = true;
@@ -2284,7 +2138,6 @@ function onCalibrateAccel() {
             // firmware that does not report configurationProblems.
             loadBoardInfo(function () {
                 if (calibratingAccel.value) {
-                    markCalibrated("acc", savedBoardAlignment);
                     gui_log(i18n.getMessage("initialSetupAccelCalibEnded"));
                     calibratingAccel.value = false;
                 }
@@ -2483,8 +2336,6 @@ function hydrateSensorConfig() {
     boardAlignment.roll = fcStore.boardAlignment.roll;
     boardAlignment.pitch = fcStore.boardAlignment.pitch;
     boardAlignment.yaw = fcStore.boardAlignment.yaw;
-    setSavedBoardAlignment(fcStore.boardAlignment);
-    sensorCalibration.seed(fcKey.value, savedBoardAlignment);
 
     accelTrims.pitch = fcStore.config.accelerometerTrims[0];
     accelTrims.roll = fcStore.config.accelerometerTrims[1];
@@ -2626,7 +2477,6 @@ const loadConfig = async () => {
             // Enable the wizard only after alignment (and the rest) is hydrated into local state.
             mixerMotorConfigReady.value = true;
 
-            collapseWaitingSections();
             markClean();
 
             suggestGeoDeclination();
@@ -2926,17 +2776,6 @@ onMounted(() => {
 
     .status-ok {
         color: var(--success-500);
-    }
-    .calibration-blocked-note {
-        display: flex;
-        align-items: center;
-        gap: 0.5rem;
-        margin: 0 0 0.5rem;
-        padding: 0.375rem 0.5rem;
-        border-radius: 0.25rem;
-        font-size: 0.75rem;
-        background: var(--surface-100);
-        color: var(--surface-700);
     }
     .status-warn {
         color: var(--warning-500);

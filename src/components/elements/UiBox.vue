@@ -88,20 +88,11 @@ const props = defineProps({
         type: Boolean,
         default: true,
     },
-    /** Controlled open state (v-model:open). Unset: the box keeps its own, starting at defaultOpen. */
-    open: {
-        type: Boolean,
-        default: undefined,
-    },
 });
 
-const emit = defineEmits<{ "update:open": [open: boolean] }>();
-
-const localOpen = ref(props.defaultOpen);
-const isOpen = computed(() => props.open ?? localOpen.value);
+const isOpen = ref(props.defaultOpen);
 function toggle() {
-    localOpen.value = !isOpen.value;
-    emit("update:open", localOpen.value);
+    isOpen.value = !isOpen.value;
 }
 
 const collapsed = computed(() => props.collapsible && !isOpen.value);

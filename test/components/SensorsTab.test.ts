@@ -5,8 +5,6 @@ import { ref } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import SensorsTab from "../../src/components/tabs/SensorsTab.vue";
 import AlignmentAngles from "../../src/components/elements/AlignmentAngles.vue";
-import SensorSetupSteps from "../../src/components/tabs/sensors/SensorSetupSteps.vue";
-import UiBox from "../../src/components/elements/UiBox.vue";
 import * as timers from "../../src/js/timers";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { ipCoordinates } from "../../src/js/utils/ipGeolocation";
@@ -15,6 +13,7 @@ import MSPCodes from "../../src/js/msp/MSPCodes";
 import { gui_log } from "../../src/js/gui_log";
 import { isMspCliSupported, send as cliSend } from "../../src/composables/useMspCliSession";
 import { characterizeTumble } from "../../src/js/utils/magCharacterizationCompute";
+import { boardMatrixOf } from "../../src/js/utils/boardAlignment";
 
 const data = vi.hoisted(() => ({
     loadSensorsConfig: vi.fn(),
@@ -135,61 +134,6 @@ function registered(spy: (...args: never[]) => unknown, name: string) {
 function replyOf(request: ReturnType<typeof vi.fn>) {
     return request.mock.lastCall?.[0] as () => void;
 }
-
-describe("SensorsTab setup order", () => {
-    beforeEach(() => {
-        vi.resetAllMocks();
-        gates.length = 0;
-        setActivePinia(createPinia());
-        localStorage.clear();
-        data.loadSensorsConfig.mockResolvedValue(undefined);
-        data.loadGpsData.mockResolvedValue(undefined);
-        const fcStore = useFlightControllerStore();
-        fcStore.config.apiVersion = "1.48.0";
-        fcStore.config.activeSensors = 0b101; // acc + mag
-        fcStore.config.configurationProblems = 1; // PROBLEM_ACC_NEEDS_CALIBRATION
-    });
-
-    const box = (wrapper: Wrapper, title: string) =>
-        wrapper.findAllComponents(UiBox).find((b) => b.props("title") === title)!;
-    const calibrate = (wrapper: Wrapper) =>
-        wrapper.findAllComponents(UButton).find((b) => b.props("label") === "sensorConfigCalibrate")!;
-
-    it("locks and collapses the magnetometer until the accelerometer is calibrated", async () => {
-        const wrapper = mountTab();
-        await flushPromises();
-
-        expect(calibrate(wrapper).props("disabled")).toBe(false);
-        expect(box(wrapper, "sensorConfigAccelerometer").props("open")).toBe(true);
-        expect(box(wrapper, "sensorConfigMagnetometer").props("open")).toBe(false);
-        expect(wrapper.text()).toContain("sensorSetupCalibrateAccFirst");
-
-        useFlightControllerStore().config.configurationProblems = 0;
-        await flushPromises();
-        expect(box(wrapper, "sensorConfigMagnetometer").props("open")).toBe(true);
-        expect(wrapper.text()).not.toContain("sensorSetupCalibrateAccFirst");
-    });
-
-    it("locks the calibrations while the board alignment is unsaved", async () => {
-        const wrapper = mountTab();
-        await flushPromises();
-        wrapper.findAllComponents(AlignmentAngles)[0].vm.$emit("update:roll", 45);
-        await flushPromises();
-
-        expect(wrapper.findComponent(SensorSetupSteps).props("steps")[0]).toEqual({ id: "board", status: "pending" });
-        expect(calibrate(wrapper).props("disabled")).toBe(true);
-        expect(wrapper.text()).toContain("sensorSetupSaveBoardAlignmentFirst");
-    });
-
-    it("opens the sections when the earlier steps were done before", async () => {
-        useFlightControllerStore().config.configurationProblems = 0;
-        const wrapper = mountTab();
-        await flushPromises();
-
-        expect(box(wrapper, "sensorConfigAccelerometer").props("open")).toBe(true);
-        expect(box(wrapper, "sensorConfigMagnetometer").props("open")).toBe(true);
-    });
-});
 
 describe("SensorsTab MSP wiring", () => {
     beforeEach(() => {
@@ -502,7 +446,7 @@ describe("SensorsTab board alignment wizard", () => {
         expect(gui_log).not.toHaveBeenCalledWith("magCalibrationFullApplied");
     });
 
-    it("solves the full calibration for the board alignment the FC applies, not a failed save's attempt", async () => {
+    it("solves the full calibration with the board alignment the samples were captured under", async () => {
         const wrapper = mountTab();
         await flushPromises();
         const vm = wrapper.vm as unknown as {
@@ -510,20 +454,16 @@ describe("SensorsTab board alignment wizard", () => {
             cal: { samples: unknown[] };
             acceptFullCal: (geoRef: unknown) => Promise<void>;
         };
-        // The FC applies yaw 90 (loaded above). A save that sent yaw 180 and then failed makes
-        // the FC report yaw 180, which the wizard's re-read puts in the store.
-        data.loadBoardAlignment.mockImplementation(async () => {
-            Object.assign(useFlightControllerStore().boardAlignment, { roll: 0, pitch: 0, yaw: 180 });
-        });
-        clickButton(wrapper, "boardAlignmentWizard-Launch");
-        await flushPromises();
-        expect(data.loadBoardAlignment).toHaveBeenCalledOnce();
         vm.cal.samples = Array.from({ length: 40 }, () => ({ x: 0, y: 0, z: 0 }));
         vi.mocked(characterizeTumble).mockReturnValue({ ok: true } as ReturnType<typeof characterizeTumble>);
 
         await vm.acceptFullCal({ inclination: 60, declination: 0 });
 
-        expect(vm.fullCalResult?.capturedUnder.boardAlignment).toEqual({ roll: 0, pitch: 0, yaw: 90 });
+        // The FC in this block applies board yaw 90. JSON drops the sign of zero.
+        const yaw90 = { roll: 0, pitch: 0, yaw: 90 };
+        const passed = vi.mocked(characterizeTumble).mock.lastCall?.[0].boardMatrix;
+        expect(JSON.stringify(passed)).toBe(JSON.stringify(boardMatrixOf(yaw90)));
+        expect(vm.fullCalResult?.capturedUnder.boardAlignment).toEqual(yaw90);
     });
 
     it("reports a failure instead of success when the full Apply's save is refused", async () => {

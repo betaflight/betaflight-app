@@ -531,45 +531,6 @@
     "sensorConfigMagNeedsCalibration": {
         "message": "Magnetometer calibration offsets are zero. Please calibrate for accurate heading."
     },
-    "sensorSetupStepsLabel": {
-        "message": "Sensor setup steps"
-    },
-    "sensorSetupStepBoard": {
-        "message": "Board alignment"
-    },
-    "sensorSetupStepAcc": {
-        "message": "Accelerometer"
-    },
-    "sensorSetupStepMag": {
-        "message": "Magnetometer"
-    },
-    "sensorSetupStatusDone": {
-        "message": "Done"
-    },
-    "sensorSetupStatusWaiting": {
-        "message": "Calibrated, finish the step before"
-    },
-    "sensorSetupStatusPending": {
-        "message": "Unsaved"
-    },
-    "sensorSetupStatusBlocked": {
-        "message": "Save board alignment first"
-    },
-    "sensorSetupStatusNeeded": {
-        "message": "Calibrate"
-    },
-    "sensorSetupStatusStale": {
-        "message": "Calibrate again"
-    },
-    "sensorSetupSaveBoardAlignmentFirst": {
-        "message": "Save the board alignment before calibrating. The flight controller calibrates in the frame of the board alignment it applies, so a calibration run now would be wrong once the new alignment is saved."
-    },
-    "sensorSetupCalibrateAccFirst": {
-        "message": "Calibrate the accelerometer first. The magnetometer calibration uses the attitude, which the accelerometer drives."
-    },
-    "sensorSetupRecalibrateAfterBoardAlignment": {
-        "message": "The board alignment changed after this sensor was calibrated. Calibrate it again."
-    },
     "sensorConfigCalibrate": {
         "message": "Calibrate"
     },
