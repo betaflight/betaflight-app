@@ -130,6 +130,25 @@ function registered(spy: (...args: never[]) => unknown, name: string) {
     return call as [string, () => void, number, boolean?];
 }
 
+/** The tab with a full calibration result solved under board yaw 90, ready for Apply. */
+async function mountWithFullCalResult() {
+    const wrapper = mountTab();
+    await flushPromises();
+    const vm = wrapper.vm as unknown as {
+        fullCalResult: unknown;
+        launchingWizard: boolean;
+        sensorAlignment: { align_mag: number };
+        cal: { writeCalValues: unknown };
+        applyFullCal: () => Promise<void>;
+    };
+    vm.fullCalResult = {
+        preset: 1,
+        offsets: { x: 1, y: 2, z: 3 },
+        capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
+    };
+    return { wrapper, vm };
+}
+
 /** The callback the tab handed to a mocked request. */
 function replyOf(request: ReturnType<typeof vi.fn>) {
     return request.mock.lastCall?.[0] as () => void;
@@ -467,19 +486,7 @@ describe("SensorsTab board alignment wizard", () => {
     });
 
     it("reports a failure instead of success when the full Apply's save is refused", async () => {
-        const wrapper = mountTab();
-        await flushPromises();
-        const vm = wrapper.vm as unknown as {
-            fullCalResult: unknown;
-            launchingWizard: boolean;
-            cal: { writeCalValues: unknown };
-            applyFullCal: () => Promise<void>;
-        };
-        vm.fullCalResult = {
-            preset: 1,
-            offsets: { x: 1, y: 2, z: 3 },
-            capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
-        };
+        const { vm } = await mountWithFullCalResult();
         // a wizard launch that lands while the offset write is pending makes saveConfig() refuse
         vm.cal.writeCalValues = vi.fn(async () => {
             vm.launchingWizard = true;
@@ -496,19 +503,7 @@ describe("SensorsTab board alignment wizard", () => {
         data.sendSensorsConfig.mockResolvedValue(undefined);
         saveToEeprom.mockResolvedValue(undefined);
         writeFeaturePort.mockResolvedValue(undefined);
-        const wrapper = mountTab();
-        await flushPromises();
-        const vm = wrapper.vm as unknown as {
-            fullCalResult: unknown;
-            sensorAlignment: { align_mag: number };
-            cal: { writeCalValues: unknown };
-            applyFullCal: () => Promise<void>;
-        };
-        vm.fullCalResult = {
-            preset: 1,
-            offsets: { x: 1, y: 2, z: 3 },
-            capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
-        };
+        const { wrapper, vm } = await mountWithFullCalResult();
         vm.cal.writeCalValues = vi.fn(async () => {
             wrapper.findAllComponents(AlignmentAngles)[0].vm.$emit("update:yaw", 180);
             vm.sensorAlignment.align_mag = 5;
@@ -523,19 +518,7 @@ describe("SensorsTab board alignment wizard", () => {
     });
 
     it("disables Save and Reboot while the full Apply writes the offsets", async () => {
-        const wrapper = mountTab();
-        await flushPromises();
-        const vm = wrapper.vm as unknown as {
-            fullCalResult: unknown;
-            sensorAlignment: { align_mag: number };
-            cal: { writeCalValues: unknown };
-            applyFullCal: () => Promise<void>;
-        };
-        vm.fullCalResult = {
-            preset: 1,
-            offsets: { x: 1, y: 2, z: 3 },
-            capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
-        };
+        const { wrapper, vm } = await mountWithFullCalResult();
         vm.sensorAlignment.align_mag = 5; // an unsaved edit enables Save
         await flushPromises();
         let release!: () => void;
