@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { ref } from "vue";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
+import { gui_log } from "../../../../src/js/gui_log";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useAuxiliarySave } from "../../../../src/composables/auxiliary/useAuxiliarySave";
 import type { Mode } from "../../../../src/js/utils/modeRanges";
@@ -11,7 +12,9 @@ const saveToEeprom = vi.fn();
 vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { sendModeRanges: vi.fn() } }));
 vi.mock("../../../../src/composables/useReboot", () => ({ useReboot: () => ({ saveToEeprom }) }));
 vi.mock("../../../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
-vi.mock("../../../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
+vi.mock("../../../../src/js/localization", () => ({
+    i18n: { getMessage: (key: string, params?: Record<string, string>) => (params ? `${key}:${params.modes}` : key) },
+}));
 
 const ARM: Mode = { id: 0, entries: [{ kind: "range", auxChannelIndex: 1, modeLogic: 0, sliderRange: [1700, 2100] }] };
 
@@ -83,5 +86,24 @@ describe("useAuxiliarySave", () => {
         await save([ARM]);
 
         expect(markClean).not.toHaveBeenCalled();
+    });
+
+    it("refuses to send anything while a range is still on Auto, naming the modes", async () => {
+        fcStore.auxConfig = ["ARM", "ANGLE", "BEEPER"];
+        fcStore.auxConfigIds = [0, 1, 13];
+        const auto: Mode = {
+            id: 1,
+            entries: [{ kind: "range", auxChannelIndex: -1, modeLogic: 0, sliderRange: [1300, 1700] }],
+        };
+        const { saveModes, isSaving } = useAuxiliarySave([ARM, auto], ref(0), { takeSnapshot, markClean });
+
+        expect(await saveModes()).toBe(false);
+
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("auxiliaryChannelRequired:ANGLE");
+        expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
+        expect(saveToEeprom).not.toHaveBeenCalled();
+        expect(markClean).not.toHaveBeenCalled();
+        expect(fcStore.modeRanges).toEqual([]);
+        expect(isSaving.value).toBe(false);
     });
 });
