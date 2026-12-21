@@ -23,6 +23,7 @@ import type { Ref } from "vue";
 import { mspHelper } from "../../js/msp/MSPHelper";
 import { AUTO_CHANNEL_INDEX, buildModeRangePayload, type Mode } from "../../js/utils/modeRanges";
 import { i18n } from "../../js/localization";
+import adjustBoxNameIfPeripheralWithModeID from "../../js/peripherals";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useSaving } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
@@ -52,7 +53,12 @@ export function useAuxiliarySave(
             .filter((mode) =>
                 mode.entries.some((entry) => entry.kind === "range" && entry.auxChannelIndex === AUTO_CHANNEL_INDEX),
             )
-            .map((mode) => fcStore.auxConfig[fcStore.auxConfigIds.indexOf(mode.id)] ?? String(mode.id));
+            .map((mode) =>
+                adjustBoxNameIfPeripheralWithModeID(
+                    mode.id,
+                    fcStore.auxConfig[fcStore.auxConfigIds.indexOf(mode.id)] ?? String(mode.id),
+                ),
+            );
 
     const saveModes = async () => {
         const unassigned = modesWithoutChannel();

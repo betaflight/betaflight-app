@@ -107,4 +107,18 @@ describe("useAuxiliarySave", () => {
         expect(fcStore.modeRanges).toEqual([]);
         expect(isSaving.value).toBe(false);
     });
+
+    it("names a blocked mode as the tab labels it", async () => {
+        fcStore.auxConfig = ["CAMERA CONTROL 1"];
+        fcStore.auxConfigIds = [32];
+        fcStore.serialConfig.ports = [{ functions: ["RUNCAM_DEVICE_CONTROL"] }] as typeof fcStore.serialConfig.ports;
+        const camera: Mode = {
+            id: 32,
+            entries: [{ kind: "range", auxChannelIndex: -1, modeLogic: 0, sliderRange: [1300, 1700] }],
+        };
+
+        await save([camera]);
+
+        expect(openInfo).toHaveBeenCalledExactlyOnceWith("warningTitle", "auxiliaryChannelRequired:modeCameraWifi");
+    });
 });
