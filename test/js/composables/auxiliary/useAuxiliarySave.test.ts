@@ -2,15 +2,16 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { ref } from "vue";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
-import { gui_log } from "../../../../src/js/gui_log";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useAuxiliarySave } from "../../../../src/composables/auxiliary/useAuxiliarySave";
 import type { Mode } from "../../../../src/js/utils/modeRanges";
 
 const saveToEeprom = vi.fn();
+const openInfo = vi.fn();
 
 vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { sendModeRanges: vi.fn() } }));
 vi.mock("../../../../src/composables/useReboot", () => ({ useReboot: () => ({ saveToEeprom }) }));
+vi.mock("../../../../src/composables/useDialog", () => ({ useDialog: () => ({ openInfo }) }));
 vi.mock("../../../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("../../../../src/js/localization", () => ({
     i18n: { getMessage: (key: string, params?: Record<string, string>) => (params ? `${key}:${params.modes}` : key) },
@@ -99,7 +100,7 @@ describe("useAuxiliarySave", () => {
 
         expect(await saveModes()).toBe(false);
 
-        expect(gui_log).toHaveBeenCalledExactlyOnceWith("auxiliaryChannelRequired:ANGLE");
+        expect(openInfo).toHaveBeenCalledExactlyOnceWith("warningTitle", "auxiliaryChannelRequired:ANGLE");
         expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
         expect(saveToEeprom).not.toHaveBeenCalled();
         expect(markClean).not.toHaveBeenCalled();

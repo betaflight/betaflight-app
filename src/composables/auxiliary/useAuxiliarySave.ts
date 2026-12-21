@@ -22,11 +22,11 @@
 import type { Ref } from "vue";
 import { mspHelper } from "../../js/msp/MSPHelper";
 import { AUTO_CHANNEL_INDEX, buildModeRangePayload, type Mode } from "../../js/utils/modeRanges";
-import { gui_log } from "../../js/gui_log";
 import { i18n } from "../../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useSaving } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
+import { useDialog } from "@/composables/useDialog";
 import type { DirtyState } from "@/composables/useDirtyState";
 
 /**
@@ -45,6 +45,7 @@ export function useAuxiliarySave(
     const fcStore = useFlightControllerStore();
     const { isSaving, runSave } = useSaving();
     const { saveToEeprom } = useReboot();
+    const { openInfo } = useDialog();
 
     const modesWithoutChannel = () =>
         modes
@@ -56,7 +57,10 @@ export function useAuxiliarySave(
     const saveModes = async () => {
         const unassigned = modesWithoutChannel();
         if (unassigned.length) {
-            gui_log(i18n.getMessage("auxiliaryChannelRequired", { modes: unassigned.join(", ") }));
+            openInfo(
+                i18n.getMessage("warningTitle"),
+                i18n.getMessage("auxiliaryChannelRequired", { modes: unassigned.join(", ") }),
+            );
             return false;
         }
 
