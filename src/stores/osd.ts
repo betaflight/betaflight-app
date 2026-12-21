@@ -21,7 +21,7 @@
 
 import { defineStore } from "pinia";
 import { ref, computed, reactive } from "vue";
-import { OSD } from "../components/tabs/osd/osd";
+import { OSD, type OsdVirtualMode } from "../components/tabs/osd/osd";
 import { FONT, SYM } from "../js/utils/osdFont";
 import MSP from "../js/msp";
 import VirtualFC from "../js/VirtualFC";
@@ -32,6 +32,7 @@ import { useFlightControllerStore } from "./fc";
 import { API_VERSION_1_45, API_VERSION_1_46, API_VERSION_1_47 } from "../js/data_storage";
 import { bit_set } from "../js/bit";
 import { useDirtyState } from "../composables/useDirtyState";
+import { getSetting, setSetting } from "../composables/useMspSetting";
 import { MspBuffer } from "../js/msp/mspBytes";
 import type { MspResponse } from "../js/msp";
 import { useConnectionStore } from "../stores/connection";
@@ -67,6 +68,10 @@ export interface OsdPreviewSymbol {
 /** A display element preview: a string, a column of strings, or placed symbols. */
 export type OsdPreview = string | string[] | OsdPreviewSymbol[];
 
+export function isTextPreview(preview: OsdPreview | undefined): preview is string | string[] {
+    return typeof preview === "string" || (Array.isArray(preview) && typeof preview[0] === "string");
+}
+
 // The fields OSD.msp.decode (osd.js) builds each item with.
 export interface OsdStatItem extends OsdLabelled {
     index: number;
@@ -85,10 +90,32 @@ export interface OsdTimer {
     alarm: number;
 }
 
+// osd_alignments stores two bits per element, starting at the low end of each uint32.
+const alignments = ["left", "center", "right"] as const;
+export type OsdAlignment = (typeof alignments)[number];
+const ALIGNMENTS_PER_WORD = 16;
+
+export function unpackAlignment(words: readonly number[], index: number): OsdAlignment | undefined {
+    const word = words[Math.floor(index / ALIGNMENTS_PER_WORD)];
+    const shift = 2 * (index % ALIGNMENTS_PER_WORD);
+    return word === undefined ? undefined : alignments[(word >>> shift) & 3];
+}
+
+export function packAlignment(words: number[], index: number, alignment: OsdAlignment): void {
+    const slot = Math.floor(index / ALIGNMENTS_PER_WORD);
+    const shift = 2 * (index % ALIGNMENTS_PER_WORD);
+    // Slot 15 can set the sign bit. The CLI accepts unsigned decimal numbers.
+    words[slot] = ((words[slot] & ~(3 << shift)) | (alignments.indexOf(alignment) << shift)) >>> 0;
+}
+
+const ALIGNMENT_SETTING = "osd_alignments";
+
 /** Built by OSD.processOsdElements (osd.js). */
 export interface OsdDisplayItem extends OsdLabelled {
     index: number;
     position: number;
+    /** Absent on older firmware and for elements that do not render as text. */
+    alignment?: OsdAlignment;
     variant: number;
     isVisible: boolean[];
     positionable: boolean;
@@ -112,14 +139,6 @@ export interface OsdProfiles {
     selected: number;
 }
 
-/** Written by VirtualFC.setupVirtualOSD; stands in for the FC in virtual mode. */
-interface VirtualOsdMode {
-    itemPositions: (number | undefined)[];
-    statisticsState: boolean[];
-    warningFlags: number;
-    timerData: Partial<OsdTimer>[];
-}
-
 /** `OSD.data` as the decoder leaves it, which is the only point this store reads it. */
 interface LegacyOsdData {
     video_system: number | null;
@@ -139,15 +158,14 @@ interface LegacyOsdData {
     canvas?: { cols: number; rows: number } | null;
 }
 
-// osd.js assigns OSD.data / OSD.virtualMode inside functions, so inference never sees them.
-const legacyOsd = OSD as typeof OSD & { data: LegacyOsdData; virtualMode?: VirtualOsdMode };
+const legacyOsd = OSD as typeof OSD & { data: LegacyOsdData };
 
 type FlightControllerStore = ReturnType<typeof useFlightControllerStore>;
 
 function encodeStatisticsPayload(
     statItem: OsdStatItem,
     isVirtualMode: boolean,
-    virtualMode: VirtualOsdMode | undefined,
+    virtualMode: OsdVirtualMode | undefined,
 ) {
     if (isVirtualMode && virtualMode) {
         virtualMode.statisticsState[statItem.index] = statItem.enabled;
@@ -218,6 +236,7 @@ export const useOsdStore = defineStore("osd", () => {
     const statItems = ref<OsdStatItem[]>([]);
     const warnings = ref<OsdWarning[]>([]);
     const displayItems = ref<OsdDisplayItem[]>([]);
+    let alignmentWords: number[] = [];
     const timers = ref<OsdTimer[]>([]);
     const osdProfiles = ref<OsdProfiles>({
         number: 1,
@@ -270,9 +289,10 @@ export const useOsdStore = defineStore("osd", () => {
             ),
             statItems: statItems.value.map(({ index, enabled }) => ({ index, enabled })),
             warnings: warnings.value.map(({ index, enabled }) => ({ index, enabled })),
-            displayItems: displayItems.value.map(({ index, position, variant, isVisible }) => ({
+            displayItems: displayItems.value.map(({ index, position, alignment, variant, isVisible }) => ({
                 index,
                 position,
+                alignment,
                 variant,
                 isVisible: [...isVisible],
             })),
@@ -385,6 +405,51 @@ export const useOsdStore = defineStore("osd", () => {
         updateDisplaySize();
     }
 
+    async function loadAlignments() {
+        if (connectionStore.virtualMode && legacyOsd.virtualMode) {
+            alignmentWords = legacyOsd.virtualMode.alignmentWords;
+        } else {
+            // Probe the named setting instead of changing the OSD packet used by older goggles.
+            const value = await getSetting(ALIGNMENT_SETTING);
+            alignmentWords = value?.split(",").map(Number) ?? [];
+        }
+        for (const item of displayItems.value) {
+            const field = OSD.constants.DISPLAY_FIELDS[item.index];
+            // The goggles draw SYS items. Two graphics also have string previews.
+            if (
+                !field ||
+                !isTextPreview(item.preview) ||
+                field.name.startsWith("SYS_") ||
+                field === OSD.ALL_DISPLAY_FIELDS.OSD_UP_DOWN_REFERENCE ||
+                field === OSD.ALL_DISPLAY_FIELDS.CROSSHAIRS
+            ) {
+                continue;
+            }
+            item.alignment = unpackAlignment(alignmentWords, item.index);
+        }
+    }
+
+    async function saveAlignments() {
+        if (!alignmentWords.length) {
+            return;
+        }
+        // Preserve slots that this app cannot edit, including unknown items and reserved values.
+        const words = alignmentWords.slice();
+        for (const item of displayItems.value) {
+            if (item.alignment !== undefined) {
+                packAlignment(words, item.index, item.alignment);
+            }
+        }
+        if (words.some((word, i) => word !== alignmentWords[i])) {
+            if (connectionStore.virtualMode && legacyOsd.virtualMode) {
+                legacyOsd.virtualMode.alignmentWords = words;
+            } else {
+                await setSetting(ALIGNMENT_SETTING, words.join(","));
+            }
+            alignmentWords = words;
+        }
+    }
+
     const fetchOsdConfig = async () => {
         const fcStore = useFlightControllerStore();
 
@@ -395,6 +460,7 @@ export const useOsdStore = defineStore("osd", () => {
             const info = await fetchOsdInfo(fcStore);
             await decodeOsdData(info);
             syncStoreFromDecodedOsdData();
+            await loadAlignments();
             await ensureDefaultFontLoaded();
             captureSnapshot();
         } catch (e) {
@@ -465,6 +531,7 @@ export const useOsdStore = defineStore("osd", () => {
             }
 
             if (connectionStore.virtualMode && legacyOsd.virtualMode) {
+                legacyOsd.virtualMode.videoSystem = videoSystem.value;
                 legacyOsd.virtualMode.warningFlags = warningFlags;
             }
 
@@ -524,6 +591,7 @@ export const useOsdStore = defineStore("osd", () => {
         const savedSnapshot = takeSnapshot();
 
         await MSP.promise(MSPCodes.MSP_SET_OSD_CONFIG, encodeOther());
+        await saveAlignments();
 
         // The writes go one at a time, in order: each is a separate MSP_SET_OSD_CONFIG the FC applies
         // as it arrives, and the EEPROM write below must come after all of them.

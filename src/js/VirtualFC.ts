@@ -140,6 +140,7 @@ const VirtualFC = {
         const fcStore = useFlightControllerStore();
 
         fcStore.resetState();
+        OSD.virtualMode = undefined;
         fcStore.config.deviceIdentifier = 0;
 
         fcStore.config.flightControllerVersion = "2025.12.0";
@@ -470,16 +471,18 @@ const VirtualFC = {
     },
 
     setupVirtualOSD() {
-        OSD.data.video_system = 1; // PAL
-        OSD.data.unit_mode = 1; // METRIC
-
-        OSD.virtualMode = {
+        // A tab refresh reads the saved layout. Only a new virtual connection starts with a blank layout.
+        OSD.virtualMode ??= {
+            videoSystem: 1, // PAL
+            alignmentWords: Array<number>(8).fill(0),
             itemPositions: Array.from({ length: 77 }),
             statisticsState: [],
             warningFlags: 0,
             // Three timers, shaped as the decoder unpacks them from a real FC's zeroed timer words.
             timerData: Array.from({ length: 3 }, () => OSD.msp.helpers.unpack.timer(0)),
         };
+        OSD.data.video_system = OSD.virtualMode.videoSystem;
+        OSD.data.unit_mode = 1; // METRIC
 
         OSD.data.state = {
             haveMax7456Configured: true,

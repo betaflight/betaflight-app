@@ -20,7 +20,7 @@
  */
 
 import { ref, computed, watch } from "vue";
-import { useOsdStore, type OsdDisplayItem, type OsdPreview, type OsdPreviewSymbol } from "@/stores/osd";
+import { isTextPreview, useOsdStore, type OsdDisplayItem, type OsdPreview } from "@/stores/osd";
 import { FONT } from "@/js/utils/osdFont";
 
 /** The screen size in characters, as the OSD store keeps it. */
@@ -49,13 +49,15 @@ export interface PreviewCell {
     img: string;
 }
 
-/** A character taken from Array.from(string) always has a code point. */
+/** A character taken from a string iterator always has a code point. */
 function codePoint(char: string): number {
     return char.codePointAt(0) ?? 0;
 }
 
-function isStringArray(preview: OsdPreview): preview is string[] {
-    return Array.isArray(preview) && preview.length > 0 && typeof preview[0] === "string";
+function textWidth(preview: string | string[]): number {
+    return typeof preview === "string"
+        ? preview.length
+        : preview.reduce((width, line) => Math.max(width, line.length), 0);
 }
 
 // Helper: Search limits of an element (ported from legacy OSD.searchLimitsElement)
@@ -72,36 +74,20 @@ function searchLimitsElement(arrayElements: OsdPreview | null | undefined): Prev
         return limits;
     }
 
-    if (typeof arrayElements === "string") {
-        limits.maxY = 0;
-        limits.minY = 0;
-        limits.minX = 0;
-        limits.maxX = arrayElements.length;
-    } else if (Array.isArray(arrayElements)) {
-        if (isStringArray(arrayElements)) {
-            // Handle case where it might be an array of strings (though legacy code handles string primitive separately)
-            // Legacy code: if (arrayElements[0].constructor === String)
-            limits.maxY = arrayElements.length;
-            limits.minY = 0;
-            limits.minX = 0;
-            arrayElements.forEach(function (val) {
-                limits.maxX = Math.max(val.length, limits.maxX);
-            });
-        } else {
-            const symbols = arrayElements;
-            // Array of objects {x, y, sym}. Seed the limits from the first cell so
-            // elements whose cells all sit on one side of the anchor (e.g.
-            // ARTIFICIAL_HORIZON spans y +1..+7) report their true extents.
-            limits.minX = symbols[0].x;
-            limits.maxX = symbols[0].x;
-            limits.minY = symbols[0].y;
-            limits.maxY = symbols[0].y;
-            symbols.forEach(function (val) {
-                limits.minX = Math.min(val.x, limits.minX);
-                limits.maxX = Math.max(val.x, limits.maxX);
-                limits.minY = Math.min(val.y, limits.minY);
-                limits.maxY = Math.max(val.y, limits.maxY);
-            });
+    if (isTextPreview(arrayElements)) {
+        limits.maxX = textWidth(arrayElements);
+        limits.maxY = typeof arrayElements === "string" ? 0 : arrayElements.length;
+    } else {
+        // Seed from the first cell: all cells may sit on one side of the anchor.
+        limits.minX = arrayElements[0].x;
+        limits.maxX = limits.minX;
+        limits.minY = arrayElements[0].y;
+        limits.maxY = limits.minY;
+        for (const { x, y } of arrayElements) {
+            limits.minX = Math.min(x, limits.minX);
+            limits.maxX = Math.max(x, limits.maxX);
+            limits.minY = Math.min(y, limits.minY);
+            limits.maxY = Math.max(y, limits.maxY);
         }
     }
     return limits;
@@ -167,72 +153,84 @@ function normalizeSelectedPosition(position: number, totalSize: number): number 
     return ((position % totalSize) + totalSize) % totalSize;
 }
 
-function drawStringPreview(
-    buffer: PreviewCell[],
-    field: OsdDisplayItem,
-    preview: string,
-    selectedPosition: number,
-): number {
-    for (const [i, char] of Array.from(preview).entries()) {
-        drawByOrder(buffer, selectedPosition, field, codePoint(char), i, 1);
-        selectedPosition++;
+type PreviewItem = Pick<OsdDisplayItem, "preview" | "alignment">;
+type PositionedItem = PreviewItem & Pick<OsdDisplayItem, "position">;
+
+function anchorOffset(field: PreviewItem, width: number): number {
+    if (field.alignment === "right") {
+        return Math.max(0, width - 1);
     }
-    return selectedPosition;
+    return field.alignment === "center" ? Math.floor(width / 2) : 0;
 }
 
-function drawStringArrayPreview(
-    buffer: PreviewCell[],
-    field: OsdDisplayItem,
-    arrayElements: string[],
+function textStart(field: PreviewItem, position: number, width: number, columns: number): number {
+    if (!field.alignment || field.alignment === "left") {
+        return position;
+    }
+    const x = position % columns;
+    const start = Math.max(0, Math.min(x - anchorOffset(field, width), columns - width));
+    return position - x + start;
+}
+
+/** Place the block by its widest row, but draw each row against the same FC anchor. */
+export function previewStart(field: PositionedItem, displaySize: OsdDisplaySize): number {
+    const position = normalizeSelectedPosition(field.position, displaySize.total);
+    return isTextPreview(field.preview)
+        ? textStart(field, position, textWidth(field.preview), displaySize.x)
+        : position;
+}
+
+export function previewAnchor(field: PreviewItem, start: number, displaySize: OsdDisplaySize): number {
+    if (!field.alignment || field.alignment === "left" || !isTextPreview(field.preview)) {
+        return start;
+    }
+    const width = Math.min(textWidth(field.preview), displaySize.x);
+    const x = start % displaySize.x;
+    return start - x + Math.min(x, displaySize.x - width) + anchorOffset(field, width);
+}
+
+/** The grid and drag ghost must use the same row offsets and clipping. */
+export function forEachPreviewCell(
+    field: PreviewItem,
+    anchor: number,
     displaySize: OsdDisplaySize,
-    selectedPosition: number,
+    draw: (position: number, charCode: number, x: number, y: number) => void,
 ): void {
-    for (let i = 0; i < arrayElements.length; i++) {
-        const element = arrayElements[i];
-        for (const [j, char] of Array.from(element).entries()) {
-            drawByOrder(buffer, selectedPosition, field, codePoint(char), j, i);
-            selectedPosition++;
+    const { preview } = field;
+    if (!preview) {
+        return;
+    }
+    const origin = normalizeSelectedPosition(anchor, displaySize.total);
+    if (!isTextPreview(preview)) {
+        const column = origin % displaySize.x;
+        for (const { x, y, sym } of preview) {
+            if (column + x >= 0 && column + x < displaySize.x) {
+                draw(origin + x + y * displaySize.x, sym, x, y);
+            }
         }
-        selectedPosition = selectedPosition - Array.from(element).length + displaySize.x;
+        return;
     }
-}
 
-function drawObjectArrayPreview(
-    buffer: PreviewCell[],
-    field: OsdDisplayItem,
-    symbols: OsdPreviewSymbol[],
-    displaySize: OsdDisplaySize,
-    selectedPosition: number,
-): void {
-    for (const element of symbols) {
-        const charCode = element.sym;
-        const pos = selectedPosition + element.x + element.y * displaySize.x;
-        drawByOrder(buffer, pos, field, charCode, element.x, element.y);
+    const maxWidth = field.alignment && field.alignment !== "left" ? displaySize.x : Infinity;
+    function drawLine(line: string, y: number) {
+        const start = textStart(field, origin, line.length, displaySize.x) + y * displaySize.x;
+        let x = 0;
+        for (const char of line) {
+            if (x === maxWidth) {
+                break;
+            }
+            draw(start + x, codePoint(char), x, y);
+            x++;
+        }
     }
-}
 
-function drawFieldPreview(
-    buffer: PreviewCell[],
-    field: OsdDisplayItem,
-    displaySize: OsdDisplaySize,
-    selectedPosition: number,
-): void {
-    const preview = field.preview;
     if (typeof preview === "string") {
-        drawStringPreview(buffer, field, preview, selectedPosition);
-        return;
+        drawLine(preview, 0);
+    } else {
+        for (let y = 0; y < preview.length; y++) {
+            drawLine(preview[y], y);
+        }
     }
-
-    if (!Array.isArray(preview)) {
-        return;
-    }
-
-    if (isStringArray(preview)) {
-        drawStringArrayPreview(buffer, field, preview, displaySize, selectedPosition);
-        return;
-    }
-
-    drawObjectArrayPreview(buffer, field, preview, displaySize, selectedPosition);
 }
 
 export function useOsdPreview() {
@@ -251,12 +249,9 @@ export function useOsdPreview() {
             if (!field.isVisible?.[currentProfile]) {
                 continue;
             }
-            if (!field.preview) {
-                continue;
-            }
-
-            const selectedPosition = normalizeSelectedPosition(field.position, displaySize.total);
-            drawFieldPreview(newBuffer, field, displaySize, selectedPosition);
+            forEachPreviewCell(field, field.position, displaySize, (position, charCode, x, y) => {
+                drawByOrder(newBuffer, position, field, charCode, x, y);
+            });
         }
 
         previewBuffer.value = newBuffer;
@@ -304,13 +299,6 @@ export function useOsdPreview() {
         updatePreviewBuffer,
         searchLimitsElement,
     };
-}
-
-/**
- * Check if the element preview is an array of strings.
- */
-export function isStringArrayPreview(preview: unknown): preview is string[] {
-    return Array.isArray(preview) && typeof preview[0] === "string";
 }
 
 /**
@@ -419,8 +407,37 @@ export function clampArrayPreviewPosition(
     cursorX: number,
 ): number | null {
     const limits = searchLimitsElement(displayItem.preview);
-    if (isStringArrayPreview(displayItem.preview)) {
+    if (isTextPreview(displayItem.preview)) {
         return clampStringArrayPreviewPosition(position, displaySize, cursorX, limits);
     }
     return clampObjectArrayPreviewPosition(position, displaySize, limits);
+}
+
+/** Use the same anchor for the drag ghost and the drop. */
+export function previewDropAnchor(
+    field: PositionedItem & Pick<OsdDisplayItem, "ignoreSize">,
+    cell: number,
+    displaySize: OsdDisplaySize,
+    drag: { grabbedCell: number; startIdx: number } | null,
+): number | null {
+    // At a screen edge, several anchors can give the same visible start.
+    if (cell === drag?.grabbedCell) {
+        return field.position;
+    }
+
+    let start: number | null = drag ? drag.startIdx + cell - drag.grabbedCell : cell;
+    if (!field.ignoreSize) {
+        start = Array.isArray(field.preview)
+            ? clampArrayPreviewPosition(field, start, displaySize, cell % displaySize.x)
+            : clampStringPreviewPosition(field, start, displaySize, Math.trunc(cell / displaySize.x));
+    }
+    if (start === null) {
+        return null;
+    }
+    // Keep the stored anchor column when a vertical drag leaves the visible start column unchanged.
+    if (drag && start % displaySize.x === drag.startIdx % displaySize.x) {
+        const column = normalizeSelectedPosition(field.position, displaySize.total) % displaySize.x;
+        return start - (start % displaySize.x) + column;
+    }
+    return previewAnchor(field, start, displaySize);
 }
