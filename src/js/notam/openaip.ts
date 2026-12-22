@@ -197,8 +197,12 @@ const COUNTRY_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 async function fetchPage(
     params: URLSearchParams,
     apiKey: string,
+    signal: AbortSignal,
 ): Promise<{ items: OpenAipAirspace[]; totalPages: number }> {
+    signal.throwIfAborted();
     const controller = new AbortController();
+    const abort = () => controller.abort(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
     const timeoutId = setTimeout(() => controller.abort(), 15_000);
     let data;
     // The timeout also covers reading the body, which can stall after the headers arrive.
@@ -213,7 +217,9 @@ async function fetchPage(
             throw new Error(`OpenAIP API error: ${response.status}`);
         }
         data = await response.json();
+        signal.throwIfAborted();
     } catch (err) {
+        signal.throwIfAborted();
         if (err instanceof Error && err.name === "AbortError") {
             throw new Error("OpenAIP API request timed out");
         }
@@ -225,6 +231,7 @@ async function fetchPage(
         throw err;
     } finally {
         clearTimeout(timeoutId);
+        signal.removeEventListener("abort", abort);
     }
     if (Array.isArray(data)) {
         return { items: checkRecords(data), totalPages: 1 };
@@ -256,12 +263,18 @@ function checkRecords(items: unknown[]): OpenAipAirspace[] {
 }
 
 type CachedCountry = { items: OpenAipAirspace[]; fetchedAt: number };
+type PendingCountry = {
+    promise: Promise<OpenAipAirspace[]>;
+    controller: AbortController;
+    callers: number;
+    settled: boolean;
+};
 
 // Per country for the session. Keyed by country only: the data is the same for every API key.
 const countryCache = new Map<string, CachedCountry>();
 // Requests in flight, so a refresh while loading joins them instead of fetching again. Keyed by
 // country and API key, so a lookup with a corrected key never joins one made with the old key.
-const pendingCountries = new Map<string, Promise<OpenAipAirspace[]>>();
+const pendingCountries = new Map<string, PendingCountry>();
 
 /** Forget cached countries; for tests. */
 export function clearOpenAipCache(): void {
@@ -270,7 +283,7 @@ export function clearOpenAipCache(): void {
 }
 
 /** Fetch every page of the relevant airspace types for one country. */
-async function fetchCountryPages(country: string, apiKey: string): Promise<OpenAipAirspace[]> {
+async function fetchCountryPages(country: string, apiKey: string, signal: AbortSignal): Promise<OpenAipAirspace[]> {
     // Filter by type on the server too, so large airspaces (FIR, UIR, ...) aren't fetched at all.
     const params = new URLSearchParams({ country, limit: String(PAGE_LIMIT) });
     for (const type of SUA_TYPES) {
@@ -279,8 +292,9 @@ async function fetchCountryPages(country: string, apiKey: string): Promise<OpenA
     const items: OpenAipAirspace[] = [];
     let totalPages = 1;
     for (let page = 1; page <= totalPages; page++) {
+        signal.throwIfAborted();
         params.set("page", String(page));
-        const result = await fetchPage(params, apiKey); // NOSONAR: page 1 gives the page count
+        const result = await fetchPage(params, apiKey, signal); // NOSONAR: page 1 gives the page count
         if (page === 1) {
             totalPages = result.totalPages;
             if (totalPages > MAX_PAGES) {
@@ -293,23 +307,65 @@ async function fetchCountryPages(country: string, apiKey: string): Promise<OpenA
 }
 
 /** One country's airspace, from the cache when it is fresh. */
-async function fetchCountry(country: string, apiKey: string): Promise<OpenAipAirspace[]> {
+async function fetchCountry(country: string, apiKey: string, signal?: AbortSignal): Promise<OpenAipAirspace[]> {
+    signal?.throwIfAborted();
     const cached = countryCache.get(country);
     if (cached && Date.now() - cached.fetchedAt < COUNTRY_CACHE_TTL_MS) {
         return cached.items;
     }
     const pendingKey = `${country}\n${apiKey}`;
     let pending = pendingCountries.get(pendingKey);
-    if (!pending) {
-        pending = fetchCountryPages(country, apiKey)
+    if (!pending || pending.controller.signal.aborted) {
+        const controller = new AbortController();
+        const request: PendingCountry = {
+            promise: fetchCountryPages(country, apiKey, controller.signal),
+            controller,
+            callers: 0,
+            settled: false,
+        };
+        request.promise = request.promise
             .then((items) => {
+                controller.signal.throwIfAborted();
                 countryCache.set(country, { items, fetchedAt: Date.now() });
                 return items;
             })
-            .finally(() => pendingCountries.delete(pendingKey));
+            .finally(() => {
+                request.settled = true;
+                if (pendingCountries.get(pendingKey) === request) {
+                    pendingCountries.delete(pendingKey);
+                }
+            });
+        pending = request;
         pendingCountries.set(pendingKey, pending);
     }
-    return pending;
+    const request = pending;
+    request.callers++;
+    return new Promise((resolve, reject) => {
+        let released = false;
+        const release = () => {
+            if (released) return false;
+            released = true;
+            signal?.removeEventListener("abort", abort);
+            request.callers--;
+            // A cancelled caller must not interrupt another lookup sharing this country.
+            if (request.callers === 0 && !request.settled) {
+                request.controller.abort();
+            }
+            return true;
+        };
+        const abort = () => {
+            if (release()) reject(signal?.reason);
+        };
+        signal?.addEventListener("abort", abort, { once: true });
+        request.promise.then(
+            (items) => {
+                if (release()) resolve(items);
+            },
+            (error) => {
+                if (release()) reject(error);
+            },
+        );
+    });
 }
 
 /**
@@ -318,6 +374,7 @@ async function fetchCountry(country: string, apiKey: string): Promise<OpenAipAir
  * @param radiusNm   search radius in nautical miles, capped at 200 km
  * @param countries  extra ISO 3166-1 alpha-2 codes to fetch, in addition to the countries within the
  *                   radius, e.g. a neighbour whose airspace reaches across the border
+ * @param signal     cancels this lookup; shared country requests continue for their other callers
  */
 export async function fetchFromOpenAip(
     lat: number,
@@ -325,7 +382,9 @@ export async function fetchFromOpenAip(
     radiusNm: number,
     apiKey: unknown,
     countries?: string[],
+    signal?: AbortSignal,
 ): Promise<NotamItem[]> {
+    signal?.throwIfAborted();
     if (typeof apiKey !== "string" || !apiKey.trim()) {
         throw new Error("OpenAIP API key is required");
     }
@@ -334,6 +393,7 @@ export async function fetchFromOpenAip(
 
     // Added to, not instead of, the automatic list: a typo or a missing code can't hide nearby airspace.
     const codes = [...new Set([...(await countriesNear(lat, lon, radiusM)), ...(countries ?? [])])];
+    signal?.throwIfAborted();
     // Without a country nothing would be fetched, which would read as clear airspace.
     if (codes.length === 0) {
         throw new Error("No country found near this location. Add the country codes in the OpenAIP settings.");
@@ -343,7 +403,9 @@ export async function fetchFromOpenAip(
     const withoutId: OpenAipAirspace[] = [];
     // One country at a time, to go easy on the API's rate limits.
     for (const country of codes) {
-        const items = await fetchCountry(country, trimmedApiKey); // NOSONAR: one country at a time
+        signal?.throwIfAborted();
+        const items = await fetchCountry(country, trimmedApiKey, signal); // NOSONAR: one country at a time
+        signal?.throwIfAborted();
         for (const item of items) {
             const id = item._id ?? item.id;
             if (id === undefined) {

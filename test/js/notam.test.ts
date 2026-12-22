@@ -6,6 +6,7 @@ import {
     parseNotamDate,
     nmToKm,
     kmToNm,
+    type NotamItem,
 } from "../../src/js/notam/index";
 import { extractNotam } from "../../src/js/notam/faa";
 import {
@@ -500,6 +501,153 @@ describe("OpenAIP fetchFromOpenAip", () => {
         ]);
         await fetchFromOpenAip(52.3, 5.3, 5, "key", ["NL"]);
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not fetch when the lookup has already been cancelled", async () => {
+        const fetchMock = stubFetch([]);
+        const controller = new AbortController();
+        controller.abort();
+
+        await expect(fetchFromOpenAip(52.1, 5.1, 5, "key", [], controller.signal)).rejects.toMatchObject({
+            name: "AbortError",
+        });
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it("cancels a stalled body without requesting later pages or countries", async () => {
+        const controller = new AbortController();
+        let finishBody: () => void = () => {};
+        const body = new Promise<void>((resolve) => (finishBody = resolve));
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => {
+                await body;
+                return { items: [], totalPages: 2 };
+            },
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const result = Promise.allSettled([fetchFromOpenAip(52.1, 5.1, 5, "key", ["DE"], controller.signal)]);
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        const requestSignal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+        controller.abort();
+        finishBody();
+
+        expect(await result).toMatchObject([{ status: "rejected", reason: { name: "AbortError" } }]);
+        expect(requestSignal.aborted).toBe(true);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps a shared country request alive for another caller", async () => {
+        const controller = new AbortController();
+        let finishBody: () => void = () => {};
+        const body = new Promise<void>((resolve) => (finishBody = resolve));
+        const fetchMock = vi.fn().mockResolvedValue({
+            ok: true,
+            json: async () => {
+                await body;
+                return { items: [{ _id: "a", type: 1 }], totalPages: 1 };
+            },
+        });
+        vi.stubGlobal("fetch", fetchMock);
+        const result = Promise.allSettled([
+            fetchFromOpenAip(52.1, 5.1, 5, "key", [], controller.signal),
+            fetchFromOpenAip(52.2, 5.2, 5, "key"),
+        ]);
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+        const requestSignal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+        controller.abort();
+        expect(requestSignal.aborted).toBe(false);
+        finishBody();
+
+        expect(await result).toMatchObject([
+            { status: "rejected", reason: { name: "AbortError" } },
+            { status: "fulfilled", value: [{ id: "a" }] },
+        ]);
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        await fetchFromOpenAip(52.1, 5.1, 5, "key");
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it("starts a fresh shared request after its last caller cancels", async () => {
+        const first = new AbortController();
+        const second = new AbortController();
+        let finishOld: () => void = () => {};
+        const oldBody = new Promise<void>((resolve) => (finishOld = resolve));
+        let finishNew: () => void = () => {};
+        const newBody = new Promise<void>((resolve) => (finishNew = resolve));
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                json: async () => {
+                    await oldBody;
+                    return { items: [{ _id: "old", type: 1 }], totalPages: 1 };
+                },
+            })
+            .mockResolvedValue({
+                ok: true,
+                json: async () => {
+                    await newBody;
+                    return { items: [{ _id: "new", type: 1 }], totalPages: 1 };
+                },
+            });
+        vi.stubGlobal("fetch", fetchMock);
+        const discarded = Promise.allSettled([
+            fetchFromOpenAip(52.1, 5.1, 5, "key", [], first.signal),
+            fetchFromOpenAip(52.2, 5.2, 5, "key", [], second.signal),
+        ]);
+        const replacements: Promise<NotamItem[]>[] = [];
+        try {
+            await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+            const requestSignal = fetchMock.mock.calls[0][1].signal as AbortSignal;
+            first.abort();
+            expect(requestSignal.aborted).toBe(false);
+            second.abort();
+            expect(requestSignal.aborted).toBe(true);
+
+            replacements.push(fetchFromOpenAip(52.1, 5.1, 5, "key"));
+            await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+            finishOld();
+            // Let the cancelled request finish its cleanup while its replacement is still loading.
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            replacements.push(fetchFromOpenAip(52.2, 5.2, 5, "key"));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+            expect(fetchMock).toHaveBeenCalledTimes(2);
+            finishNew();
+
+            expect(await discarded).toMatchObject([
+                { status: "rejected", reason: { name: "AbortError" } },
+                { status: "rejected", reason: { name: "AbortError" } },
+            ]);
+            expect(await Promise.all(replacements)).toMatchObject([[{ id: "new" }], [{ id: "new" }]]);
+        } finally {
+            finishOld();
+            finishNew();
+            await discarded;
+            await Promise.allSettled(replacements);
+        }
+    });
+
+    it("does not cache a country cancelled between pages", async () => {
+        const controller = new AbortController();
+        const fetchMock = vi
+            .fn()
+            .mockResolvedValueOnce({
+                ok: true,
+                json: async () => {
+                    controller.abort();
+                    return { items: [{ _id: "partial", type: 1 }], totalPages: 2 };
+                },
+            })
+            .mockResolvedValue({ ok: true, json: async () => ({ items: [{ _id: "fresh", type: 1 }], totalPages: 1 }) });
+        vi.stubGlobal("fetch", fetchMock);
+
+        await expect(fetchFromOpenAip(52.1, 5.1, 5, "key", [], controller.signal)).rejects.toMatchObject({
+            name: "AbortError",
+        });
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect((await fetchFromOpenAip(52.1, 5.1, 5, "key")).map((item) => item.id)).toEqual(["fresh"]);
+        expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it("refuses a result far larger than expected", async () => {
