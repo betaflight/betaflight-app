@@ -732,6 +732,43 @@ describe("usePreflight OpenAIP cancellation", () => {
         expect(preflight.notams.lastFetched).toBe(previousFetch);
         expect(preflight.notams.loading).toBe(false);
     });
+
+    it("keeps cancelled airspace unknown until a fresh lookup succeeds", async () => {
+        const scope = effectScope();
+        const scopedPreflight = scope.run(() => usePreflight())!;
+        const fetchOpenAip = vi.spyOn(openAip, "fetchFromOpenAip").mockResolvedValue([]);
+        await scopedPreflight.fetchNotams(40, -100);
+        expect(preflight.launchStatus.value.checks).toContainEqual(
+            expect.objectContaining({ nameKey: "preflightCheckAirspace", level: "good" }),
+        );
+        expect(preflight.notams.lastFetched).toBeInstanceOf(Date);
+
+        let finish: (items: NotamItem[]) => void = () => {};
+        fetchOpenAip.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+        preflight.location.latitude = 52.1;
+        preflight.location.longitude = 5.1;
+        const pending = scopedPreflight.fetchNotams(52.1, 5.1);
+        scope.stop();
+        finish([]);
+        await pending;
+
+        const reopenedScope = effectScope();
+        const reopened = reopenedScope.run(() => usePreflight())!;
+        try {
+            expect(reopened.notams.lastFetched).toBeNull();
+            expect(reopened.launchStatus.value.checks).toContainEqual(
+                expect.objectContaining({ level: "unknown", label: "preflightAirspacePending" }),
+            );
+
+            await reopened.fetchNotams(52.1, 5.1);
+            expect(reopened.notams.lastFetched).toBeInstanceOf(Date);
+            expect(reopened.launchStatus.value.checks).toContainEqual(
+                expect.objectContaining({ level: "good", label: "preflightAirspaceClear" }),
+            );
+        } finally {
+            reopenedScope.stop();
+        }
+    });
 });
 
 describe("usePreflight status helpers", () => {

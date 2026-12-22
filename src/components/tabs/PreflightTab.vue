@@ -1408,6 +1408,7 @@ export default defineComponent({
             teardown: teardownMapViewport,
         } = useMapViewport(mapContainerRef, () => mapInstance.value?.map);
         const activeLayer = ref<MapLayer>("street");
+        let isUnmounted = false;
         const detectingLocation = ref(false);
         const locationError = ref<string | null>(null);
         const manualLat = ref("");
@@ -1657,6 +1658,9 @@ export default defineComponent({
             showIpConsent.value = false;
             try {
                 await preflight.useGeolocation();
+                if (isUnmounted) {
+                    return;
+                }
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
@@ -1679,6 +1683,9 @@ export default defineComponent({
             locationError.value = null;
             try {
                 await preflight.useIpGeolocationFallback();
+                if (isUnmounted) {
+                    return;
+                }
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
@@ -2137,6 +2144,7 @@ export default defineComponent({
         });
 
         onUnmounted(() => {
+            isUnmounted = true;
             teardownMapViewport();
             if (mapInstance.value?.destroy) {
                 mapInstance.value.destroy();

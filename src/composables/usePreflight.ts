@@ -1140,6 +1140,7 @@ async function fetchNotams(lat: number, lon: number): Promise<void> {
     notams.loading = true;
     notams.error = null;
     notams.items = [];
+    notams.lastFetched = null;
     const controller = new AbortController();
     notamController = controller;
     try {
