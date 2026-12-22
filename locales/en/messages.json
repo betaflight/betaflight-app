@@ -9404,6 +9404,9 @@
     "preflightNotamEmpty": {
         "message": "No notices found for this location and radius"
     },
+    "preflightNotamNotChecked": {
+        "message": "Airspace has not been checked. Refresh to check this location."
+    },
     "preflightNotamApiKeyRequired": {
         "message": "An API key is required for the selected provider. Enter your key in the settings above."
     },

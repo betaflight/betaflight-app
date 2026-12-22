@@ -428,13 +428,14 @@ function geolocateWithOptions(options: PositionOptions): Promise<Coordinates> {
     });
 }
 
-async function browserGeolocation(): Promise<Coordinates> {
+async function browserGeolocation(signal?: AbortSignal): Promise<Coordinates> {
     if (!navigator.geolocation) {
         throw new Error("Geolocation not supported");
     }
     try {
         return await geolocateWithOptions({ enableHighAccuracy: true, timeout: 3000 });
     } catch {
+        signal?.throwIfAborted();
         return geolocateWithOptions({ enableHighAccuracy: false, timeout: 3000 });
     }
 }
@@ -1010,12 +1011,14 @@ function refreshIpGeolocationConsent(): boolean {
     return ipGeolocationConsent.value;
 }
 
-async function useGeolocation() {
+async function useGeolocation(signal?: AbortSignal) {
+    signal?.throwIfAborted();
     let coords: Coordinates & { attribution?: string | null };
     let source: LocationSource = "geolocation";
     try {
-        coords = await browserGeolocation();
+        coords = await browserGeolocation(signal);
     } catch {
+        signal?.throwIfAborted();
         if (!ispConnected()) {
             throw new Error("Geolocation failed and internet access is disabled");
         }
@@ -1026,6 +1029,7 @@ async function useGeolocation() {
             throw new Error(IP_CONSENT_NEEDED);
         }
     }
+    signal?.throwIfAborted();
     location.latitude = coords.latitude;
     location.longitude = coords.longitude;
     location.elevation = null;
@@ -1035,7 +1039,8 @@ async function useGeolocation() {
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
 }
 
-async function useIpGeolocationFallback() {
+async function useIpGeolocationFallback(signal?: AbortSignal) {
+    signal?.throwIfAborted();
     if (!ispConnected()) {
         throw new Error("Internet access is disabled");
     }
@@ -1043,6 +1048,7 @@ async function useIpGeolocationFallback() {
         throw new Error(IP_CONSENT_NEEDED);
     }
     const coords = await ipGeolocation();
+    signal?.throwIfAborted();
     location.latitude = coords.latitude;
     location.longitude = coords.longitude;
     location.elevation = null;

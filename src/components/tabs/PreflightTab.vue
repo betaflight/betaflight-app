@@ -840,6 +840,9 @@
                                     <em class="fas fa-exclamation-circle"></em>
                                     {{ $t("preflightNotamFetchError") }}: {{ preflight.notams.error }}
                                 </div>
+                                <div v-else-if="preflight.notams.lastFetched === null" class="notam-empty">
+                                    {{ $t("preflightNotamNotChecked") }}
+                                </div>
                                 <div v-else-if="preflight.notams.items.length === 0" class="notam-empty">
                                     {{ $t("preflightNotamEmpty") }}
                                 </div>
@@ -1409,6 +1412,7 @@ export default defineComponent({
         } = useMapViewport(mapContainerRef, () => mapInstance.value?.map);
         const activeLayer = ref<MapLayer>("street");
         let isUnmounted = false;
+        const geolocationController = new AbortController();
         const detectingLocation = ref(false);
         const locationError = ref<string | null>(null);
         const manualLat = ref("");
@@ -1650,14 +1654,14 @@ export default defineComponent({
         const showIpConsent = ref(false);
 
         async function detectLocation() {
-            if (detectingLocation.value) {
+            if (isUnmounted || detectingLocation.value) {
                 return;
             }
             detectingLocation.value = true;
             locationError.value = null;
             showIpConsent.value = false;
             try {
-                await preflight.useGeolocation();
+                await preflight.useGeolocation(geolocationController.signal);
                 if (isUnmounted) {
                     return;
                 }
@@ -1666,23 +1670,31 @@ export default defineComponent({
                 await preflight.refreshAll();
                 updateMapPosition();
             } catch (err) {
+                if (isUnmounted) {
+                    return;
+                }
                 if (err instanceof Error && err.message === preflight.IP_CONSENT_NEEDED) {
                     showIpConsent.value = true;
                 } else {
                     locationError.value = i18n.getMessage("preflightGeolocationFailed");
                 }
             } finally {
-                detectingLocation.value = false;
+                if (!isUnmounted) {
+                    detectingLocation.value = false;
+                }
             }
         }
 
         async function allowIpGeolocation() {
+            if (isUnmounted || detectingLocation.value) {
+                return;
+            }
             preflight.setIpGeolocationConsent(true);
             showIpConsent.value = false;
             detectingLocation.value = true;
             locationError.value = null;
             try {
-                await preflight.useIpGeolocationFallback();
+                await preflight.useIpGeolocationFallback(geolocationController.signal);
                 if (isUnmounted) {
                     return;
                 }
@@ -1691,9 +1703,14 @@ export default defineComponent({
                 await preflight.refreshAll();
                 updateMapPosition();
             } catch {
+                if (isUnmounted) {
+                    return;
+                }
                 locationError.value = i18n.getMessage("preflightGeolocationFailed");
             } finally {
-                detectingLocation.value = false;
+                if (!isUnmounted) {
+                    detectingLocation.value = false;
+                }
             }
         }
 
@@ -2145,6 +2162,7 @@ export default defineComponent({
 
         onUnmounted(() => {
             isUnmounted = true;
+            geolocationController.abort();
             teardownMapViewport();
             if (mapInstance.value?.destroy) {
                 mapInstance.value.destroy();
