@@ -194,6 +194,13 @@ describe("devices", () => {
             expect(isFlightControllerUsbDevice(0x1a86, 0x7523)).toBe(false); // CH340
         });
 
+        it("matches NXP only by the i.MX RT VCP, not its debug probes", async () => {
+            const { isFlightControllerUsbDevice } = await freshDevices();
+
+            expect(isFlightControllerUsbDevice(0x1fc9, 0x8371)).toBe(true); // i.MX RT VCP
+            expect(isFlightControllerUsbDevice(0x1fc9, 0x0143)).toBe(false); // MCU-Link
+        });
+
         it("rejects generic USB-UART bridges and ports without USB ids", async () => {
             const { isFlightControllerUsbDevice } = await freshDevices();
 
