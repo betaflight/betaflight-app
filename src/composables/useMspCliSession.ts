@@ -24,6 +24,7 @@ import semver from "semver";
 import MSP from "../js/msp";
 import { useFlightControllerStore } from "@/stores/fc";
 import { cancelRebootReconnect, scheduleRebootReconnect } from "../js/serial_backend";
+import { getSetting } from "./useMspSetting";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 const SAVE_COMMAND_TIMEOUT_MS = 5000;
@@ -31,6 +32,8 @@ const DUMP_READ_TIMEOUT_MS = 10000;
 const LINE_DELAY_MS = 15;
 const PROFILE_COMMAND_DELAY_MS = 100;
 const ERROR_PREFIX = "###ERROR";
+// In every build; if the FC can't report it (no working MSP2_CLI_SETTING before 2026.12.1), flagged lines are just sent.
+const PROBE_REFERENCE_SETTING = "gyro_hardware_lpf";
 
 export const MIN_FC_VERSION_FOR_MSP_CLI = "4.5.4";
 
@@ -64,6 +67,12 @@ export interface BatchFailure {
     errors: string[];
 }
 
+export interface BatchCommand {
+    command: string;
+    /** Not sent if the FC reports it has no such setting. */
+    skipIfMissing?: boolean;
+}
+
 export interface BatchOptions {
     onProgress?: (progress: BatchProgress) => void;
     onError?: (failure: BatchFailure) => void;
@@ -82,7 +91,7 @@ export interface MspCliSession {
     send: typeof send;
     sendSave: typeof sendSave;
     readDumpAll: typeof readDumpAll;
-    runBatch: (commands: string[], options?: BatchOptions) => Promise<BatchResult>;
+    runBatch: (commands: readonly (string | BatchCommand)[], options?: BatchOptions) => Promise<BatchResult>;
     cancel: () => void;
 }
 
@@ -108,6 +117,36 @@ function shouldSkip(line: string): boolean {
 
 function parseErrors(lines: readonly string[]): string[] {
     return lines.filter((line) => line.startsWith(ERROR_PREFIX));
+}
+
+function toBatchCommand(entry: string | BatchCommand): BatchCommand {
+    return typeof entry === "string" ? { command: entry } : entry;
+}
+
+function settingName(setCommand: string): string | null {
+    return /^set\s+([^\s=]+)/i.exec(setCommand.trim())?.[1].toLowerCase() ?? null;
+}
+
+async function hasSetting(name: string): Promise<boolean | null> {
+    try {
+        return (await getSetting(name)) !== null;
+    } catch (error) {
+        console.warn(`Could not ask the FC about the setting '${name}':`, error);
+        return null;
+    }
+}
+
+function createMissingSettingCheck(): (setCommand: string) => Promise<boolean> {
+    let canProbe: boolean | undefined;
+
+    return async (setCommand) => {
+        const name = settingName(setCommand);
+        if (!name) {
+            return false;
+        }
+        canProbe ??= (await hasSetting(PROBE_REFERENCE_SETTING)) === true;
+        return canProbe && (await hasSetting(name)) === false;
+    };
 }
 
 function delayAfter(line: string): number {
@@ -249,19 +288,22 @@ export function useMspCliSession(): MspCliSession {
     let cancelRequested = false;
 
     async function runBatch(
-        commands: string[],
+        commands: readonly (string | BatchCommand)[],
         { onProgress, onError, commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS }: BatchOptions = {},
     ): Promise<BatchResult> {
         cancelRequested = false;
         isBatchRunning.value = true;
 
         const errors: BatchFailure[] = [];
+        const isMissingSetting = createMissingSettingCheck();
         const total = commands.length;
         let index = 0;
         let sent = 0;
 
         try {
-            for (const rawLine of commands) {
+            for (const entry of commands) {
+                const { command: rawLine, skipIfMissing = false } = toBatchCommand(entry);
+
                 if (cancelRequested) {
                     break;
                 }
@@ -274,6 +316,16 @@ export function useMspCliSession(): MspCliSession {
                 }
 
                 const line = rawLine.trim();
+                const isSkipped = skipIfMissing && (await isMissingSetting(line)); // NOSONAR: in order, before the line is sent
+                if (cancelRequested) {
+                    break;
+                }
+                if (isSkipped) {
+                    console.info(`CLI: skipped '${line}': this build has no such setting`);
+                    onProgress?.({ index, total, sent, errorCount: errors.length });
+                    continue;
+                }
+
                 let response: string[];
                 try {
                     response = await send(line, { timeoutMs: commandTimeoutMs }); // NOSONAR: commands run one at a time, in order

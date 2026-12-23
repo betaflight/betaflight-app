@@ -182,6 +182,18 @@ describe("usePresetsStore", () => {
         expect(store.failedRepositoryNames).toEqual(["GitHub Source"]);
     });
 
+    it("ends an unclosed SKIP_IF_MISSING block with its preset and drops empty lines", () => {
+        const store = usePresetsStore();
+        store.appendPickedPreset({ title: "a" }, ["#$ SKIP_IF_MISSING BEGIN", "set x = 1", ""], undefined);
+        store.appendPickedPreset({ title: "b" }, ["set y = 1"], undefined);
+
+        expect(store.getPickedPresetsCli()).toEqual([
+            { command: "#$ SKIP_IF_MISSING BEGIN" },
+            { command: "set x = 1", skipIfMissing: true },
+            { command: "set y = 1" },
+        ]);
+    });
+
     it("ignores stale preset-details responses when a newer preset is opened", async () => {
         const store = usePresetsStore();
         const resolvers = new Map();

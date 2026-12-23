@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import MSP, { type CliCallback } from "../../src/js/msp";
@@ -16,6 +37,10 @@ import {
     sendSave,
     type BatchProgress,
 } from "../../src/composables/useMspCliSession";
+
+// What the FC reports for MSP2_CLI_SETTING reads: a value, or null for a setting it does not have.
+const getSetting = vi.hoisted(() => vi.fn<(setting: string) => Promise<string | null>>());
+vi.mock("../../src/composables/useMspSetting", () => ({ getSetting }));
 
 interface PendingCommand {
     cmd: string;
@@ -213,6 +238,135 @@ describe("useMspCliSession", () => {
             await vi.advanceTimersByTimeAsync(20);
 
             await expect(promise).resolves.toMatchObject({ sent: 1, cancelled: false });
+        });
+
+        describe("skipIfMissing", () => {
+            const buildSettings: Record<string, string> = { gyro_hardware_lpf: "NORMAL", osd_rssi_alarm: "20" };
+
+            beforeEach(() => {
+                getSetting.mockReset();
+                getSetting.mockImplementation((setting) => Promise.resolve(buildSettings[setting] ?? null));
+            });
+
+            it("skips, without sending, a flagged set whose setting the FC does not have", async () => {
+                const info = vi.spyOn(console, "info").mockImplementation(() => {});
+                const onError = vi.fn();
+                const progress: BatchProgress[] = [];
+                const promise = useMspCliSession().runBatch(
+                    [{ command: "set osd_use_quick_menu = ON", skipIfMissing: true }, "set foo = 1"],
+                    { onError, onProgress: (update) => progress.push({ ...update }) },
+                );
+
+                await respondTo("set foo = 1", []);
+                await vi.advanceTimersByTimeAsync(20);
+
+                const result = await promise;
+                expect(result.errors).toEqual([]);
+                expect(result.sent).toBe(1);
+                expect(sendCliCommandSpy).toHaveBeenCalledTimes(1);
+                expect(getSetting.mock.calls.map(([setting]) => setting)).toEqual([
+                    "gyro_hardware_lpf",
+                    "osd_use_quick_menu",
+                ]);
+                expect(onError).not.toHaveBeenCalled();
+                expect(progress.at(-1)).toEqual({ index: 2, total: 2, sent: 1, errorCount: 0 });
+                expect(info).toHaveBeenCalledOnce();
+            });
+
+            it("probes the setting by its lower-case name", async () => {
+                const promise = useMspCliSession().runBatch([
+                    { command: "SET OSD_RSSI_ALARM = 30", skipIfMissing: true },
+                ]);
+
+                await respondTo("SET OSD_RSSI_ALARM = 30", []);
+                await vi.advanceTimersByTimeAsync(20);
+
+                await expect(promise).resolves.toMatchObject({ sent: 1, errors: [] });
+                expect(getSetting).toHaveBeenLastCalledWith("osd_rssi_alarm");
+            });
+
+            it("sends a flagged set the FC has, and reports its value error", async () => {
+                const promise = useMspCliSession().runBatch([
+                    { command: "set osd_rssi_alarm = 999", skipIfMissing: true },
+                ]);
+
+                await respondTo("set osd_rssi_alarm = 999", ["###ERROR IN set: INVALID VALUE###"]);
+                await vi.advanceTimersByTimeAsync(20);
+
+                const result = await promise;
+                expect(result.errors).toHaveLength(1);
+                expect(result.errors[0]).toMatchObject({ errors: ["###ERROR IN set: INVALID VALUE###"] });
+            });
+
+            it("never probes lines that are not flagged, and reports their errors", async () => {
+                const promise = useMspCliSession().runBatch([
+                    { command: "set osd_typo = 1" },
+                    "set osd_use_quick_menu = ON",
+                ]);
+
+                await respondTo("set osd_typo = 1", ["###ERROR IN set: INVALID NAME: osd_typo = 1###"]);
+                await vi.advanceTimersByTimeAsync(20);
+                await respondTo("set osd_use_quick_menu = ON", [
+                    "###ERROR IN set: INVALID NAME: osd_use_quick_menu = ON###",
+                ]);
+                await vi.advanceTimersByTimeAsync(20);
+
+                const result = await promise;
+                expect(getSetting).not.toHaveBeenCalled();
+                expect(result.errors).toHaveLength(2);
+            });
+
+            it("sends flagged lines as usual when the FC cannot answer setting probes", async () => {
+                getSetting.mockResolvedValue(null); // no MSP2_CLI_SETTING: not even the reference setting
+                const promise = useMspCliSession().runBatch([
+                    { command: "set osd_use_quick_menu = ON", skipIfMissing: true },
+                    { command: "set osd_show_spec_prearm = ON", skipIfMissing: true },
+                ]);
+
+                await respondTo("set osd_use_quick_menu = ON", [
+                    "###ERROR IN set: INVALID NAME: osd_use_quick_menu = ON###",
+                ]);
+                await vi.advanceTimersByTimeAsync(20);
+                await respondTo("set osd_show_spec_prearm = ON", []);
+                await vi.advanceTimersByTimeAsync(20);
+
+                const result = await promise;
+                expect(getSetting).toHaveBeenCalledOnce(); // the reference probe, once per batch
+                expect(result.errors).toHaveLength(1);
+            });
+
+            it("sends nothing more when cancelled during the setting lookup", async () => {
+                let answer: (value: string | null) => void = () => {};
+                getSetting.mockImplementation((setting) =>
+                    setting === "gyro_hardware_lpf"
+                        ? Promise.resolve("NORMAL")
+                        : new Promise((resolve) => (answer = resolve)),
+                );
+                const session = useMspCliSession();
+                const promise = session.runBatch([{ command: "set osd_rssi_alarm = 30", skipIfMissing: true }]);
+
+                await vi.advanceTimersByTimeAsync(0);
+                session.cancel();
+                answer("20");
+
+                await expect(promise).resolves.toMatchObject({ sent: 0, cancelled: true });
+                expect(sendCliCommandSpy).not.toHaveBeenCalled();
+            });
+
+            it("sends the line when the probe itself fails", async () => {
+                vi.spyOn(console, "warn").mockImplementation(() => {});
+                getSetting.mockImplementation((setting) =>
+                    setting === "gyro_hardware_lpf" ? Promise.resolve("NORMAL") : Promise.reject(new Error("timeout")),
+                );
+                const promise = useMspCliSession().runBatch([
+                    { command: "set osd_use_quick_menu = ON", skipIfMissing: true },
+                ]);
+
+                await respondTo("set osd_use_quick_menu = ON", []);
+                await vi.advanceTimersByTimeAsync(20);
+
+                await expect(promise).resolves.toMatchObject({ sent: 1 });
+            });
         });
 
         it("applies a longer delay after profile commands", async () => {
