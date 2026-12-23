@@ -117,6 +117,17 @@ export function flightModeEvent(newFlags: number, lastFlags: number): number[] {
     return ["E".codePointAt(0)!, 30, ...unsignedVB(newFlags), ...unsignedVB(lastFlags)];
 }
 
+export function adjustmentEvent(func: number, value: number): number[] {
+    return ["E".codePointAt(0)!, 13, func, ...signedVB(value)];
+}
+
+/** Legacy floating-point adjustments set the high bit of the function ID. */
+export function floatAdjustmentEvent(func: number, value: number): number[] {
+    const bytes = new Uint8Array(4);
+    new DataView(bytes.buffer).setFloat32(0, value, true);
+    return ["E".codePointAt(0)!, 13, func | 0x80, ...bytes];
+}
+
 /** `afterGroup` inserts bytes (an event, say) after the given run. Every 4th run starts a chunk. */
 export function mixedLog(
     groups: number,

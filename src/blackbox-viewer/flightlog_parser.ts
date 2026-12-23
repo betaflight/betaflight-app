@@ -680,12 +680,10 @@ export class FlightLogParser {
                 },
                 {
                     name: "Pitch & Roll P",
-                    scale: 0.1,
                     scalef: 1,
                 },
                 {
                     name: "Pitch & Roll I",
-                    scale: 0.001,
                     scalef: 0.1,
                 },
                 {
@@ -694,12 +692,10 @@ export class FlightLogParser {
                 },
                 {
                     name: "Yaw P",
-                    scale: 0.1,
                     scalef: 1,
                 },
                 {
                     name: "Yaw I",
-                    scale: 0.001,
                     scalef: 0.1,
                 },
                 {
@@ -719,12 +715,10 @@ export class FlightLogParser {
                 },
                 {
                     name: "Pitch P",
-                    scale: 0.1,
                     scalef: 1,
                 },
                 {
                     name: "Pitch I",
-                    scale: 0.001,
                     scalef: 0.1,
                 },
                 {
@@ -733,12 +727,10 @@ export class FlightLogParser {
                 },
                 {
                     name: "Roll P",
-                    scale: 0.1,
                     scalef: 1,
                 },
                 {
                     name: "Roll I",
-                    scale: 0.001,
                     scalef: 0.1,
                 },
                 {
