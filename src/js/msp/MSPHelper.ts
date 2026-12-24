@@ -2713,6 +2713,7 @@ const DECODERS: Partial<Record<number, Decoder>> = {
         fcStore.psasConfig.psas_trim_neutral[0] = data.read8();
         fcStore.psasConfig.psas_trim_neutral[1] = data.read8();
         fcStore.psasConfig.psas_trim_neutral[2] = data.read8();
+        fcStore.psasConfig.psas_trim_entry_mode = data.readU8();
     },
 
     [MSPCodes.MSP_SET_PSAS_CONFIG]: NOTHING_TO_DO,
@@ -3488,7 +3489,8 @@ const ENCODERS: Partial<Record<number, Encoder>> = {
             .push16(fcStore.psasConfig.psas_trim_tau_reset)
             .push8(fcStore.psasConfig.psas_trim_neutral[0])
             .push8(fcStore.psasConfig.psas_trim_neutral[1])
-            .push8(fcStore.psasConfig.psas_trim_neutral[2]);
+            .push8(fcStore.psasConfig.psas_trim_neutral[2])
+            .push8(fcStore.psasConfig.psas_trim_entry_mode);
     },
 };
 
