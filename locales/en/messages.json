@@ -1686,8 +1686,8 @@
     "boardAlignmentWizard-NoAccelerometer": {
         "message": "An accelerometer is required to run this wizard."
     },
-    "boardAlignmentWizard-AccNeedsCalibration": {
-        "message": "Please calibrate the accelerometer before running this wizard."
+    "boardAlignmentWizard-AccCalibrationUnknown": {
+        "message": "Could not read the accelerometer calibration. If it was made with a different board alignment, for example before the board was mounted tilted or upside down, the result can be wrong."
     },
     "boardAlignmentWizard-AlignmentReadFailed": {
         "message": "Could not read the board alignment from the flight controller. The wizard was not started."
@@ -2820,6 +2820,10 @@
     "auxiliaryAutoChannelSelect": {
         "message": "AUTO"
     },
+    "auxiliaryChannelRequired": {
+        "message": "Choose an AUX channel for {{modes}} before saving",
+        "description": "Shown in the MODES TAB when saving while a range is still on AUTO; {{modes}} lists the affected mode names."
+    },
     "auxiliaryLinkNone": {
         "message": "None"
     },
@@ -3427,6 +3431,14 @@
     "flightPlanTypeYawRate": {
         "message": "Yaw Rate Cap",
         "description": "Modifier waypoint type: caps the yaw rate of the next positional waypoint"
+    },
+    "flightPlanTypeRtl": {
+        "message": "Return to Launch",
+        "description": "Waypoint type: flies home and lands, as RTL mode does"
+    },
+    "flightPlanRtlDetails": {
+        "message": "Flies home and lands",
+        "description": "Waypoint list detail for a Return to Launch waypoint"
     },
     "flightPlanDuration": {
         "message": "Hold Duration <span class=\"units\">min</span>"
@@ -7613,6 +7625,9 @@
     },
     "magCalibrationFullCustomUnsupported": {
         "message": "Firmware {{version}} is too old for CUSTOM mag alignment (needs {{min}}+). Update firmware, then apply."
+    },
+    "magCalibrationFullBoardAlignmentUnsaved": {
+        "message": "Board alignment differs from the one this calibration was captured with. Applying it now would save a mismatched setup. Revert the board alignment, or save it and run the calibration again."
     },
     "magCalibrationFullApplied": {
         "message": "Calibration applied and saved"
