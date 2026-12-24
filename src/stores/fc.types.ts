@@ -831,6 +831,7 @@ export interface PsasConfig {
     psas_trim_limit: number;
     psas_trim_tau_reset: number;
     psas_trim_neutral: number[];
+    psas_trim_entry_mode: number;
 }
 
 export interface PsasCurvesState {
