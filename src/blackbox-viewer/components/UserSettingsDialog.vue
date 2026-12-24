@@ -73,23 +73,8 @@
 
                     <!-- Preferences -->
                     <UiBox title="Preferences">
-                        <SettingRow label="Speed units">
-                            <USelect
-                                v-model="local.speedUnits"
-                                :items="speedOptions"
-                                :ui="{ content: 'z-[3002]' }"
-                                size="sm"
-                                class="min-w-24"
-                            />
-                        </SettingRow>
-                        <SettingRow label="Altitude units">
-                            <USelect
-                                v-model="local.altitudeUnits"
-                                :items="altitudeOptions"
-                                :ui="{ content: 'z-[3002]' }"
-                                size="sm"
-                                class="min-w-24"
-                            />
+                        <SettingRow label="Speed in m/s" help="Show GPS speed in m/s instead of km/h or mph">
+                            <USwitch v-model="local.speedInMetersPerSecond" size="sm" />
                         </SettingRow>
                     </UiBox>
                 </div>
@@ -281,17 +266,6 @@ const stickModeOptions = [
     { label: "Mode 2", value: 2 },
     { label: "Mode 3", value: 3 },
     { label: "Mode 4", value: 4 },
-];
-
-const speedOptions = [
-    { label: "m/s", value: 1 },
-    { label: "kph", value: 2 },
-    { label: "mph", value: 3 },
-];
-
-const altitudeOptions = [
-    { label: "meters", value: 1 },
-    { label: "feet", value: 2 },
 ];
 
 // Overlay position rows — driven by local state so grid columns align

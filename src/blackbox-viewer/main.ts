@@ -25,6 +25,7 @@ import { MapGrapher } from "./graph_map";
 import { FlightLogGrapher } from "./grapher";
 import { loadConfigurationFile, ConfigurationDefaults } from "./configuration";
 import { GraphConfig, type GraphPanelConfig } from "./graph_config";
+import { bindGraphTouch } from "./graph_touch";
 import { SeekBar } from "./seekbar";
 import ctzsnoozeWorkspace from "./ws_ctzsnooze.json";
 import supaflyWorkspace from "./ws_supafly.json";
@@ -74,8 +75,17 @@ import { useGraphStore } from "./stores/graph";
 import { usePlaybackStore, GRAPH_STATE_PAUSED, type OffsetCacheEntry } from "./stores/playback";
 import { useWorkspaceStore, type WorkspaceList } from "./stores/workspace";
 import { useAppStore } from "./stores/app";
-import { useSettingsStore } from "./stores/settings";
+import { CHART_UNITS_PREF, useSettingsStore } from "./stores/settings";
+import {
+    currentChartUnits,
+    parseChartUnits,
+    LEGACY_CHART_UNITS,
+    rescaleGraphBounds,
+    sameChartUnits,
+    type ChartUnits,
+} from "./display_units";
 import { watch } from "vue";
+import { useDisplayUnits } from "@/composables/useDisplayUnits";
 
 type OverrideSetting = "graphSmoothOverride" | "graphExpoOverride" | "graphGridOverride";
 
@@ -128,6 +138,8 @@ export function bootstrapViewer(): () => void {
     }
 
     let graph: FlightLogGrapher | null = null;
+    let unbindGraphTouch: (() => void) | undefined;
+    cleanupFns.push(() => unbindGraphTouch?.());
     const prefs = new PrefStorage();
     const configurationDefaults = new ConfigurationDefaults(prefs);
     const video = viewerElement<HTMLVideoElement>("logVideo");
@@ -150,6 +162,7 @@ export function bootstrapViewer(): () => void {
     const workspaceStore = useWorkspaceStore(pinia);
     const appStore = useAppStore(pinia);
     const settingsStore = useSettingsStore(pinia);
+    const displayUnits = useDisplayUnits();
     const userSettings = settingsStore.userSettings;
     graphStore.activeGraphConfig = activeGraphConfig;
     graphStore.mapGrapher = mapGrapher;
@@ -205,6 +218,7 @@ export function bootstrapViewer(): () => void {
             return;
         }
 
+        unbindGraphTouch?.();
         if (graph) {
             graph.destroy();
         }
@@ -232,6 +246,7 @@ export function bootstrapViewer(): () => void {
         );
         graph = newGraph;
         graphStore.graph = newGraph;
+        unbindGraphTouch = bindGraphTouch(canvas, newGraph, flightLog);
 
         setVideoInTime(null);
         setVideoOutTime(null);
@@ -274,7 +289,7 @@ export function bootstrapViewer(): () => void {
             } else if (kind === "video") {
                 loadVideo(file);
             } else {
-                void loadWorkspaces(file, workspaceStore, onSwitchWorkspace);
+                void loadWorkspaces(file, workspaceStore, onSwitchWorkspace, () => chartUnits);
             }
         }
 
@@ -377,6 +392,37 @@ export function bootstrapViewer(): () => void {
         activeGraphConfig.adaptGraphs(loadedFlightLog(), newConfig);
 
         prefs.set("graphConfig", newConfig);
+    }
+
+    /** The units the graph bounds in memory and in storage are in; set from storage at startup. */
+    let chartUnits: ChartUnits = LEGACY_CHART_UNITS;
+
+    /**
+     * Graph bounds are stored in chart units, which follow the app-wide display units. When those differ
+     * from the units the bounds were saved in (changed now, or in Options while the viewer was closed),
+     * convert every copy of the bounds so each keeps the raw range it stood for.
+     */
+    function syncChartUnits() {
+        const units = currentChartUnits();
+        if (sameChartUnits(chartUnits, units)) {
+            return;
+        }
+        rescaleGraphBounds(
+            [
+                activeGraphConfig.getGraphs(),
+                graphStore.graphConfig,
+                graphStore.lastGraphConfig,
+                ...workspaceStore.workspaceGraphConfigs.map((workspace) => workspace?.graphConfig),
+            ],
+            chartUnits,
+            units,
+        );
+        chartUnits = units;
+        prefs.set(CHART_UNITS_PREF, units);
+        prefs.set("workspaceGraphConfigs", workspaceStore.workspaceGraphConfigs);
+        if (graphStore.graphConfig) {
+            prefs.set("graphConfig", graphStore.graphConfig);
+        }
     }
 
     // Store to local cache and update Workspace Selector control
@@ -551,6 +597,17 @@ export function bootstrapViewer(): () => void {
         );
         cleanupFns.push(stopSticksWatch);
 
+        // The speed and altitude units are the app-wide preference, which Options can change at any time,
+        // or speed in m/s from the viewer's own settings.
+        const stopUnitsWatch = watch([displayUnits.unitSystem, () => userSettings.speedInMetersPerSecond], () => {
+            syncChartUnits();
+            if (graph) {
+                graph.refreshGraphConfig();
+                invalidateGraph();
+            }
+        });
+        cleanupFns.push(stopUnitsWatch);
+
         function handleGraphCanvasWheel(e: WheelEvent, delta: number) {
             const zoomStep = 10 + (e.altKey ? 15 : 0);
             if (delta < 0) {
@@ -678,6 +735,13 @@ export function bootstrapViewer(): () => void {
             }
         });
 
+        // Only once the workspaces and the saved graphConfig are in: converting before either loads would
+        // record the current units for bounds still in the old ones.
+        prefs.get(CHART_UNITS_PREF, function (units) {
+            chartUnits = parseChartUnits(units) ?? LEGACY_CHART_UNITS;
+        });
+        syncChartUnits();
+
         // Get the offsetCache buffer
         prefs.get("offsetCache", function (item) {
             if (item) {
@@ -778,7 +842,7 @@ export function bootstrapViewer(): () => void {
     };
     appStore.exportWorkspaces = () => {
         setGraphState(GRAPH_STATE_PAUSED);
-        void saveWorkspaces(workspaceStore.workspaceGraphConfigs);
+        void saveWorkspaces(workspaceStore.workspaceGraphConfigs, undefined, chartUnits);
     };
     appStore.saveUserSettings = (newSettings) => {
         settingsStore.saveAll(newSettings);

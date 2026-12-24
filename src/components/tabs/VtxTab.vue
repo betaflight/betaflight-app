@@ -11,9 +11,9 @@
                     <p v-html="$t('vtxHelp')"></p>
                 </UiBox>
 
-                <!-- Not supported -->
+                <!-- Not supported: guidance depends on where this firmware sets the VTX protocol and port -->
                 <UiBox highlight v-show="!vtxSupported" class="mt-3 w-full sm:w-96">
-                    <div v-html="$t('vtxMessageNotSupported')"></div>
+                    <div v-html="$t(notSupportedMessageKey)"></div>
                 </UiBox>
 
                 <!-- Table not configured / factory bands warnings -->
@@ -430,8 +430,10 @@ import { useInterval } from "../../composables/useInterval";
 import { useSaving } from "../../composables/useSaving";
 import { useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
+import { usePortsReadOnly } from "@/composables/ports/usePortsReadOnly";
 import { PORT_NONE } from "@/composables/ports/portNames";
 import { useTranslation } from "i18next-vue";
+import { registerTabSave } from "@/js/unsaved_changes";
 
 export default defineComponent({
     name: "VtxTab",
@@ -519,6 +521,17 @@ export default defineComponent({
             () => mspVtx.value && vtxPortIdentifier.value === PORT_NONE && osdPortIdentifier.value !== PORT_NONE,
         );
 
+        // Before API 1.49 the protocol and port are serial functions on the Ports tab. From 1.49 they
+        // are settings shown in the device box below; if it is missing, vtx_uart could not be read:
+        // the build lacks VTX support or the CLI read failed, and this cannot tell which.
+        const portsReadOnly = usePortsReadOnly();
+        const notSupportedMessageKey = computed(() => {
+            if (!portsReadOnly.value) {
+                return "vtxMessageNotSupportedPortsTab";
+            }
+            return vtxPortAvailable.value ? "vtxMessageNotSupported" : "vtxMessageNotSupportedPortUnreadable";
+        });
+
         // vtxDevType_e keeps index 2 open, so the firmware lookup names it RESERVED.
         const vtxProtocolOptions = computed(() => vtxProtocolValues.value.filter(({ value }) => value !== "RESERVED"));
 
@@ -594,19 +607,22 @@ export default defineComponent({
             i18n.localizePage();
         });
 
-        const handleSave = () =>
-            runSave(async () => {
-                // Warn before a pick that would take a port from another feature; a cancel here
-                // leaves the save untouched, before anything has been written to the FC.
-                if (!(await confirmPortConflicts())) {
-                    return;
-                }
+        const handleSave = async () => {
+            // Warn before a pick that would take a port from another feature; a cancel here
+            // leaves the save untouched, before anything has been written to the FC, and counts
+            // as not saved.
+            if (!(await confirmPortConflicts())) {
+                return false;
+            }
 
+            return runSave(async () => {
                 await saveVtx(writeVtxPort);
                 await loadVtxConfig();
                 await loadVtxPort();
                 await loadOsdPort();
             });
+        };
+        registerTabSave(() => handleSave());
 
         // --- VTX Table count setters (with change tracking) ---
 
@@ -748,6 +764,7 @@ export default defineComponent({
             vtxProtocolOptions,
             vtxPortFollowsOsd,
             vtxPortShown,
+            notSupportedMessageKey,
             savePending,
             factoryBandsSupported,
             frequencyMode,

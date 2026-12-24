@@ -20,7 +20,7 @@
  */
 
 import { defineStore } from "pinia";
-import { ref } from "vue";
+import { computed, ref } from "vue";
 
 /** Tabs usable without a flight controller. */
 export const DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED: readonly string[] = [
@@ -31,6 +31,7 @@ export const DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED: readonly string[] = [
     "user_profile",
     "backups",
     "flight_plan",
+    "mavlink",
     "autotune",
     "blackbox_viewer",
 ];
@@ -65,6 +66,7 @@ export const DEFAULT_CLOUD_BUILD_TAB_OPTIONS: readonly string[] = [
     "servos",
     "vtx",
     "flight_plan",
+    "mavlink",
 ];
 
 /** Every flight controller tab, for firmware that does not report its build options. */
@@ -73,14 +75,25 @@ export const DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED: readonly string[] = [
     ...DEFAULT_CLOUD_BUILD_TAB_OPTIONS,
 ];
 
+/** Tabs that hold the link for a CLI session, so live data is not polled while they are open. */
+export const TABS_WITHOUT_LIVE_DATA: readonly string[] = ["cli", "presets"];
+
 export const useNavigationStore = defineStore("navigation", () => {
     /** The mounted tab's key, or null before the first tab mounts. */
     const activeTab = ref<string | null>(null);
+
+    const liveDataPolled = computed(() => !TABS_WITHOUT_LIVE_DATA.includes(activeTab.value ?? ""));
 
     const tabSwitchInProgress = ref(false);
 
     /** A tab to open once the current connection has been torn down (set to reach the flasher). */
     const pendingTab = ref<string | null>(null);
+
+    /**
+     * A tab to open on the next connect, in place of the default (set by a save that reboots),
+     * with the sidebar mode it was opened from.
+     */
+    const tabAfterReconnect = ref<{ tab: string; mode: string } | null>(null);
 
     /** The tabs the sidebar shows and switchTab accepts. */
     const allowedTabs = ref<string[]>([...DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED]);
@@ -96,8 +109,10 @@ export const useNavigationStore = defineStore("navigation", () => {
 
     return {
         activeTab,
+        liveDataPolled,
         tabSwitchInProgress,
         pendingTab,
+        tabAfterReconnect,
         allowedTabs,
         expertMode,
         optionsDialogOpen,

@@ -51,6 +51,15 @@ import type { UsbInterfaceDescriptor } from "./UsbDfuDescriptors";
 // Error constant used when an already-authorized DFU device isn't found
 export const DFU_AUTH_REQUIRED = "DFU_AUTH_REQUIRED";
 
+/**
+ * Pause before reading the option bytes, in milliseconds. The UM324xF ROM boot loader
+ * (BF_UM3241F_V01) never answers an option-bytes UPLOAD sent straight after the GETSTATUS
+ * that follows ABORT, and stays wedged until it is power cycled; 10 ms later the read
+ * succeeds. Flash reads need no such pause. WebUSB's own latency happened to cover it;
+ * the native Tauri transport is fast enough to hit it. Paid once per flash.
+ */
+const OPTION_BYTES_SETTLE_MS = 10;
+
 export class DFUAuthRequiredError extends Error {
     readonly code = DFU_AUTH_REQUIRED;
 
@@ -354,6 +363,9 @@ export class UsbDfuProtocol extends EventTarget {
         const connectionStore = useConnectionStore();
         if (this._connecting) {
             console.warn(`${this.logHead} Connect already in progress, ignoring duplicate call`);
+            // Release the caller's flasher UI, which entered flashingInProgress for this request. The
+            // session in progress keeps its own options, so this doesn't touch it.
+            options?.resetFlashingState?.();
             return;
         }
         this._connecting = true;
@@ -1199,7 +1211,9 @@ export class UsbDfuProtocol extends EventTarget {
             this.clearStatus(() => this.unprotect());
         } else if (loadAddressResponse[4] === this.state.dfuDNLOAD_IDLE) {
             console.log(`${this.logHead} Address load for option bytes sector succeeded.`);
-            this.clearStatus(() => this.readOptionBytes(optionBytes));
+            this.clearStatus(() => {
+                setTimeout(() => this.readOptionBytes(optionBytes), OPTION_BYTES_SETTLE_MS);
+            });
         } else {
             gui_log(i18n.getMessage("stm32AddressLoadUnknown"));
             this.cleanup();

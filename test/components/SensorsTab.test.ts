@@ -4,15 +4,20 @@ import { createPinia, setActivePinia } from "pinia";
 import { ref } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import SensorsTab from "../../src/components/tabs/SensorsTab.vue";
+import AlignmentAngles from "../../src/components/elements/AlignmentAngles.vue";
 import * as timers from "../../src/js/timers";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { ipCoordinates } from "../../src/js/utils/ipGeolocation";
 import MSP from "../../src/js/msp";
 import MSPCodes from "../../src/js/msp/MSPCodes";
 import { gui_log } from "../../src/js/gui_log";
+import { isMspCliSupported, send as cliSend } from "../../src/composables/useMspCliSession";
+import { characterizeTumble } from "../../src/js/utils/magCharacterizationCompute";
+import { boardMatrixOf } from "../../src/js/utils/boardAlignment";
 
 const data = vi.hoisted(() => ({
     loadSensorsConfig: vi.fn(),
+    loadBoardAlignment: vi.fn(),
     sendSensorsConfig: vi.fn(),
     loadGpsData: vi.fn(),
     startAccCalibration: vi.fn(),
@@ -23,7 +28,8 @@ const data = vi.hoisted(() => ({
 }));
 const gates = vi.hoisted(() => [] as { value: unknown }[][]);
 const writeFeaturePort = vi.hoisted(() => vi.fn());
-const saveAndReboot = vi.hoisted(() => vi.fn());
+const saveToEeprom = vi.hoisted(() => vi.fn());
+const reboot = vi.hoisted(() => vi.fn());
 
 vi.mock("../../src/js/timers", () => ({
     addInterval: vi.fn(),
@@ -73,7 +79,11 @@ vi.mock("../../src/composables/useDronecanDevice", () => ({
         write: async () => {},
     }),
 }));
-vi.mock("../../src/composables/useReboot", () => ({ useReboot: () => ({ saveAndReboot }) }));
+vi.mock("../../src/composables/useReboot", () => ({ useReboot: () => ({ saveToEeprom, reboot }) }));
+vi.mock("../../src/js/tab_adapters", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("../../src/js/tab_adapters")>()),
+    tabSwitchCleanup: (callback: () => void) => callback(),
+}));
 vi.mock("../../src/js/utils/ipGeolocation", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/utils/ipGeolocation")>()),
     ipCoordinates: vi.fn(),
@@ -86,6 +96,16 @@ vi.mock("../../src/js/localization", () => ({
     },
 }));
 vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
+const dialogOpen = vi.hoisted(() => vi.fn());
+vi.mock("../../src/js/utils/magCharacterizationCompute", async (importOriginal) => {
+    const original = await importOriginal<typeof import("../../src/js/utils/magCharacterizationCompute")>();
+    return { ...original, characterizeTumble: vi.fn(original.characterizeTumble) };
+});
+vi.mock("../../src/composables/useMspCliSession", async (importOriginal) => {
+    const original = await importOriginal<typeof import("../../src/composables/useMspCliSession")>();
+    return { ...original, isMspCliSupported: vi.fn(original.isMspCliSupported), send: vi.fn(original.send) };
+});
+vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({ open: dialogOpen, close: vi.fn() }) }));
 
 function mountTab() {
     return shallowMount(SensorsTab, { global: { renderStubDefaultSlot: true, mocks: { $t: (key: string) => key } } });
@@ -110,6 +130,25 @@ function registered(spy: (...args: never[]) => unknown, name: string) {
     return call as [string, () => void, number, boolean?];
 }
 
+/** The tab with a full calibration result solved under board yaw 90, ready for Apply. */
+async function mountWithFullCalResult() {
+    const wrapper = mountTab();
+    await flushPromises();
+    const vm = wrapper.vm as unknown as {
+        fullCalResult: unknown;
+        launchingWizard: boolean;
+        sensorAlignment: { align_mag: number };
+        cal: { writeCalValues: unknown };
+        applyFullCal: () => Promise<void>;
+    };
+    vm.fullCalResult = {
+        preset: 1,
+        offsets: { x: 1, y: 2, z: 3 },
+        capturedUnder: { boardAlignment: { roll: 0, pitch: 0, yaw: 90 } },
+    };
+    return { wrapper, vm };
+}
+
 /** The callback the tab handed to a mocked request. */
 function replyOf(request: ReturnType<typeof vi.fn>) {
     return request.mock.lastCall?.[0] as () => void;
@@ -124,7 +163,7 @@ describe("SensorsTab MSP wiring", () => {
         data.loadSensorsConfig.mockResolvedValue(undefined);
         data.sendSensorsConfig.mockResolvedValue(undefined);
         data.loadGpsData.mockResolvedValue(undefined);
-        saveAndReboot.mockResolvedValue(undefined);
+        saveToEeprom.mockResolvedValue(undefined);
         writeFeaturePort.mockResolvedValue(undefined);
 
         const fcStore = useFlightControllerStore();
@@ -237,7 +276,287 @@ describe("SensorsTab MSP wiring", () => {
         release();
         await flushPromises();
         expect(writeFeaturePort).toHaveBeenCalled();
-        expect(saveAndReboot).toHaveBeenCalledOnce();
+        expect(saveToEeprom).toHaveBeenCalledOnce();
+        expect(reboot).toHaveBeenCalledOnce();
+    });
+});
+
+describe("SensorsTab board alignment wizard", () => {
+    beforeEach(() => {
+        vi.resetAllMocks();
+        setActivePinia(createPinia());
+        localStorage.clear();
+        data.loadSensorsConfig.mockResolvedValue(undefined);
+        data.loadGpsData.mockResolvedValue(undefined);
+
+        const fcStore = useFlightControllerStore();
+        fcStore.config.apiVersion = "1.48.0";
+        fcStore.config.activeSensors = 0b11;
+        Object.assign(fcStore.boardAlignment, { roll: 0, pitch: 0, yaw: 90 });
+    });
+
+    it("starts from the alignment re-read from the FC, not from unsaved edits or a failed save's attempt", async () => {
+        const fcStore = useFlightControllerStore();
+        const wrapper = mountTab();
+        await flushPromises();
+
+        const angles = wrapper.findAllComponents(AlignmentAngles)[0];
+        angles.vm.$emit("update:roll", 45);
+        angles.vm.$emit("update:pitch", 180);
+        angles.vm.$emit("update:yaw", 270);
+        await flushPromises();
+
+        // a save that failed after writing the store leaves the attempted values there
+        Object.assign(fcStore.boardAlignment, { roll: 45, pitch: 180, yaw: 270 });
+        data.loadBoardAlignment.mockImplementation(async () => {
+            Object.assign(fcStore.boardAlignment, { roll: 0, pitch: 0, yaw: 90 });
+        });
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+
+        expect(data.loadBoardAlignment).toHaveBeenCalledOnce();
+        expect(dialogOpen).toHaveBeenCalledOnce();
+        expect(dialogOpen.mock.calls[0][1]).toEqual({
+            currentAlignment: { roll: 0, pitch: 0, yaw: 90 },
+            pendingAlignment: { roll: 45, pitch: 180, yaw: 270 },
+            accCalibration: null,
+        });
+    });
+
+    it("passes the FC's accelerometer calibration so the wizard can undo it", async () => {
+        vi.mocked(isMspCliSupported).mockReturnValue(true);
+        vi.mocked(cliSend).mockResolvedValue(["acc_calibration = 12,-34,-4096,1"]);
+        const wrapper = mountTab();
+        await flushPromises();
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+
+        expect(cliSend).toHaveBeenCalledWith("get acc_calibration");
+        expect(dialogOpen.mock.calls[0][1]).toMatchObject({ accCalibration: [12, -34, -4096] });
+    });
+
+    it("launches the wizard on an uncalibrated accelerometer", async () => {
+        useFlightControllerStore().config.configurationProblems = 1; // PROBLEM_ACC_NEEDS_CALIBRATION
+        const wrapper = mountTab();
+        await flushPromises();
+
+        const launch = wrapper
+            .findAllComponents(UButton)
+            .find((b) => b.props("label") === "boardAlignmentWizard-Launch");
+        expect(launch?.props("disabled")).toBe(false);
+    });
+
+    it("does not launch the wizard when the alignment cannot be read from the FC", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        data.loadBoardAlignment.mockRejectedValue(new Error("timeout"));
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+
+        expect(dialogOpen).not.toHaveBeenCalled();
+        expect(gui_log).toHaveBeenCalledWith("boardAlignmentWizard-AlignmentReadFailed");
+    });
+
+    it("does not open the wizard when the tab closes during the accelerometer read", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        vi.mocked(isMspCliSupported).mockReturnValue(true);
+        let cancel!: (reason: Error) => void;
+        vi.mocked(cliSend).mockImplementation(
+            () =>
+                new Promise((_, reject) => {
+                    cancel = reject;
+                }),
+        );
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+        wrapper.unmount();
+        cancel(new Error("cancelled")); // a tab change cancels the pending request
+        await flushPromises();
+
+        expect(dialogOpen).not.toHaveBeenCalled();
+    });
+
+    it("does not save while the alignment is being read", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        let release!: () => void;
+        data.loadBoardAlignment.mockImplementation(
+            () =>
+                new Promise<void>((resolve) => {
+                    release = resolve;
+                }),
+        );
+        data.sendSensorsConfig.mockResolvedValue(undefined);
+        saveToEeprom.mockResolvedValue(undefined);
+        writeFeaturePort.mockResolvedValue(undefined);
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        clickButton(wrapper, "saveAndReboot");
+        await flushPromises();
+        expect(data.sendSensorsConfig).not.toHaveBeenCalled();
+
+        release();
+        await flushPromises();
+        expect(data.sendSensorsConfig).not.toHaveBeenCalled();
+    });
+
+    it("does not read the alignment while a save is in progress", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        let release!: () => void;
+        data.sendSensorsConfig.mockImplementation(
+            () =>
+                new Promise<void>((resolve) => {
+                    release = resolve;
+                }),
+        );
+        data.loadBoardAlignment.mockResolvedValue(undefined);
+        saveToEeprom.mockResolvedValue(undefined);
+        writeFeaturePort.mockResolvedValue(undefined);
+
+        clickButton(wrapper, "saveAndReboot");
+        await flushPromises();
+        expect(data.sendSensorsConfig).toHaveBeenCalledOnce();
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+        expect(data.loadBoardAlignment).not.toHaveBeenCalled();
+        expect(dialogOpen).not.toHaveBeenCalled();
+
+        release();
+        await flushPromises();
+    });
+
+    it("does not launch the wizard during a full magnetometer Apply", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        const vm = wrapper.vm as unknown as { isSavingCal: boolean };
+        vm.isSavingCal = true;
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+
+        expect(data.loadBoardAlignment).not.toHaveBeenCalled();
+        expect(dialogOpen).not.toHaveBeenCalled();
+    });
+
+    it("does not start a full magnetometer Apply while the alignment is being read", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        const vm = wrapper.vm as unknown as {
+            fullCalResult: unknown;
+            cal: { writeCalValues: unknown };
+            applyFullCal: () => Promise<void>;
+        };
+        vm.fullCalResult = { preset: 1, offsets: { x: 1, y: 2, z: 3 } };
+        vm.cal.writeCalValues = vi.fn().mockResolvedValue({ ok: true });
+        data.loadBoardAlignment.mockReturnValue(new Promise<void>(() => {}));
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await vm.applyFullCal();
+
+        expect(vm.cal.writeCalValues).not.toHaveBeenCalled();
+        expect(gui_log).not.toHaveBeenCalledWith("magCalibrationFullApplied");
+    });
+
+    it("solves the full calibration with the board alignment the samples were captured under", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        const vm = wrapper.vm as unknown as {
+            fullCalResult: { capturedUnder: { boardAlignment: unknown } } | null;
+            cal: { samples: unknown[] };
+            acceptFullCal: (geoRef: unknown) => Promise<void>;
+        };
+        vm.cal.samples = Array.from({ length: 40 }, () => ({ x: 0, y: 0, z: 0 }));
+        vi.mocked(characterizeTumble).mockReturnValue({ ok: true } as ReturnType<typeof characterizeTumble>);
+
+        await vm.acceptFullCal({ inclination: 60, declination: 0 });
+
+        // The FC in this block applies board yaw 90. JSON drops the sign of zero.
+        const yaw90 = { roll: 0, pitch: 0, yaw: 90 };
+        const passed = vi.mocked(characterizeTumble).mock.lastCall?.[0].boardMatrix;
+        expect(JSON.stringify(passed)).toBe(JSON.stringify(boardMatrixOf(yaw90)));
+        expect(vm.fullCalResult?.capturedUnder.boardAlignment).toEqual(yaw90);
+    });
+
+    it("reports a failure instead of success when the full Apply's save is refused", async () => {
+        const { vm } = await mountWithFullCalResult();
+        // a wizard launch that lands while the offset write is pending makes saveConfig() refuse
+        vm.cal.writeCalValues = vi.fn(async () => {
+            vm.launchingWizard = true;
+            return { ok: true };
+        });
+
+        await vm.applyFullCal();
+
+        expect(gui_log).toHaveBeenCalledWith("magCalibrationSaveError");
+        expect(gui_log).not.toHaveBeenCalledWith("magCalibrationFullApplied");
+    });
+
+    it("saves the solved alignments when the form changes during the offset write", async () => {
+        data.sendSensorsConfig.mockResolvedValue(undefined);
+        saveToEeprom.mockResolvedValue(undefined);
+        writeFeaturePort.mockResolvedValue(undefined);
+        const { wrapper, vm } = await mountWithFullCalResult();
+        vm.cal.writeCalValues = vi.fn(async () => {
+            wrapper.findAllComponents(AlignmentAngles)[0].vm.$emit("update:yaw", 180);
+            vm.sensorAlignment.align_mag = 5;
+            return { ok: true };
+        });
+
+        await vm.applyFullCal();
+
+        expect(data.sendSensorsConfig).toHaveBeenCalledOnce();
+        expect(useFlightControllerStore().boardAlignment).toMatchObject({ roll: 0, pitch: 0, yaw: 90 });
+        expect(useFlightControllerStore().sensorAlignment.align_mag).toBe(1);
+    });
+
+    it("disables Save and Reboot while the full Apply writes the offsets", async () => {
+        const { wrapper, vm } = await mountWithFullCalResult();
+        vm.sensorAlignment.align_mag = 5; // an unsaved edit enables Save
+        await flushPromises();
+        let release!: () => void;
+        vm.cal.writeCalValues = vi.fn(
+            () =>
+                new Promise((resolve) => {
+                    release = () => resolve({ ok: false });
+                }),
+        );
+        const save = () => wrapper.findAllComponents(UButton).find((b) => b.props("label") === "saveAndReboot")!;
+        expect(save().props("disabled")).toBe(false);
+
+        const apply = vm.applyFullCal();
+        await flushPromises();
+        expect(save().props("disabled")).toBe(true);
+
+        release();
+        await apply;
+    });
+
+    it("ignores a second click while the alignment is being read", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        let release!: () => void;
+        data.loadBoardAlignment.mockImplementation(
+            () =>
+                new Promise<void>((resolve) => {
+                    release = resolve;
+                }),
+        );
+
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        release();
+        await flushPromises();
+
+        expect(data.loadBoardAlignment).toHaveBeenCalledOnce();
+        expect(dialogOpen).toHaveBeenCalledOnce();
     });
 });
 
