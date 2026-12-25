@@ -247,7 +247,7 @@ export default defineComponent({
                 },
                 { type: "separator" },
             ];
-            const tabKeys = new Set(["backups", "user_profile"]);
+            const tabKeys = new Set(["backups", "cloud_logs", "user_profile"]);
             const trailingItems: DropdownMenuItem[] = [
                 { type: "separator" },
                 {

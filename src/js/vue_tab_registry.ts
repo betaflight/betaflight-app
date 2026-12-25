@@ -27,6 +27,7 @@ import ServosTab from "../components/tabs/ServosTab.vue";
 import ConfigurationTab from "../components/tabs/ConfigurationTab.vue";
 import UserProfileTab from "../components/tabs/UserProfileTab.vue";
 import BackupsTab from "../components/tabs/BackupsTab.vue";
+import CloudLogsTab from "../components/tabs/CloudLogsTab.vue";
 import LoggingTab from "../components/tabs/LoggingTab.vue";
 import GpsTab from "../components/tabs/GpsTab.vue";
 import AuxiliaryTab from "../components/tabs/AuxiliaryTab.vue";
@@ -59,6 +60,7 @@ export const VueTabComponents = {
     configuration: ConfigurationTab,
     user_profile: UserProfileTab,
     backups: BackupsTab,
+    cloud_logs: CloudLogsTab,
     logging: LoggingTab,
     gps: GpsTab,
     auxiliary: AuxiliaryTab,

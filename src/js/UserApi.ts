@@ -90,6 +90,63 @@ export interface BackupFile {
     file: string;
 }
 
+/** The largest blackbox log the user API stores. */
+export const MAX_CLOUD_LOG_BYTES = 64 * 1024 * 1024;
+
+/** How many logs a standard account keeps; its next upload deletes the oldest. */
+export const STANDARD_CLOUD_LOG_LIMIT = 5;
+
+/** A blackbox log as `/api/logs` lists it. The server reads the last four from the log's own header. */
+export interface CloudLog {
+    id: string;
+    name: string;
+    description?: string;
+    created: string;
+    size: number;
+    sessions: number;
+    firmware?: string;
+    board?: string;
+    craft?: string;
+    logStart?: string;
+}
+
+/** `/api/logs`. `message` is set for standard accounts only. */
+export interface CloudLogList {
+    logs?: CloudLog[];
+    used?: number;
+    message?: string;
+}
+
+/** The body of `PUT /api/logs/{id}`. `null` clears a field. */
+export interface CloudLogUpdate {
+    name?: string | null;
+    description?: string | null;
+}
+
+export interface CloudLogUploadOptions {
+    /** Called with the fraction of the request body sent, from 0 to 1. */
+    onProgress?: (fraction: number) => void;
+    signal?: AbortSignal;
+}
+
+/** A failed log request. `retryAfterSeconds` is set when the server throttled the upload. */
+export class CloudLogError extends Error {
+    readonly status: number;
+    readonly retryAfterSeconds: number | null;
+
+    constructor(status: number, message: string, retryAfterSeconds: number | null = null) {
+        super(message);
+        this.name = "CloudLogError";
+        this.status = status;
+        this.retryAfterSeconds = retryAfterSeconds;
+    }
+}
+
+function retryAfterSeconds(header: string | null): number | null {
+    const seconds = Number.parseInt(header ?? "", 10);
+    return Number.isFinite(seconds) && seconds >= 0 ? seconds : null;
+}
+
 /** What UserApi needs from LoginApi. */
 export type AccessTokenSource = Pick<LoginApi, "getAccessToken" | "signOut">;
 
@@ -345,5 +402,102 @@ export default class UserApi {
         if (!response.ok) {
             throw new Error(await response.text());
         }
+    }
+
+    /* User Blackbox Log Functionality */
+    async _logRequest(path: string, init: RequestInit = {}): Promise<Response> {
+        const authHeaders = await this._authHeaders();
+        const response = await fetch(`${this._url}/api/logs${path}`, {
+            ...init,
+            headers: { ...init.headers, ...authHeaders },
+        });
+        if (!response.ok) {
+            throw new CloudLogError(
+                response.status,
+                (await response.text()) || response.statusText,
+                retryAfterSeconds(response.headers.get("Retry-After")),
+            );
+        }
+        return response;
+    }
+
+    async getLogs(): Promise<CloudLogList> {
+        const response = await this._logRequest("", { method: "GET" });
+        return await response.json();
+    }
+
+    async downloadLogFile(logId: CloudLog["id"]): Promise<ArrayBuffer> {
+        const response = await this._logRequest(`/${encodeURIComponent(logId)}/file`, { method: "GET" });
+        return await response.arrayBuffer();
+    }
+
+    async updateLog(logId: CloudLog["id"], update: CloudLogUpdate): Promise<CloudLog> {
+        const response = await this._logRequest(`/${encodeURIComponent(logId)}`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(update),
+        });
+        return await response.json();
+    }
+
+    async deleteLog(logId: CloudLog["id"]): Promise<void> {
+        await this._logRequest(`/${encodeURIComponent(logId)}`, { method: "DELETE" });
+    }
+
+    /**
+     * Upload one blackbox log. Uploading a log the account already has returns the stored entry.
+     * XMLHttpRequest rather than fetch, because only XMLHttpRequest reports upload progress.
+     * @param name the name the log is stored under, sent as the multipart file name
+     */
+    async uploadLog(log: Blob, name: string, { onProgress, signal }: CloudLogUploadOptions = {}): Promise<CloudLog> {
+        const authHeaders = await this._authHeaders();
+        const body = new FormData();
+        body.append("file", log, name);
+
+        return await new Promise<CloudLog>((resolve, reject) => {
+            const request = new XMLHttpRequest();
+            const abort = () => request.abort();
+
+            request.open("POST", `${this._url}/api/logs/file`);
+            request.setRequestHeader("Authorization", authHeaders.Authorization);
+            request.upload.onprogress = (event) => {
+                if (event.lengthComputable && event.total > 0) {
+                    onProgress?.(event.loaded / event.total);
+                }
+            };
+            request.onload = () => {
+                signal?.removeEventListener("abort", abort);
+                if (request.status >= 200 && request.status < 300) {
+                    try {
+                        resolve(JSON.parse(request.responseText));
+                    } catch (error) {
+                        reject(error);
+                    }
+                    return;
+                }
+                reject(
+                    new CloudLogError(
+                        request.status,
+                        request.responseText || request.statusText,
+                        retryAfterSeconds(request.getResponseHeader("Retry-After")),
+                    ),
+                );
+            };
+            request.onerror = () => {
+                signal?.removeEventListener("abort", abort);
+                reject(new CloudLogError(0, "Network error"));
+            };
+            request.onabort = () => {
+                signal?.removeEventListener("abort", abort);
+                reject(new DOMException("Upload cancelled", "AbortError"));
+            };
+
+            if (signal?.aborted) {
+                reject(new DOMException("Upload cancelled", "AbortError"));
+                return;
+            }
+            signal?.addEventListener("abort", abort);
+            request.send(body);
+        });
     }
 }

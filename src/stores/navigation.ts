@@ -30,6 +30,7 @@ export const DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED: readonly string[] = [
     "help",
     "user_profile",
     "backups",
+    "cloud_logs",
     "flight_plan",
     "mavlink",
     "autotune",

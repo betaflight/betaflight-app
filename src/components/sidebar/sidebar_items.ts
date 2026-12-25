@@ -106,6 +106,7 @@ export const sidebarItems: SidebarItem[] = [
     { key: "log", mode: "shared", i18n: "tabLog", icon: "i-lucide-file-text", expert: true, hideInSidebar: true },
 
     { key: "backups", mode: "loggedin", i18n: "tabBackups", icon: "i-lucide-database", hideInSidebar: true },
+    { key: "cloud_logs", mode: "loggedin", i18n: "tabCloudLogs", icon: "i-lucide-line-chart", hideInSidebar: true },
     { key: "user_profile", mode: "loggedin", i18n: "tabUserProfile", icon: "i-lucide-user", hideInSidebar: true },
 ];
 
