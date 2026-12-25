@@ -23,7 +23,11 @@ import { reactive, computed } from "vue";
 import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
-import { exitAndReconnect, findCliError, isConnectionClosedError, saveAndReconnect, send } from "./useMspCliSession";
+import MSP from "../js/msp";
+import MSPCodes from "../js/msp/MSPCodes";
+import { readArmed } from "../js/msp/armedState";
+import { isMspCancelled } from "../js/msp/mspErrors";
+import { exitAndReconnect, findCliError, isConnectionClosedError, send } from "./useMspCliSession";
 import { withSaveFailureMessage } from "./useSaving";
 
 const STORAGE_KEY = "flightPlans";
@@ -536,36 +540,51 @@ export function useFlightPlan() {
         }
     };
 
+    // An armed FC ignores CLI commands, so send none unless the FC reports that it is disarmed.
+    const assertDisarmed = async () => {
+        let armed: boolean;
+        try {
+            armed = await readArmed();
+        } catch (error) {
+            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCStateUnknown"));
+        }
+        if (armed) {
+            throw withSaveFailureMessage(new Error("The FC is armed"), i18n.getMessage("flightPlanFCArmed"));
+        }
+    };
+
+    // Writes the FC RAM to the EEPROM. The FC does not reboot. A refused write resolves too.
+    const writeEeprom = async () => {
+        const response = await MSP.promise(MSPCodes.MSP_EEPROM_WRITE);
+        if (!response || response.unsupported === 1) {
+            throw new Error("The FC refused to write the EEPROM");
+        }
+    };
+
     // Sends waypoint commands, then saves them. A failure is thrown, so that no caller takes it for a success.
     const writeToFC = async (commands: string[]) => {
+        await assertDisarmed();
         try {
             for (const command of commands) {
                 await sendCliCommand(command);
             }
+            await writeEeprom();
         } catch (error) {
-            // The FC RAM can hold a partial plan. `exit` drops it and reboots with the plan in
-            // EEPROM. After a port close, send no `exit`.
-            if (!isConnectionClosedError(error)) {
-                await exitAndReconnect();
+            // The link closed, or a tab change cancelled the wait for a write that was already sent.
+            if (isConnectionClosedError(error) || isMspCancelled(error)) {
+                throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
             }
-            throw error;
-        }
-
-        // Persist to EEPROM. The FC reboots, and the app reconnects.
-        const { ok, error } = await saveAndReconnect();
-        if (!ok) {
-            throw error ?? new Error("save failed");
+            // The FC RAM can hold a plan that is not complete or not saved. `exit` reboots the FC
+            // with the plan in the EEPROM, so that the FC cannot fly a partial plan.
+            await exitAndReconnect();
+            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveReverted"));
         }
     };
 
     // Save waypoints to flight controller via CLI
     const saveToFC = async (): Promise<void> => {
         const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
-        try {
-            await writeToFC(["waypoint clear", ...sorted.map((wp, index) => waypointToCliCommand(wp, index))]);
-        } catch (error) {
-            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
-        }
+        await writeToFC(["waypoint clear", ...sorted.map((wp, index) => waypointToCliCommand(wp, index))]);
         gui_log(i18n.getMessage("flightPlanSavedToFC"));
 
         // Also cache to localStorage
@@ -575,11 +594,7 @@ export function useFlightPlan() {
 
     // Clear waypoints on the flight controller
     const clearOnFC = async (): Promise<void> => {
-        try {
-            await writeToFC(["waypoint clear"]);
-        } catch (error) {
-            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
-        }
+        await writeToFC(["waypoint clear"]);
         gui_log(i18n.getMessage("flightPlanClearedFC"));
     };
 

@@ -3521,6 +3521,15 @@
     "flightPlanFCSaveError": {
         "message": "Failed to save flight plan to flight controller"
     },
+    "flightPlanFCSaveReverted": {
+        "message": "Failed to save the flight plan to the flight controller. It restarts with its stored plan. The plan in the app did not change."
+    },
+    "flightPlanFCArmed": {
+        "message": "The flight controller is armed. Nothing was changed. Disarm it and try again."
+    },
+    "flightPlanFCStateUnknown": {
+        "message": "The flight controller did not report whether it is armed. Nothing was changed."
+    },
     "flightPlanFCEmpty": {
         "message": "No waypoints found on flight controller"
     },

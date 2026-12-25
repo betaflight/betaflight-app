@@ -22,15 +22,20 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent, nextTick, reactive } from "vue";
 import { createPinia, setActivePinia } from "pinia";
+import MSPCodes from "@/js/msp/MSPCodes";
 
 const connectionState = reactive({ connectionValid: true });
 const buildOptionsState = reactive({ hasFlightPlan: true });
 const sendCliCommandMock = vi.fn();
+const mspPromiseMock = vi.fn();
 const scheduleReconnectMock = vi.fn();
 
 vi.mock("@/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
-vi.mock("@/js/msp", () => ({ default: { send_cli_command: sendCliCommandMock } }));
+vi.mock("@/js/msp", () => ({
+    default: { send_cli_command: sendCliCommandMock, promise: mspPromiseMock },
+}));
+vi.mock("@/js/msp/armedState", () => ({ readArmed: async () => false }));
 vi.mock("@/js/connection_session", () => ({
     prepareRebootReconnect: () => ({ schedule: scheduleReconnectMock, cancel: vi.fn() }),
 }));
@@ -111,6 +116,7 @@ describe("FlightPlanTab clear flow", () => {
         connectionState.connectionValid = true;
         buildOptionsState.hasFlightPlan = true;
         sendCliCommandMock.mockReset();
+        mspPromiseMock.mockReset().mockResolvedValue({ unsupported: 0 });
         scheduleReconnectMock.mockReset();
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
@@ -129,7 +135,7 @@ describe("FlightPlanTab clear flow", () => {
         expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
         // The FC goes back to its stored plan, so nothing may be saved.
         expect(sendCliCommandMock).toHaveBeenCalledWith("exit", expect.any(Function), expect.anything());
-        expect(sendCliCommandMock).not.toHaveBeenCalledWith("save", expect.anything(), expect.anything());
+        expect(mspPromiseMock).not.toHaveBeenCalled();
         expect(plan.waypoints.value).toHaveLength(1);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
@@ -147,8 +153,8 @@ describe("FlightPlanTab clear flow", () => {
         await triggerClearConfirm(wrapper);
 
         expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
-        expect(sendCliCommandMock).toHaveBeenCalledWith("save", expect.any(Function), { timeoutMs: 5000 });
-        expect(scheduleReconnectMock).toHaveBeenCalledTimes(1);
+        expect(mspPromiseMock).toHaveBeenCalledWith(MSPCodes.MSP_EEPROM_WRITE);
+        expect(scheduleReconnectMock).not.toHaveBeenCalled();
         expect(plan.waypoints.value).toHaveLength(0);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(0);
