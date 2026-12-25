@@ -562,7 +562,7 @@ export function useFlightPlan() {
     const saveToFC = async (): Promise<void> => {
         const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
         try {
-            await writeToFC(["waypoint clear", ...sorted.map(waypointToCliCommand)]);
+            await writeToFC(["waypoint clear", ...sorted.map((wp, index) => waypointToCliCommand(wp, index))]);
         } catch (error) {
             throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
         }
