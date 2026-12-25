@@ -49,6 +49,34 @@ const hasPSAS = () => {
     return semver.gte(fcStore.config.apiVersion, API_VERSION_1_50) && fcStore.config.buildOptions.includes("USE_PSAS");
 };
 
+/** Throws when the FC's live profile diverged from the one the tab displays. */
+function assertProfileMatches(live: number, displayed: number | undefined, label: string) {
+    if (displayed !== undefined && live !== displayed) {
+        throw new Error(
+            `${label} profile mismatch: FC is on ${live}, ` +
+                `UI shows ${displayed}. Save refused to avoid writing to the wrong profile.`,
+        );
+    }
+}
+
+/**
+ * Copy the displayed profile's name into the live key (the text encoder reads the live key),
+ * then send the MSP2_SET_TEXT request for it.
+ */
+async function sendProfileName(
+    names: Record<number, string> | undefined,
+    liveProfile: number,
+    displayedProfile: number | undefined,
+    textType: MSP2TextType,
+) {
+    if (!names) {
+        return;
+    }
+    const key = displayedProfile ?? liveProfile;
+    names[liveProfile] = names[key] ?? "";
+    await MSP.promise(MSPCodes.MSP2_SET_TEXT, mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, textType));
+}
+
 /**
  * MSP traffic for the PID Tuning tab: loading and writing the PID / rates / filter config, and the
  * profile commands (select, copy, reset). Every reply lands in FC; the tab keeps the UI state, the
@@ -169,42 +197,24 @@ export function usePidTuningMsp() {
             // displays (e.g. a TX switch while edits are pending), refuse rather than write the
             // displayed name into the newly active profile. The text encoder reads the live key,
             // so copy the displayed name there only after the check passes.
-            if (displayed?.profile !== undefined && fcStore.config.profile !== displayed.profile) {
-                throw new Error(
-                    `PID profile mismatch: FC is on ${fcStore.config.profile}, ` +
-                        `UI shows ${displayed.profile}. Save refused to avoid writing to the wrong profile.`,
-                );
-            }
-            if (displayed?.rateProfile !== undefined && fcStore.config.rateProfile !== displayed.rateProfile) {
-                throw new Error(
-                    `Rate profile mismatch: FC is on ${fcStore.config.rateProfile}, ` +
-                        `UI shows ${displayed.rateProfile}. Save refused to avoid writing to the wrong profile.`,
-                );
-            }
-            if (fcStore.config.pidProfileNames) {
-                const pidKey = displayed?.profile ?? fcStore.config.profile;
-                fcStore.config.pidProfileNames[fcStore.config.profile] = fcStore.config.pidProfileNames[pidKey] ?? "";
-                await MSP.promise(
-                    MSPCodes.MSP2_SET_TEXT,
-                    mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.PID_PROFILE_NAME),
-                );
-            }
-            if (fcStore.config.rateProfileNames) {
-                // The FC can switch rate profiles while the PID-name request above is pending.
-                if (displayed?.rateProfile !== undefined && fcStore.config.rateProfile !== displayed.rateProfile) {
-                    throw new Error(
-                        `Rate profile mismatch: FC is on ${fcStore.config.rateProfile}, ` +
-                            `UI shows ${displayed.rateProfile}. Save refused to avoid writing to the wrong profile.`,
-                    );
-                }
-                const rateKey = displayed?.rateProfile ?? fcStore.config.rateProfile;
-                fcStore.config.rateProfileNames[fcStore.config.rateProfile] =
-                    fcStore.config.rateProfileNames[rateKey] ?? "";
-                await MSP.promise(
-                    MSPCodes.MSP2_SET_TEXT,
-                    mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.RATE_PROFILE_NAME),
-                );
-            }
+            assertProfileMatches(fcStore.config.profile, displayed?.profile, "PID");
+            assertProfileMatches(fcStore.config.rateProfile, displayed?.rateProfile, "Rate");
+
+            await sendProfileName(
+                fcStore.config.pidProfileNames,
+                fcStore.config.profile,
+                displayed?.profile,
+                MSP2TextType.PID_PROFILE_NAME,
+            );
+
+            // The FC can switch rate profiles while the PID-name request above is pending.
+            assertProfileMatches(fcStore.config.rateProfile, displayed?.rateProfile, "Rate");
+            await sendProfileName(
+                fcStore.config.rateProfileNames,
+                fcStore.config.rateProfile,
+                displayed?.rateProfile,
+                MSP2TextType.RATE_PROFILE_NAME,
+            );
         }
 
         // Save Wing config (API 1.49+, WING build)
