@@ -15,6 +15,7 @@
 
 <script lang="ts">
 import { defineComponent, ref, watch } from "vue";
+import { VIRTUAL_FIRMWARE_VERSIONS } from "../../js/virtualFirmwareVersions";
 
 export default defineComponent({
     props: {
@@ -42,13 +43,7 @@ export default defineComponent({
             emit("update:modelValue", value);
         };
 
-        const firmwareVersions = ref([
-            { value: "1.48.0", label: "MSP: 1.48 | Firmware: 2026.06.*" },
-            { value: "1.47.0", label: "MSP: 1.47 | Firmware: 2025.12.*" },
-            { value: "1.46.0", label: "MSP: 1.46 | Firmware: 4.5.*" },
-            { value: "1.45.0", label: "MSP: 1.45 | Firmware: 4.4.*" },
-            { value: "1.44.0", label: "MSP: 1.44 | Firmware: 4.3.*" },
-        ]);
+        const firmwareVersions = VIRTUAL_FIRMWARE_VERSIONS;
 
         return {
             firmwareVersions,
