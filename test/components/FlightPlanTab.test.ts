@@ -20,20 +20,19 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
-import { defineComponent, reactive } from "vue";
+import { defineComponent, nextTick, reactive } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 
 const connectionState = reactive({ connectionValid: true });
 const buildOptionsState = reactive({ hasFlightPlan: true });
 const sendCliCommandMock = vi.fn();
-const scheduleRebootReconnectMock = vi.fn();
+const scheduleReconnectMock = vi.fn();
 
 vi.mock("@/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 vi.mock("@/js/msp", () => ({ default: { send_cli_command: sendCliCommandMock } }));
-vi.mock("@/js/serial_backend", () => ({
-    scheduleRebootReconnect: scheduleRebootReconnectMock,
-    cancelRebootReconnect: vi.fn(),
+vi.mock("@/js/connection_session", () => ({
+    prepareRebootReconnect: () => ({ schedule: scheduleReconnectMock, cancel: vi.fn() }),
 }));
 vi.mock("@/stores/connection", () => ({ useConnectionStore: () => connectionState }));
 vi.mock("@/composables/useBuildOptions", () => ({
@@ -59,14 +58,21 @@ const ButtonStub = defineComponent({
     template: `<button :disabled="disabled" @click="$emit('click')"><slot /></button>`,
 });
 
-async function mountTab() {
+async function mountTab({ withGlobalDialog = false } = {}) {
     vi.resetModules();
     setActivePinia(createPinia());
     const { useFlightPlan } = await import("@/composables/useFlightPlan");
     const { default: FlightPlanTab } = await import("@/components/tabs/FlightPlanTab.vue");
 
+    const { useDialogStore } = await import("@/stores/dialog");
+
     const plan = useFlightPlan();
     plan.addWaypoint({ latitude: 52.1, longitude: 5.1, altitude: 100, speed: 10, type: "flyover" });
+
+    const dialogStore = useDialogStore();
+    if (withGlobalDialog) {
+        dialogStore.open("ReportProblemsDialog", { problems: [] });
+    }
 
     const wrapper = mount(FlightPlanTab, {
         global: {
@@ -84,7 +90,7 @@ async function mountTab() {
         },
     });
     await flushPromises();
-    return { wrapper, plan };
+    return { wrapper, plan, dialogStore };
 }
 
 async function triggerClearConfirm(wrapper: ReturnType<typeof mount>) {
@@ -105,7 +111,7 @@ describe("FlightPlanTab clear flow", () => {
         connectionState.connectionValid = true;
         buildOptionsState.hasFlightPlan = true;
         sendCliCommandMock.mockReset();
-        scheduleRebootReconnectMock.mockReset();
+        scheduleReconnectMock.mockReset();
         vi.spyOn(console, "log").mockImplementation(() => {});
         vi.spyOn(console, "error").mockImplementation(() => {});
     });
@@ -121,6 +127,9 @@ describe("FlightPlanTab clear flow", () => {
         await triggerClearConfirm(wrapper);
 
         expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
+        // The FC goes back to its stored plan, so nothing may be saved.
+        expect(sendCliCommandMock).toHaveBeenCalledWith("exit", expect.any(Function), expect.anything());
+        expect(sendCliCommandMock).not.toHaveBeenCalledWith("save", expect.anything(), expect.anything());
         expect(plan.waypoints.value).toHaveLength(1);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
@@ -139,7 +148,7 @@ describe("FlightPlanTab clear flow", () => {
 
         expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint clear", expect.any(Function), { timeoutMs: 2000 });
         expect(sendCliCommandMock).toHaveBeenCalledWith("save", expect.any(Function), { timeoutMs: 5000 });
-        expect(scheduleRebootReconnectMock).toHaveBeenCalledTimes(1);
+        expect(scheduleReconnectMock).toHaveBeenCalledTimes(1);
         expect(plan.waypoints.value).toHaveLength(0);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(0);
@@ -228,6 +237,46 @@ describe("FlightPlanTab clear flow", () => {
         await flushPromises();
 
         expect(wrapper.find(".hold-details").text()).toContain("flightPlanPatternNone");
+        wrapper.unmount();
+    });
+});
+
+// After a connect, the problems report can be open when the tab mounts. The load prompt must not
+// open over it.
+describe("FlightPlanTab load prompt", () => {
+    const loadPromptShown = (wrapper: ReturnType<typeof mount>) =>
+        wrapper.find('.dialog[data-title="flightPlanLoadPromptTitle"]').exists();
+
+    beforeEach(() => {
+        localStorage.clear();
+        connectionState.connectionValid = true;
+        buildOptionsState.hasFlightPlan = true;
+        vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    it("waits while a global dialog is open, and shows when it closes", async () => {
+        const { wrapper, dialogStore } = await mountTab({ withGlobalDialog: true });
+        expect(loadPromptShown(wrapper)).toBe(false);
+
+        dialogStore.close();
+        await nextTick();
+
+        expect(loadPromptShown(wrapper)).toBe(true);
+        wrapper.unmount();
+    });
+
+    // A global dialog that opens later hides the prompt. The prompt stays pending and shows again.
+    it("shows at once with no global dialog, hides while a later one is open, and shows again", async () => {
+        const { wrapper, dialogStore } = await mountTab();
+        expect(loadPromptShown(wrapper)).toBe(true);
+
+        dialogStore.open("WaitDialog");
+        await nextTick();
+        expect(loadPromptShown(wrapper)).toBe(false);
+
+        dialogStore.close();
+        await nextTick();
+        expect(loadPromptShown(wrapper)).toBe(true);
         wrapper.unmount();
     });
 });

@@ -23,7 +23,7 @@ import { reactive, computed } from "vue";
 import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
-import { send, findCliError, saveAndReconnect } from "./useMspCliSession";
+import { exitAndReconnect, findCliError, isConnectionClosedError, saveAndReconnect, send } from "./useMspCliSession";
 import { withSaveFailureMessage } from "./useSaving";
 
 const STORAGE_KEY = "flightPlans";
@@ -536,47 +536,51 @@ export function useFlightPlan() {
         }
     };
 
+    // Sends waypoint commands, then saves them. A failure is thrown, so that no caller takes it for a success.
+    const writeToFC = async (commands: string[]) => {
+        try {
+            for (const command of commands) {
+                await sendCliCommand(command);
+            }
+        } catch (error) {
+            // The FC RAM can hold a partial plan. `exit` drops it and reboots with the plan in
+            // EEPROM. After a port close, send no `exit`.
+            if (!isConnectionClosedError(error)) {
+                await exitAndReconnect();
+            }
+            throw error;
+        }
+
+        // Persist to EEPROM. The FC reboots, and the app reconnects.
+        const { ok, error } = await saveAndReconnect();
+        if (!ok) {
+            throw error ?? new Error("save failed");
+        }
+    };
+
     // Save waypoints to flight controller via CLI
     const saveToFC = async (): Promise<void> => {
+        const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
         try {
-            const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
-
-            // Clear existing waypoints on FC
-            await sendCliCommand("waypoint clear");
-
-            // Insert each waypoint
-            for (let i = 0; i < sorted.length; i++) {
-                await sendCliCommand(waypointToCliCommand(sorted[i], i));
-            }
-
-            // Persist to EEPROM and schedule reconnect after FC reboot
-            const { ok, error } = await saveAndReconnect();
-            if (!ok) {
-                throw error ?? new Error("save failed");
-            }
-
-            gui_log(i18n.getMessage("flightPlanSavedToFC"));
-
-            // Also cache to localStorage
-            savePlan();
-            console.log(`Saved ${sorted.length} waypoints to FC`);
+            await writeToFC(["waypoint clear", ...sorted.map(waypointToCliCommand)]);
         } catch (error) {
             throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
         }
+        gui_log(i18n.getMessage("flightPlanSavedToFC"));
+
+        // Also cache to localStorage
+        savePlan();
+        console.log(`Saved ${sorted.length} waypoints to FC`);
     };
 
     // Clear waypoints on the flight controller
     const clearOnFC = async (): Promise<void> => {
         try {
-            await sendCliCommand("waypoint clear");
-            const { ok, error } = await saveAndReconnect();
-            if (!ok) {
-                throw error ?? new Error("save failed");
-            }
-            gui_log(i18n.getMessage("flightPlanClearedFC"));
+            await writeToFC(["waypoint clear"]);
         } catch (error) {
             throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
         }
+        gui_log(i18n.getMessage("flightPlanClearedFC"));
     };
 
     // Get waypoint type label for display

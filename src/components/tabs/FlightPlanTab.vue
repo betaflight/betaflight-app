@@ -86,6 +86,7 @@ import FlightPlanMap from "./FlightPlan/FlightPlanMap.vue";
 import ElevationProfile from "./FlightPlan/ElevationProfile.vue";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useConnectionStore } from "@/stores/connection";
+import { useDialogStore } from "@/stores/dialog";
 import { useBuildOptions } from "@/composables/useBuildOptions";
 import { gui_log } from "@/js/gui_log";
 import { i18n } from "@/js/localization";
@@ -96,7 +97,15 @@ const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useF
 const connectionStore = useConnectionStore();
 const { hasBuildOption } = useBuildOptions();
 const showClearDialog = ref(false);
-const showLoadPromptDialog = ref(false);
+const dialogStore = useDialogStore();
+// The load prompt waits while a global dialog (the problems report after a connect) is open.
+const loadPromptPending = ref(false);
+const showLoadPromptDialog = computed({
+    get: () => loadPromptPending.value && dialogStore.activeDialog === null,
+    set: (open: boolean) => {
+        loadPromptPending.value = open;
+    },
+});
 
 const isConnected = computed(() => connectionStore.connectionValid);
 const fcHasFlightPlan = computed(() => hasBuildOption("USE_FLIGHT_PLAN"));
