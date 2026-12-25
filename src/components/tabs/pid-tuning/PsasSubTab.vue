@@ -609,6 +609,17 @@
                             :aria-label="$t('psasTuningAoATauReturnHelp')"
                         />
                     </div>
+                    <div class="flex flex-col gap-1">
+                        <div class="flex items-center gap-1">
+                            <span class="text-xs text-dimmed" v-html="$t('psasTrimmingEntryMode')"></span>
+                            <HelpIcon :text="$t('psasTrimmingEntryModeHelp')" />
+                        </div>
+                        <USelect
+                            v-model="psasTrimmingEntryMode"
+                            :items="psasTrimmingEntryModeList"
+                            :aria-label="$t('psasTrimmingEntryModeHelp')"
+                        />
+                    </div>
                 </div>
             </div>
         </UiBox>
@@ -1287,6 +1298,19 @@ const psasTrimmingTauReset = computed({
         fcStore.psasConfig.psas_trim_tau_reset = val;
     },
 });
+
+const psasTrimmingEntryMode = computed({
+    get: () => fcStore.psasConfig.psas_trim_entry_mode,
+    set: (val) => {
+        fcStore.psasConfig.psas_trim_entry_mode = val;
+    },
+});
+
+const psasTrimmingEntryModeList = computed(() => [
+    { value: 0, label: t("psasTrimmingEntryModeOff") },
+    { value: 1, label: t("psasTrimmingEntryModeFirst") },
+    { value: 2, label: t("psasTrimmingEntryModeAlways") },
+]);
 
 // PSAS config - reactive reference
 const chartCurves = computed(() => {
