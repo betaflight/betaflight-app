@@ -356,6 +356,7 @@ registerUnsavedChangesForComponent(() => hasChanges.value);
 const hasEdits = computed(() => pidTuningStore.hasEdits);
 
 type ProfileSet = { profile: number; rateProfile: number; psasProfile: number };
+type ProfileKind = "profile" | "rate" | "psas";
 
 function liveProfiles(): ProfileSet {
     return {
@@ -872,7 +873,7 @@ watch(
 );
 
 /** Returns the i18n key and value for the log message of a TX-driven profile change. */
-function receivedProfileLog(kind: "profile" | "rate" | "psas"): { text: string; value: number } {
+function receivedProfileLog(kind: ProfileKind): { text: string; value: number } {
     switch (kind) {
         case "rate":
             return { text: "pidTuningReceivedRateProfile", value: fcStore.config.rateProfile };
@@ -884,7 +885,7 @@ function receivedProfileLog(kind: "profile" | "rate" | "psas"): { text: string; 
 }
 
 /** Logs the TX-driven profile change using the kind-specific i18n key. */
-function logReceivedProfile(kind: "profile" | "rate" | "psas") {
+function logReceivedProfile(kind: ProfileKind) {
     const { text, value } = receivedProfileLog(kind);
     gui_log(i18n.getMessage(text, [value + 1]));
 }
@@ -895,7 +896,7 @@ function logReceivedProfile(kind: "profile" | "rate" | "psas") {
 // can therefore change the active profile out from under the UI. Reflect that here and
 // reload — but never clobber unsaved edits or interrupt an in-flight load. Restores the
 // checkUpdateProfile() behaviour lost in the Vue migration (issue #5230).
-async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
+async function syncProfileFromFc(kind: ProfileKind) {
     if (!isMounted.value) {
         return;
     }
@@ -1043,7 +1044,7 @@ async function reconcilePendingFcProfile() {
 
     pendingFcProfile.value = null;
     // `kind` only drives the log message; baseline cleanup uses captureDivergedAxes().
-    let kind: "profile" | "rate" | "psas" = "profile";
+    let kind: ProfileKind = "profile";
     if (fcStore.config.rateProfile !== currentRateProfile.value) {
         kind = "rate";
     } else if (fcStore.config.psasProfile !== currentPsasProfile.value) {
