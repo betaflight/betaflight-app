@@ -253,7 +253,6 @@ const filterSubTab = ref<InstanceType<typeof FilterSubTab> | null>(null);
 const ratesSubTab = ref(null);
 
 const hasPSAS = () => {
-    const fcStore = useFlightControllerStore();
     return semver.gte(fcStore.config.apiVersion, API_VERSION_1_50) && fcStore.config.buildOptions.includes("USE_PSAS");
 };
 
@@ -356,6 +355,68 @@ registerUnsavedChangesForComponent(() => hasChanges.value);
 // selectors — otherwise a switch could only be undone by saving it first.
 const hasEdits = computed(() => pidTuningStore.hasEdits);
 
+type ProfileSet = { profile: number; rateProfile: number; psasProfile: number };
+
+function liveProfiles(): ProfileSet {
+    return {
+        profile: fcStore.config.profile,
+        rateProfile: fcStore.config.rateProfile,
+        psasProfile: fcStore.config.psasProfile,
+    };
+}
+
+function profilesDiffer(a: ProfileSet, b: ProfileSet): boolean {
+    return a.profile !== b.profile || a.rateProfile !== b.rateProfile || a.psasProfile !== b.psasProfile;
+}
+
+function applySelectors(p: ProfileSet) {
+    currentProfile.value = p.profile;
+    currentRateProfile.value = p.rateProfile;
+    currentPsasProfile.value = p.psasProfile;
+}
+
+function applyNames(p: ProfileSet) {
+    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
+        pidProfileName.value = fcStore.config.pidProfileNames?.[p.profile] || "";
+        rateProfileName.value = fcStore.config.rateProfileNames?.[p.rateProfile] || "";
+    }
+    if (hasPSAS()) {
+        psasProfileName.value = fcStore.config.psasProfileNames?.[p.psasProfile] || "";
+    }
+}
+
+function refreshSliders() {
+    pidSubTab.value?.forceUpdateSliders?.();
+    filterSubTab.value?.forceUpdateSliders?.();
+}
+
+/**
+ * The FC can change the active profile while loadData() is running. If no value edits
+ * are pending and no sync is in flight, adopt the live profile and re-baseline against
+ * its freshly loaded values. Otherwise adopt the pinned read identity as displayed.
+ */
+async function reconcileMidLoadProfileSwitch(read: ProfileSet) {
+    const canReconcile = !pidTuningStore.hasEdits && !syncingFromFc;
+    const live = liveProfiles();
+
+    if (canReconcile && profilesDiffer(live, read)) {
+        applySelectors(live);
+        pidTuningStore.setDisplayedProfiles(live);
+
+        await loadPidTuningData();
+        applyNames(live);
+
+        // Re-baseline against the freshly loaded values.
+        await validateTuningSliders();
+        refreshSliders();
+        pidTuningStore.markEditsClean();
+        return;
+    }
+
+    // No mid-load switch, or edits/sync in flight: adopt the pinned read identity.
+    applySelectors(read);
+}
+
 async function loadConfig() {
     if (!isMounted.value) {
         return false;
@@ -364,9 +425,11 @@ async function loadConfig() {
     // Pin the profiles the upcoming read belongs to. initializeUI() below may adopt a
     // different active profile if the FC switched mid-read; the reconciliation must
     // compare against this pinned identity, not against the freshly overwritten selector.
-    const readProfile = fcStore.config.profile;
-    const readRateProfile = fcStore.config.rateProfile;
-    const readPsasProfile = fcStore.config.psasProfile;
+    const read: ProfileSet = {
+        profile: fcStore.config.profile,
+        rateProfile: fcStore.config.rateProfile,
+        psasProfile: fcStore.config.psasProfile,
+    };
 
     // Load all PID tuning related MSP data
     await loadPidTuningData();
@@ -376,22 +439,13 @@ async function loadConfig() {
     // by current*Profile; if the selector still held a stale value (e.g. 0 from the
     // initial ref while the FC is on B), the watcher would cache B's name under 0.
     // read* stay the pinned reconciliation identity and are not used for this.
-    currentProfile.value = readProfile;
-    currentRateProfile.value = readRateProfile;
-    currentPsasProfile.value = readPsasProfile;
+    applySelectors(read);
 
     // Initialize profile names from fcStore.config
-    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-        pidProfileName.value = fcStore.config.pidProfileNames?.[readProfile] || "";
-        rateProfileName.value = fcStore.config.rateProfileNames?.[readRateProfile] || "";
-    }
-
-    if (hasPSAS()) {
-        psasProfileName.value = fcStore.config.psasProfileNames?.[readPsasProfile] || "";
-    }
+    applyNames(read);
 
     if (!isMounted.value) {
-        return;
+        return false;
     }
 
     // Initialize UI state
@@ -403,82 +457,22 @@ async function loadConfig() {
     await validateTuningSliders();
 
     // Force sub-tabs to sync their local slider refs from FC state
-    if (pidSubTab.value?.forceUpdateSliders) {
-        pidSubTab.value.forceUpdateSliders();
-    }
-    if (filterSubTab.value?.forceUpdateSliders) {
-        filterSubTab.value.forceUpdateSliders();
-    }
+    refreshSliders();
 
     // Declare the identity the loaded values belong to BEFORE baselining. serializeEdits
     // indexes profile names by displayedProfiles, so the baseline must already see the
     // new profile's name. Otherwise switching A→B with no value edits re-baselines on A's
     // name, then setDisplayedProfiles flips to B, and the name change alone makes
     // hasEdits true — disabling the selector until save/refresh.
-    pidTuningStore.setDisplayedProfiles({
-        profile: readProfile,
-        rateProfile: readRateProfile,
-        psasProfile: readPsasProfile,
-    });
+    pidTuningStore.setDisplayedProfiles(read);
 
     // The loaded values are the clean baseline. The profile baseline is deliberately
     // left alone: a switch made here is unsaved until it reaches EEPROM.
     pidTuningStore.markEditsClean();
 
     // The FC can change the active profile while loadData() is running ...
-    if (!pidTuningStore.hasEdits && !syncingFromFc) {
-        const fcProfile = fcStore.config.profile;
-        const fcRateProfile = fcStore.config.rateProfile;
-        const fcPsasProfile = fcStore.config.psasProfile;
+    await reconcileMidLoadProfileSwitch(read);
 
-        // Compare against the pinned read identity, not against the selectors (which may still
-        // hold the previous profile until we adopt here).
-        const profileChanged =
-            fcProfile !== readProfile || fcRateProfile !== readRateProfile || fcPsasProfile !== readPsasProfile;
-
-        if (profileChanged) {
-            currentProfile.value = fcProfile;
-            currentRateProfile.value = fcRateProfile;
-            currentPsasProfile.value = fcPsasProfile;
-            pidTuningStore.setDisplayedProfiles({
-                profile: fcProfile,
-                rateProfile: fcRateProfile,
-                psasProfile: fcPsasProfile,
-            });
-
-            await loadPidTuningData();
-
-            // Re-init names for the active profiles. Read by the snapshot taken above
-            // (fc*), so the name matches the selector that the watchers will mirror to.
-            if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45)) {
-                pidProfileName.value = fcStore.config.pidProfileNames?.[fcProfile] || "";
-                rateProfileName.value = fcStore.config.rateProfileNames?.[fcRateProfile] || "";
-            }
-            if (hasPSAS()) {
-                psasProfileName.value = fcStore.config.psasProfileNames?.[fcPsasProfile] || "";
-            }
-
-            // Re-baseline against the freshly loaded values.
-            await validateTuningSliders();
-            if (pidSubTab.value?.forceUpdateSliders) {
-                pidSubTab.value.forceUpdateSliders();
-            }
-            if (filterSubTab.value?.forceUpdateSliders) {
-                filterSubTab.value.forceUpdateSliders();
-            }
-            pidTuningStore.markEditsClean();
-        } else {
-            // No mid-load switch: adopt the pinned read identity as the displayed one.
-            currentProfile.value = readProfile;
-            currentRateProfile.value = readRateProfile;
-            currentPsasProfile.value = readPsasProfile;
-        }
-    } else {
-        // Edits or a sync in flight: adopt the pinned read identity as what is displayed.
-        currentProfile.value = readProfile;
-        currentRateProfile.value = readRateProfile;
-        currentPsasProfile.value = readPsasProfile;
-    }
     reloadFailed.value = false;
     return true;
 }
