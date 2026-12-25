@@ -2741,6 +2741,21 @@
     "psasTrimmingTauResetHelp": {
         "message": "Tau reset when trimming off, ms"
     },
+    "psasTrimmingEntryMode": {
+        "message": "Entry mode"
+    },
+    "psasTrimmingEntryModeHelp": {
+        "message": "Trimming entry mode"
+    },
+    "psasTrimmingEntryModeOff": {
+        "message": "Off"
+    },
+    "psasTrimmingEntryModeFirst": {
+        "message": "First"
+    },
+    "psasTrimmingEntryModeAlways": {
+        "message": "Always"
+    },
     "receiverRcSmoothing": {
         "message": "RC Smoothing"
     },
