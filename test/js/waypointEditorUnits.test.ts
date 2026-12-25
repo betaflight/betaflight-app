@@ -37,8 +37,8 @@ vi.mock("@/composables/useFlightPlan", () => ({
         addWaypoint,
         updateWaypoint,
         cancelEdit: vi.fn(),
-        isModifierWaypointType: (type: string) => ["yaw_rate", "alt_change", "delay"].includes(type),
         defaultPatternFor: (type: string | undefined) => (type === "hold" ? "circle" : "none"),
+        hasWaypointPosition: (type: string) => !["yaw_rate", "alt_change", "delay", "rtl"].includes(type),
     }),
 }));
 vi.mock("i18next-vue", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
