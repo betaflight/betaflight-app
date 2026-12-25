@@ -24,6 +24,7 @@ import { i18n } from "./localization";
 import Beepers from "./Beepers";
 import { useFlightControllerStore } from "../stores/fc";
 import { API_VERSION_1_47, API_VERSION_1_48 } from "./data_storage";
+import { VIRTUAL_FIRMWARE_VERSIONS } from "./virtualFirmwareVersions";
 import { OSD } from "../components/tabs/osd/osd";
 import semver from "semver";
 import { addArrayElement, addArrayElementAfter } from "./utils/array";
@@ -142,9 +143,12 @@ const VirtualFC = {
         fcStore.resetState();
         fcStore.config.deviceIdentifier = 0;
 
-        fcStore.config.flightControllerVersion = "2025.12.0";
         fcStore.config.flightControllerIdentifier = "BTFL";
         fcStore.config.apiVersion = connectionStore.virtualApiVersion;
+        const firmware = VIRTUAL_FIRMWARE_VERSIONS.find(({ value }) => value === fcStore.config.apiVersion);
+        if (firmware) {
+            fcStore.config.flightControllerVersion = firmware.firmwareVersion;
+        }
         // Mirror MSP_STATUS_EX fields so virtual API 1.48 exposes battery profile UI.
         if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_48)) {
             fcStore.config.numberOfBatteryProfiles = 3;
