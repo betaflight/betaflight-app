@@ -871,6 +871,24 @@ watch(
     },
 );
 
+/** Returns the i18n key and value for the log message of a TX-driven profile change. */
+function receivedProfileLog(kind: "profile" | "rate" | "psas"): { text: string; value: number } {
+    switch (kind) {
+        case "rate":
+            return { text: "pidTuningReceivedRateProfile", value: fcStore.config.rateProfile };
+        case "psas":
+            return { text: "pidTuningReceivedPsasProfile", value: fcStore.config.psasProfile };
+        default:
+            return { text: "pidTuningReceivedProfile", value: fcStore.config.profile };
+    }
+}
+
+/** Logs the TX-driven profile change using the kind-specific i18n key. */
+function logReceivedProfile(kind: "profile" | "rate" | "psas") {
+    const { text, value } = receivedProfileLog(kind);
+    gui_log(i18n.getMessage(text, [value + 1]));
+}
+
 // Keep the profile / rate-profile selectors in sync with TX-driven changes.
 // The global live-status poller (serial_backend.js) refreshes fcStore.config.profile and
 // fcStore.config.rateProfile via MSP_STATUS_EX every 250ms; an adjustment switch on the TX
@@ -898,21 +916,16 @@ async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
     }
 
     syncingFromFc = true;
-    const prevProfile = currentProfile.value;
-    const prevRateProfile = currentRateProfile.value;
-    const prevPsasProfile = currentPsasProfile.value;
     const prev = {
-        profile: prevProfile,
-        rateProfile: prevRateProfile,
-        psasProfile: prevPsasProfile,
+        profile: currentProfile.value,
+        rateProfile: currentRateProfile.value,
+        psasProfile: currentPsasProfile.value,
     };
     // Capture EVERY diverged axis, not just `kind`. Otherwise a simultaneous PID + rate
     // profile change cleans only one baseline, leaving the other stale (Save stays enabled).
     const diverged = captureDivergedAxes();
     try {
-        currentProfile.value = fcStore.config.profile;
-        currentRateProfile.value = fcStore.config.rateProfile;
-        currentPsasProfile.value = fcStore.config.psasProfile;
+        applySelectors(liveProfiles());
         if (await loadData()) {
             reloadFailed.value = false;
             // Reconcile the captured mask with what the FC settled on after the load: an axis that
@@ -920,46 +933,16 @@ async function syncProfileFromFc(kind: "profile" | "rate" | "psas") {
             // e.g. an unrelated unsaved profile selection.
             pidTuningStore.markProfileSelectionClean(reconciledCleanMask(diverged, prev));
             pendingFcProfile.value = null;
-            let text, value;
-            switch (kind) {
-                case "rate":
-                    text = "pidTuningReceivedRateProfile";
-                    value = fcStore.config.rateProfile;
-                    break;
-                case "psas":
-                    text = "pidTuningReceivedPsasProfile";
-                    value = fcStore.config.psasProfile;
-                    break;
-                default:
-                    text = "pidTuningReceivedProfile";
-                    value = fcStore.config.profile;
-            }
-            gui_log(i18n.getMessage(text, [value + 1]));
+            logReceivedProfile(kind);
         } else {
-            currentProfile.value = prevProfile;
-            currentRateProfile.value = prevRateProfile;
-            currentPsasProfile.value = prevPsasProfile;
+            applySelectors(prev);
             const restored = await loadData();
             reloadFailed.value = !restored;
             if (restored) {
                 // Same reconciled cleanup by the captured axes, not by `kind`.
                 pidTuningStore.markProfileSelectionClean(reconciledCleanMask(diverged, prev));
                 pendingFcProfile.value = null;
-                let text, value;
-                switch (kind) {
-                    case "rate":
-                        text = "pidTuningReceivedRateProfile";
-                        value = fcStore.config.rateProfile;
-                        break;
-                    case "psas":
-                        text = "pidTuningReceivedPsasProfile";
-                        value = fcStore.config.psasProfile;
-                        break;
-                    default:
-                        text = "pidTuningReceivedProfile";
-                        value = fcStore.config.profile;
-                }
-                gui_log(i18n.getMessage(text, [value + 1]));
+                logReceivedProfile(kind);
             } else {
                 gui_log(t("pidTuningReloadFailed"));
             }
