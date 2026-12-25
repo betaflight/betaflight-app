@@ -22,7 +22,7 @@
                     <template v-for="(craftLogs, craft) in groupedLogs" :key="craft">
                         <div class="mb-4">
                             <div class="text-sm font-bold text-[var(--color-primary-500)] mb-1">{{ craft }}</div>
-                            <div class="overflow-x-auto hidden md:block">
+                            <div class="hidden xl:block">
                                 <UTable :data="craftLogs" :columns="columns" class="text-sm">
                                     <template #logStart-cell="{ row }">
                                         {{ formatLogDate(row.original) }}
@@ -33,46 +33,52 @@
                                         </span>
                                     </template>
                                     <template #firmware-cell="{ row }">
-                                        <span class="block w-[160px] truncate" :title="row.original.firmware || ''">
+                                        <span class="block w-[180px] truncate" :title="row.original.firmware || ''">
                                             {{ row.original.firmware || "" }}
+                                        </span>
+                                        <span class="block w-[180px] truncate text-dimmed text-xs">
+                                            {{ row.original.board || "" }}
                                         </span>
                                     </template>
                                     <template #size-cell="{ row }">
                                         {{ formatSize(row.original.size) }}
                                     </template>
                                     <template #actions-cell="{ row }">
-                                        <div class="flex gap-2 whitespace-nowrap shrink-0">
-                                            <UButton
-                                                size="xs"
-                                                variant="soft"
-                                                icon="i-lucide-download"
-                                                @click="download(row.original)"
-                                            >
-                                                {{ $t("actionDownload") }}
-                                            </UButton>
-                                            <UButton
-                                                size="xs"
-                                                variant="soft"
-                                                icon="i-lucide-pencil"
-                                                @click="startEdit(row.original)"
-                                            >
-                                                {{ $t("actionEdit") }}
-                                            </UButton>
-                                            <UButton
-                                                size="xs"
-                                                variant="soft"
-                                                color="error"
-                                                icon="i-lucide-trash-2"
-                                                @click="confirmRemove(row.original)"
-                                            >
-                                                {{ $t("actionDelete") }}
-                                            </UButton>
+                                        <div class="flex gap-1 whitespace-nowrap">
+                                            <UTooltip :text="$t('actionDownload')">
+                                                <UButton
+                                                    size="xs"
+                                                    variant="soft"
+                                                    icon="i-lucide-download"
+                                                    :aria-label="$t('actionDownload')"
+                                                    @click="download(row.original)"
+                                                />
+                                            </UTooltip>
+                                            <UTooltip :text="$t('actionEdit')">
+                                                <UButton
+                                                    size="xs"
+                                                    variant="soft"
+                                                    icon="i-lucide-pencil"
+                                                    :aria-label="$t('actionEdit')"
+                                                    @click="startEdit(row.original)"
+                                                />
+                                            </UTooltip>
+                                            <UTooltip :text="$t('actionDelete')">
+                                                <UButton
+                                                    size="xs"
+                                                    variant="soft"
+                                                    color="error"
+                                                    icon="i-lucide-trash-2"
+                                                    :aria-label="$t('actionDelete')"
+                                                    @click="confirmRemove(row.original)"
+                                                />
+                                            </UTooltip>
                                         </div>
                                     </template>
                                 </UTable>
                             </div>
 
-                            <div class="flex flex-col gap-2 md:hidden">
+                            <div class="flex flex-col gap-2 xl:hidden">
                                 <div
                                     v-for="log in craftLogs"
                                     :key="log.id"
@@ -197,7 +203,6 @@ const columns = computed(() => [
     { accessorKey: "logStart", header: t("labelDate") },
     { accessorKey: "name", header: t("labelName") },
     { accessorKey: "firmware", header: t("cloudLogFirmware") },
-    { accessorKey: "board", header: t("cloudLogBoard") },
     { accessorKey: "sessions", header: t("cloudLogSessions") },
     { accessorKey: "size", header: t("cloudLogSize") },
     { id: "actions", header: t("labelActions") },

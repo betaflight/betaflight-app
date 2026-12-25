@@ -8635,9 +8635,6 @@
     "cloudLogFirmware": {
         "message": "Firmware"
     },
-    "cloudLogBoard": {
-        "message": "Board"
-    },
     "cloudLogSessions": {
         "message": "Flights"
     },
@@ -8645,7 +8642,7 @@
         "message": "Size"
     },
     "cloudLogSessionsAndSize": {
-        "message": "{{sessions}} flights, {{size}}"
+        "message": "Flights: {{sessions}}, size: {{size}}"
     },
     "cloudLogEditTitle": {
         "message": "Edit Blackbox Log"
