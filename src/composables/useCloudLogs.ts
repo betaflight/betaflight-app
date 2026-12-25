@@ -41,7 +41,7 @@ export interface CloudLogUploadResult {
 }
 
 function isAbort(error: unknown): boolean {
-    return error instanceof DOMException && error.name === "AbortError";
+    return error instanceof Error && error.name === "AbortError";
 }
 
 /** The user-facing reason a log request failed. */
@@ -71,7 +71,7 @@ export function logEvictedByUpload(list: CloudLogList): CloudLog | null {
     if (!list.message || logs.length < STANDARD_CLOUD_LOG_LIMIT) {
         return null;
     }
-    return logs.reduce((oldest, log) => (Date.parse(log.created) < Date.parse(oldest.created) ? log : oldest));
+    return logs.reduce((oldest, log) => (Date.parse(log.created) < Date.parse(oldest.created) ? log : oldest), logs[0]);
 }
 
 /** Upload blackbox logs to the signed-in user's cloud logs, with progress and the checks the server would fail. */
@@ -115,6 +115,8 @@ export function useCloudLogUpload() {
             return null;
         }
         busy = true;
+        const operation = new AbortController();
+        controller = operation;
         try {
             if (file.size > MAX_CLOUD_LOG_BYTES) {
                 gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${i18n.getMessage("cloudLogTooLarge")}`);
@@ -130,15 +132,17 @@ export function useCloudLogUpload() {
             if (!roomConfirmed && !(await confirmRoom(before))) {
                 return null;
             }
+            if (operation.signal.aborted) {
+                return null;
+            }
 
-            controller = new AbortController();
             progress.value = 0;
             uploading.value = true;
             const log = await api.uploadLog(file, name, {
                 onProgress: (fraction) => {
                     progress.value = Math.round(fraction * 100);
                 },
-                signal: controller.signal,
+                signal: operation.signal,
             });
             const duplicate = (before.logs ?? []).some((existing) => existing.id === log.id);
             gui_log(
@@ -164,6 +168,49 @@ export function useCloudLogUpload() {
     return { uploading, progress, confirmRoom, upload, cancel };
 }
 
+/** Save one of the user's cloud logs to a file they pick. */
+async function downloadCloudLog(log: CloudLog) {
+    try {
+        const name = /\.(bbl|bfl|txt)$/i.test(log.name) ? log.name : `${log.name}.bbl`;
+        const file = await FileSystem.pickSaveFile(
+            name,
+            i18n.getMessage("fileSystemPickerFiles", { typeof: "BBL" }),
+            ".bbl",
+            "cloud-log-file",
+        );
+        // Android returns null when the picker is dismissed; the other platforms throw AbortError.
+        if (!file) {
+            return;
+        }
+        await FileSystem.writeFile(file, await loginManager.getUserApi().downloadLogFile(log.id));
+        gui_log(i18n.getMessage("cloudLogDownloadSuccess", { name: file.name }));
+    } catch (error) {
+        if (!isAbort(error)) {
+            gui_log(`${i18n.getMessage("cloudLogDownloadFailed")}: ${describeCloudLogError(error)}`);
+        }
+    }
+}
+
+/** Pick a log file from disk to upload. */
+async function pickCloudLogFile(): Promise<{ blob: Blob; name: string } | null> {
+    try {
+        const file = await FileSystem.pickOpenFile(
+            i18n.getMessage("fileSystemPickerFiles", { typeof: "BBL" }),
+            [".bbl", ".bfl", ".txt"],
+            "cloud-log-file",
+        );
+        if (!file) {
+            return null;
+        }
+        return { blob: await FileSystem.readFileAsBlob(file), name: file.name };
+    } catch (error) {
+        if (!isAbort(error)) {
+            gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${describeCloudLogError(error)}`);
+        }
+        return null;
+    }
+}
+
 /** The signed-in user's cloud logs, newest first, with the actions the Logs tab offers. */
 export function useCloudLogList() {
     const loading = ref(false);
@@ -175,35 +222,23 @@ export function useCloudLogList() {
     const used = computed(() => list.value.used ?? 0);
     const message = computed(() => list.value.message ?? null);
 
+    let loadGeneration = 0;
+
     async function load() {
+        const generation = ++loadGeneration;
         loading.value = true;
         try {
-            list.value = (await loginManager.isUserLoggedIn()) ? await loginManager.getUserApi().getLogs() : {};
-        } catch (error) {
-            gui_log(`${i18n.getMessage("cloudLogLoadFailed")}: ${describeCloudLogError(error)}`);
-        } finally {
-            loading.value = false;
-        }
-    }
-
-    async function download(log: CloudLog) {
-        try {
-            const name = /\.(bbl|bfl|txt)$/i.test(log.name) ? log.name : `${log.name}.bbl`;
-            const file = await FileSystem.pickSaveFile(
-                name,
-                i18n.getMessage("fileSystemPickerFiles", { typeof: "BBL" }),
-                ".bbl",
-                "cloud-log-file",
-            );
-            // Android returns null when the picker is dismissed; the other platforms throw AbortError.
-            if (!file) {
-                return;
+            const latest = (await loginManager.isUserLoggedIn()) ? await loginManager.getUserApi().getLogs() : {};
+            if (generation === loadGeneration) {
+                list.value = latest;
             }
-            await FileSystem.writeFile(file, await loginManager.getUserApi().downloadLogFile(log.id));
-            gui_log(i18n.getMessage("cloudLogDownloadSuccess", { name: file.name }));
         } catch (error) {
-            if (!isAbort(error)) {
-                gui_log(`${i18n.getMessage("cloudLogDownloadFailed")}: ${describeCloudLogError(error)}`);
+            if (generation === loadGeneration) {
+                gui_log(`${i18n.getMessage("cloudLogLoadFailed")}: ${describeCloudLogError(error)}`);
+            }
+        } finally {
+            if (generation === loadGeneration) {
+                loading.value = false;
             }
         }
     }
@@ -233,25 +268,15 @@ export function useCloudLogList() {
         await load();
     }
 
-    /** Pick a log file from disk and upload it. */
-    async function pickLogFile(): Promise<{ blob: Blob; name: string } | null> {
-        try {
-            const file = await FileSystem.pickOpenFile(
-                i18n.getMessage("fileSystemPickerFiles", { typeof: "BBL" }),
-                [".bbl", ".bfl", ".txt"],
-                "cloud-log-file",
-            );
-            if (!file) {
-                return null;
-            }
-            return { blob: await FileSystem.readFileAsBlob(file), name: file.name };
-        } catch (error) {
-            if (!isAbort(error)) {
-                gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${describeCloudLogError(error)}`);
-            }
-            return null;
-        }
-    }
-
-    return { loading, logs, used, message, load, download, update, remove, pickLogFile };
+    return {
+        loading,
+        logs,
+        used,
+        message,
+        load,
+        download: downloadCloudLog,
+        update,
+        remove,
+        pickLogFile: pickCloudLogFile,
+    };
 }

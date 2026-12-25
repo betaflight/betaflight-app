@@ -288,4 +288,20 @@ describe("Onboard Logging flash save with cloud upload", () => {
 
         expect(cloud.upload).not.toHaveBeenCalled();
     });
+
+    it("does not start an upload once the tab is closed mid-save", async () => {
+        const mounted = mountTab();
+
+        reads.held = true;
+        await mounted.vm.flashSaveBegin(false);
+        await flushPromises();
+        mounted.wrapper.unmount();
+        reads.held = false;
+        reads.pending.splice(0).forEach((reply) => reply());
+        for (let i = 0; i < 20; i++) {
+            await flushPromises();
+        }
+
+        expect(cloud.upload).not.toHaveBeenCalled();
+    });
 });

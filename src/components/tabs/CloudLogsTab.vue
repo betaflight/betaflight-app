@@ -1,3 +1,23 @@
+<!--
+This file is part of Betaflight.
+
+Betaflight is free software. You can redistribute this software
+and/or modify this software under the terms of the GNU General
+Public License as published by the Free Software Foundation,
+either version 3 of the License, or (at your option) any later
+version.
+
+Betaflight is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+
+See the GNU General Public License for more details.
+
+You should have received a copy of the GNU General Public
+License along with this software.
+
+If not, see <http://www.gnu.org/licenses/>.
+-->
 <template>
     <BaseTab tab-name="cloud_logs">
         <div class="content_wrapper grid-box col1">
@@ -141,12 +161,23 @@
             <Dialog v-model="isEditing" :title="$t('cloudLogEditTitle')">
                 <div class="flex flex-col gap-3">
                     <div>
-                        <label class="text-sm font-semibold block mb-1">{{ $t("labelName") }}</label>
-                        <UInput v-model="editName" size="xs" class="w-full" :maxlength="256" />
+                        <label for="cloud-log-edit-name" class="text-sm font-semibold block mb-1">{{
+                            $t("labelName")
+                        }}</label>
+                        <UInput id="cloud-log-edit-name" v-model="editName" size="xs" class="w-full" :maxlength="256" />
                     </div>
                     <div>
-                        <label class="text-sm font-semibold block mb-1">{{ $t("labelDescription") }}</label>
-                        <UTextarea v-model="editDescription" size="xs" class="w-full" :rows="4" :maxlength="256" />
+                        <label for="cloud-log-edit-description" class="text-sm font-semibold block mb-1">{{
+                            $t("labelDescription")
+                        }}</label>
+                        <UTextarea
+                            id="cloud-log-edit-description"
+                            v-model="editDescription"
+                            size="xs"
+                            class="w-full"
+                            :rows="4"
+                            :maxlength="256"
+                        />
                     </div>
                 </div>
                 <template #footer>
@@ -195,6 +226,7 @@ const isEditing = ref(false);
 const editing = ref<CloudLog | null>(null);
 const editName = ref("");
 const editDescription = ref("");
+let editSession = 0;
 
 let unsubscribeLogin: ReturnType<typeof loginManager.onLogin> | null = null;
 let unsubscribeLogout: ReturnType<typeof loginManager.onLogout> | null = null;
@@ -209,10 +241,11 @@ const columns = computed(() => [
 ]);
 
 const groupedLogs = computed(() => {
-    const grouped: Record<string, CloudLog[]> = {};
+    const grouped: Record<string, CloudLog[]> = Object.create(null);
     for (const log of logs.value) {
         const craft = log.craft || t("cloudLogNoCraftName");
-        (grouped[craft] ??= []).push(log);
+        grouped[craft] ??= [];
+        grouped[craft].push(log);
     }
     return grouped;
 });
@@ -233,6 +266,7 @@ function describe(log: CloudLog) {
 }
 
 function startEdit(log: CloudLog) {
+    editSession++;
     editing.value = log;
     editName.value = log.name;
     editDescription.value = log.description ?? "";
@@ -240,7 +274,12 @@ function startEdit(log: CloudLog) {
 }
 
 async function saveEdit() {
-    if (editing.value && (await update(editing.value, editName.value, editDescription.value))) {
+    const session = editSession;
+    if (
+        editing.value &&
+        (await update(editing.value, editName.value, editDescription.value)) &&
+        session === editSession
+    ) {
         isEditing.value = false;
     }
 }
@@ -258,10 +297,10 @@ async function uploadFromFile() {
     }
 }
 
-onMounted(async () => {
-    await load();
+onMounted(() => {
     unsubscribeLogin = loginManager.onLogin(() => load());
     unsubscribeLogout = loginManager.onLogout(() => load());
+    void load();
 });
 
 onUnmounted(() => {

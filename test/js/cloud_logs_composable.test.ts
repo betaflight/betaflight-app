@@ -63,6 +63,7 @@ import {
     useCloudLogUpload,
 } from "../../src/composables/useCloudLogs";
 import { CloudLogError, MAX_CLOUD_LOG_BYTES, type CloudLog, type CloudLogList } from "../../src/js/UserApi";
+import FileSystem from "../../src/js/FileSystem";
 
 const MARKER = "H Product:Blackbox flight data recorder by Nicholas Sherlock";
 const FREE_MESSAGE = "Standard accounts keep the latest 5 logs";
@@ -681,5 +682,85 @@ describe("useCloudLogList", () => {
         await list.download(log).catch(() => {});
 
         expect(userApi.downloadLogFile).toHaveBeenCalledWith("log/1");
+    });
+});
+
+function pickerDismissed(): Error {
+    const error = new Error("The user aborted a request.");
+    error.name = "AbortError";
+    return error;
+}
+
+describe("cancelling", () => {
+    let scope: EffectScope;
+    let list: ReturnType<typeof useCloudLogList>;
+    let uploader: ReturnType<typeof useCloudLogUpload>;
+
+    beforeEach(() => {
+        scope = effectScope();
+        scope.run(() => {
+            list = useCloudLogList();
+            uploader = useCloudLogUpload();
+        });
+    });
+
+    afterEach(() => {
+        scope.stop();
+        vi.restoreAllMocks();
+    });
+
+    it("says nothing when the save picker is dismissed with a plain AbortError", async () => {
+        vi.spyOn(FileSystem, "pickSaveFile").mockRejectedValue(pickerDismissed());
+
+        await list.download(cloudLog("a", "2026-01-01T00:00:00Z"));
+
+        expect(userApi.downloadLogFile).not.toHaveBeenCalled();
+        expect(guiLog).not.toHaveBeenCalled();
+    });
+
+    it("says nothing when the open picker is dismissed with a plain AbortError", async () => {
+        vi.spyOn(FileSystem, "pickOpenFile").mockRejectedValue(pickerDismissed());
+
+        await expect(list.pickLogFile()).resolves.toBeNull();
+        expect(guiLog).not.toHaveBeenCalled();
+    });
+
+    it("does not send a log cancelled while the account was being checked, and the next upload still goes", async () => {
+        const listed = deferred<CloudLogList>();
+        userApi.getLogs.mockReturnValueOnce(listed.promise).mockResolvedValue({ logs: [], used: 0 });
+        userApi.uploadLog.mockResolvedValue(cloudLog("new", "2026-06-01T00:00:00Z"));
+
+        const first = uploader.upload(logBlob(), "first.bbl");
+        await vi.waitFor(() => expect(userApi.getLogs).toHaveBeenCalledTimes(1));
+        uploader.cancel();
+        listed.resolve({ logs: [], used: 0 });
+
+        await expect(first).resolves.toBeNull();
+        expect(userApi.uploadLog).not.toHaveBeenCalled();
+        expect(uploader.uploading.value).toBe(false);
+
+        await expect(uploader.upload(logBlob(), "second.bbl")).resolves.not.toBeNull();
+        expect(userApi.uploadLog).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the newest list when an older reload answers last", async () => {
+        const older = deferred<CloudLogList>();
+        const newer = deferred<CloudLogList>();
+        userApi.getLogs.mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise);
+
+        const first = list.load();
+        const second = list.load();
+        newer.resolve({ logs: [cloudLog("kept", "2026-01-01T00:00:00Z")], used: 100 });
+        await second;
+        expect(list.loading.value).toBe(false);
+        older.resolve({
+            logs: [cloudLog("kept", "2026-01-01T00:00:00Z"), cloudLog("deleted", "2026-02-01T00:00:00Z")],
+            used: 200,
+        });
+        await first;
+
+        expect(list.logs.value.map((log) => log.id)).toEqual(["kept"]);
+        expect(list.used.value).toBe(100);
+        expect(list.loading.value).toBe(false);
     });
 });

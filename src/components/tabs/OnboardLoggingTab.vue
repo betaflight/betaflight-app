@@ -574,6 +574,7 @@ export default defineComponent({
         const isLoggedIn = computed(() => authStore.isLoggedIn);
         const uploadToCloud = ref(getConfig<boolean>("cloudLogUpload", false).cloudLogUpload === true);
         const cloudUploadTooLarge = computed(() => dataflashUsedSize.value > MAX_CLOUD_LOG_BYTES);
+        let unmounted = false;
 
         function setUploadToCloud(value: boolean) {
             uploadToCloud.value = value;
@@ -837,7 +838,7 @@ export default defineComponent({
             maxBytes: number,
             alsoErase: boolean,
         ) {
-            if (uploadChunks && !saveCancelled.value) {
+            if (uploadChunks && !saveCancelled.value && !unmounted) {
                 const log = new Blob(uploadChunks).slice(0, Math.min(nextAddress, maxBytes));
                 await cloudUpload.upload(log, name, { roomConfirmed: true });
             }
@@ -1078,6 +1079,7 @@ export default defineComponent({
         });
 
         onUnmounted(() => {
+            unmounted = true;
             cloudUpload.cancel();
             if (sdcardTimer) {
                 clearTimeout(sdcardTimer);
