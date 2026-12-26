@@ -31,6 +31,7 @@ const mspPromiseMock = vi.fn();
 const scheduleReconnectMock = vi.fn();
 
 vi.mock("@/js/gui_log", () => ({ gui_log: vi.fn() }));
+vi.mock("i18next-vue", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 vi.mock("@/js/msp", () => ({
     default: { send_cli_command: sendCliCommandMock, promise: mspPromiseMock },
@@ -63,6 +64,22 @@ const ButtonStub = defineComponent({
     template: `<button :disabled="disabled" @click="$emit('click')"><slot /></button>`,
 });
 
+/** The view switch: one button per view, as the tabs it stands for. */
+const SubtabNavStub = defineComponent({
+    props: ["items", "modelValue"],
+    emits: ["update:modelValue"],
+    template: `<div class="views"><button v-for="item in items" :key="item.value" :data-view="item.value" @click="$emit('update:modelValue', item.value)">{{ item.label }}</button></div>`,
+});
+/** Counts its mounts, to show that a view is built once and kept. */
+const guidedMounts = { count: 0 };
+const GuidedStub = defineComponent({
+    setup() {
+        guidedMounts.count++;
+        return {};
+    },
+    template: `<div class="guided" />`,
+});
+
 async function mountTab({ withGlobalDialog = false } = {}) {
     vi.resetModules();
     setActivePinia(createPinia());
@@ -89,6 +106,16 @@ async function mountTab({ withGlobalDialog = false } = {}) {
                 WaypointList: true,
                 WaypointEditor: true,
                 ElevationProfile: true,
+                SubtabNav: SubtabNavStub,
+                UiBox: true,
+                MavlinkLinkPanel: true,
+                MavlinkMissionPanel: true,
+                MavlinkMissionList: true,
+                MavlinkGuidedPanel: GuidedStub,
+                MavlinkControlPanel: true,
+                MavlinkTelemetryPanel: true,
+                MavlinkStatusPanel: true,
+                MavlinkParamsPanel: true,
                 Dialog: DialogStub,
                 UButton: ButtonStub,
             },
@@ -283,6 +310,98 @@ describe("FlightPlanTab load prompt", () => {
         dialogStore.close();
         await nextTick();
         expect(loadPromptShown(wrapper)).toBe(true);
+        wrapper.unmount();
+    });
+});
+
+describe("FlightPlanTab views", () => {
+    const planView = (wrapper: ReturnType<typeof mount>) => wrapper.find('[data-testid="flight-plan-view-plan"]');
+    const flyView = (wrapper: ReturnType<typeof mount>) => wrapper.find('[data-testid="flight-plan-view-fly"]');
+    const show = async (wrapper: ReturnType<typeof mount>, view: string) => {
+        await wrapper.find(`.views [data-view="${view}"]`).trigger("click");
+        await nextTick();
+    };
+
+    beforeEach(() => {
+        localStorage.clear();
+        connectionState.connectionValid = false;
+        buildOptionsState.hasFlightPlan = true;
+        guidedMounts.count = 0;
+        vi.spyOn(console, "log").mockImplementation(() => {});
+    });
+
+    it("opens in Plan, with the Fly view and its map not built yet", async () => {
+        const { wrapper } = await mountTab();
+        expect(planView(wrapper).isVisible()).toBe(true);
+        expect(flyView(wrapper).exists()).toBe(false);
+        expect(guidedMounts.count).toBe(0);
+        expect(wrapper.find(".content_toolbar").exists()).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("keeps both views mounted across a change of view, and shows one", async () => {
+        const { wrapper } = await mountTab();
+        const plan = planView(wrapper).element;
+
+        await show(wrapper, "fly");
+        expect(flyView(wrapper).attributes("style") ?? "").not.toContain("display: none");
+        expect(planView(wrapper).attributes("style")).toContain("display: none");
+        expect(planView(wrapper).element).toBe(plan);
+
+        await show(wrapper, "plan");
+        expect(planView(wrapper).attributes("style") ?? "").not.toContain("display: none");
+        expect(flyView(wrapper).attributes("style")).toContain("display: none");
+
+        await show(wrapper, "fly");
+        expect(guidedMounts.count).toBe(1);
+        wrapper.unmount();
+    });
+
+    it("offers the MSP transfer in Plan only", async () => {
+        const { wrapper } = await mountTab();
+        await show(wrapper, "fly");
+        expect(wrapper.find(".content_toolbar").exists()).toBe(false);
+        await show(wrapper, "plan");
+        expect(wrapper.find(".content_toolbar").exists()).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("names each view for assistive technology", async () => {
+        const { wrapper } = await mountTab();
+        await show(wrapper, "fly");
+        const panels = wrapper.findAll('[role="tabpanel"]');
+        expect(panels.map((panel) => panel.attributes("aria-label"))).toEqual([
+            "flightPlanViewPlan",
+            "flightPlanViewFly",
+        ]);
+        wrapper.unmount();
+    });
+
+    it("hosts the MAVLink link and settings outside the views, and the mission panel in Plan", async () => {
+        const { wrapper } = await mountTab();
+        const inPlan = (name: string) => planView(wrapper).find(name).exists();
+        expect(wrapper.find("mavlink-link-panel-stub").exists()).toBe(true);
+        expect(wrapper.find("mavlink-params-panel-stub").exists()).toBe(true);
+        expect(inPlan("mavlink-link-panel-stub")).toBe(false);
+        expect(inPlan("mavlink-params-panel-stub")).toBe(false);
+        expect(inPlan("mavlink-mission-panel-stub")).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("says why the MSP transfer is off on a build with MAVLink telemetry only", async () => {
+        connectionState.connectionValid = true;
+        buildOptionsState.hasFlightPlan = false;
+        const { wrapper } = await mountTab();
+        expect(wrapper.find('[data-testid="flight-plan-no-msp"]').exists()).toBe(true);
+        const transfer = wrapper.findAll(".content_toolbar button").filter((b) => /FC$/.test(b.text().trim()));
+        expect(transfer).toHaveLength(2);
+        expect(transfer.every((b) => b.attributes("disabled") !== undefined)).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("gives no such reason without an MSP connection", async () => {
+        const { wrapper } = await mountTab();
+        expect(wrapper.find('[data-testid="flight-plan-no-msp"]').exists()).toBe(false);
         wrapper.unmount();
     });
 });

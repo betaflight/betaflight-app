@@ -251,6 +251,22 @@ describe("useMavlinkParamsStore", () => {
             expect(store.params[1]).toMatchObject({ id: "AP_LAND_RATE", min: null, max: null });
         });
 
+        it("keeps the list read over MAVLink when the CLI description fails", async () => {
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            useConnectionStore().connectionValid = true;
+            msp.duringSettingInfo = () => {
+                throw new Error("MSP link closed");
+            };
+            await store.load();
+            expect(store.loadedFrom).toBe("mavlink");
+            expect(store.loading).toBe(false);
+            expect(store.params.map((p) => [p.id, p.value, p.options])).toEqual([
+                ["AP_MAX_VEL", 500, null],
+                ["AP_LAND_RATE", -300, null],
+                ["SR_EXT_STAT", 1, null],
+            ]);
+        });
+
         it("reports the GCS failsafe as on, off or unknown, and asks before disconnecting armed", async () => {
             const failsafe = useMavlinkGcsFailsafe();
             expect(failsafe.failsafeState.value).toBe("unknown");

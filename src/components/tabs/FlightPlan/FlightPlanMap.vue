@@ -204,8 +204,38 @@ const setupMapLayers = () => {
         }
     });
 
+    // In a hidden view the map has no size; the first fit is made once it has one.
+    map.on("change:size", () => {
+        if (fitPending) {
+            fitToWaypoints();
+        }
+    });
+
     // Initial map update
     updateMapFeatures();
+};
+
+// Set while the first fit waits for the map to be visible.
+let fitPending = false;
+
+const fitToWaypoints = () => {
+    const waypointSource = waypointLayer.value?.getSource();
+    const extent = waypointSource?.getExtent();
+    if (!mapInstance.value || !waypointSource || waypointSource.isEmpty() || !extent) {
+        fitPending = false;
+        return;
+    }
+    const size = mapInstance.value.map.getSize();
+    if (!size || size[0] <= 0 || size[1] <= 0) {
+        fitPending = true;
+        return;
+    }
+    fitPending = false;
+    mapInstance.value.mapView.fit(extent, {
+        padding: [50, 50, 50, 50],
+        maxZoom: 15,
+        duration: 500,
+    });
 };
 
 // Update path lines during drag in real-time
@@ -333,17 +363,8 @@ const updateMapFeatures = (autoFit = true) => {
     }
 
     // Auto-fit map to show all waypoints (only if requested)
-    if (autoFit && coordinates.length > 0) {
-        const extent = waypointSource.getExtent();
-        if (!extent) {
-            return;
-        }
-        mapInstance.value.mapView.fit(extent, {
-            padding: [50, 50, 50, 50],
-            maxZoom: 15,
-            duration: 500,
-        });
-        console.log("Map fitted to waypoints");
+    if (autoFit) {
+        fitToWaypoints();
     }
 };
 

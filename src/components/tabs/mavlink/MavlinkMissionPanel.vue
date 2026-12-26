@@ -20,38 +20,15 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkMissionTitle')" :help="$t('mavlinkMissionHelp')">
-        <p v-if="!mavlink.vehicle" class="text-sm text-muted">{{ $t("mavlinkNotConnected") }}</p>
-        <template v-else>
-            <UiBox v-if="mission.stale" role="alert" data-testid="mavlink-mission-stale" highlight>
-                <p class="text-sm">
-                    {{ $t("mavlinkMissionStale") }}
-                </p>
-            </UiBox>
+        <UiBox v-if="mission.stale" role="alert" data-testid="mavlink-mission-stale" highlight>
+            <p class="text-sm">
+                {{ $t("mavlinkMissionStale") }}
+            </p>
+        </UiBox>
 
-            <p v-if="mission.items === null" class="text-sm text-muted">{{ $t("mavlinkMissionNotRead") }}</p>
-            <p v-else-if="mission.items.length === 0" class="text-sm text-muted">{{ $t("mavlinkMissionEmpty") }}</p>
-            <table v-else class="text-sm w-full" data-testid="mavlink-mission-items">
-                <thead>
-                    <tr class="text-left text-muted">
-                        <th class="pr-2">#</th>
-                        <th class="pr-2">{{ $t("mavlinkMissionItem") }}</th>
-                        <th class="text-right">{{ $t("mavlinkMissionValue") }}</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    <tr
-                        v-for="(item, seq) in mission.items"
-                        :key="seq"
-                        :class="{ 'font-semibold': seq === mission.currentSeq }"
-                        :aria-current="seq === mission.currentSeq ? 'step' : undefined"
-                    >
-                        <td class="pr-2">{{ seq + 1 }}</td>
-                        <td class="pr-2">{{ itemLabel(item) }}</td>
-                        <td class="text-right">{{ itemValue(item) }}</td>
-                    </tr>
-                </tbody>
-            </table>
+        <MavlinkMissionList />
 
+        <template v-if="mavlink.vehicle">
             <div v-if="report" class="text-sm flex flex-col gap-1" data-testid="mavlink-mission-report">
                 <output :class="['block', report.result === ACCEPTED ? 'text-muted' : 'text-error']">
                     {{ report.empty ? $t("mavlinkMissionNothingToSend") : resultText(report.result) }}
@@ -68,14 +45,14 @@ If not, see <http://www.gnu.org/licenses/>.
                 <UButton
                     variant="soft"
                     :loading="mission.busy"
-                    :disabled="mission.busy"
+                    :disabled="mission.busy || mavlink.missionUnsupported"
                     data-testid="mavlink-mission-read"
                     @click="mission.download()"
                 >
                     {{ $t("mavlinkMissionRead") }}
                 </UButton>
                 <UButton
-                    :disabled="mission.busy || plan.length === 0"
+                    :disabled="mission.busy || mavlink.missionUnsupported || plan.length === 0"
                     data-testid="mavlink-mission-upload"
                     @click="confirming = 'upload'"
                 >
@@ -84,7 +61,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <UButton
                     color="error"
                     variant="soft"
-                    :disabled="mission.busy"
+                    :disabled="mission.busy || mavlink.missionUnsupported"
                     data-testid="mavlink-mission-clear"
                     @click="confirming = 'clear'"
                 >
@@ -108,21 +85,21 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import Dialog from "@/components/elements/Dialog.vue";
+import MavlinkMissionList from "./MavlinkMissionList.vue";
 import { useFlightPlan } from "@/composables/useFlightPlan";
-import { MAV_CMD, MAV_MISSION_RESULT } from "@/js/protocols/mavlink/definitions";
+import { MAV_MISSION_RESULT } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
-import type { MissionItem } from "@/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
 const { t } = useTranslation();
 const mavlink = useMavlinkStore();
 const mission = useMavlinkMissionStore();
-const { sortedWaypoints, loadPlan } = useFlightPlan();
+const { sortedWaypoints } = useFlightPlan();
 
 const ACCEPTED = MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
 const confirming = ref<"upload" | "clear" | null>(null);
@@ -132,42 +109,6 @@ const report = computed(() => mission.lastUpload);
 const confirmTitle = computed(() =>
     confirming.value === "upload" ? t("mavlinkMissionUpload", { count: plan.value.length }) : t("mavlinkMissionClear"),
 );
-
-const LABELS: Record<number, string> = {
-    [MAV_CMD.NAV_LOITER_TIME]: "flightPlanTypeHold",
-    [MAV_CMD.NAV_LOITER_TURNS]: "mavlinkMissionOrbit",
-    [MAV_CMD.NAV_LOITER_UNLIM]: "flightPlanTypeHold",
-    [MAV_CMD.NAV_LAND]: "flightPlanTypeLand",
-    [MAV_CMD.NAV_TAKEOFF]: "flightPlanTypeTakeoff",
-    [MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT]: "flightPlanTypeAltChange",
-    [MAV_CMD.NAV_DELAY]: "flightPlanTypeDelay",
-    [MAV_CMD.DO_CHANGE_SPEED]: "mavlinkMissionSpeed",
-};
-
-function itemLabel(item: MissionItem): string {
-    if (item.command === MAV_CMD.NAV_WAYPOINT) {
-        // Firmware without mission ids reads every waypoint back as flyover, so it can't be told apart.
-        if (mission.loadedMissionId === 0) {
-            return t("mavlinkMissionWaypoint");
-        }
-        return t(item.param3 > 0 ? "flightPlanTypeFlyby" : "flightPlanTypeFlyover");
-    }
-    const key = LABELS[item.command];
-    return key ? t(key) : mavlinkEnumName(MAV_CMD, item.command);
-}
-
-function itemValue(item: MissionItem): string {
-    switch (item.command) {
-        // NAV_SET_YAW_SPEED's param2 is a vehicle speed too.
-        case MAV_CMD.DO_CHANGE_SPEED:
-        case MAV_CMD.NAV_SET_YAW_SPEED:
-            return t("mavlinkMissionSpeedValue", { speed: item.param2.toFixed(1) });
-        case MAV_CMD.NAV_DELAY:
-            return t("mavlinkMissionSeconds", { seconds: item.param1.toFixed(0) });
-        default:
-            return t("mavlinkMissionAltitude", { altitude: item.z.toFixed(1) });
-    }
-}
 
 function resultText(result: number | null): string {
     switch (result) {
@@ -196,7 +137,7 @@ const NOTE_KEYS: Record<string, string> = {
     extra: "mavlinkMissionDiffExtra",
 };
 
-/** What the vehicle didn't keep, one line per waypoint and kind, numbered as in the Flight Plan tab. */
+/** What the vehicle didn't keep, one line per waypoint and kind, numbered as in the waypoint list. */
 const notes = computed(() => {
     const value = report.value;
     if (!value) {
@@ -216,11 +157,4 @@ function confirm(): void {
         void mission.clear();
     }
 }
-
-onMounted(() => {
-    // The Flight Plan tab keeps its plan in local storage; read it when that tab hasn't been opened.
-    if (plan.value.length === 0) {
-        loadPlan();
-    }
-});
 </script>

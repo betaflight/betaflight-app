@@ -101,6 +101,16 @@ export const useMavlinkStore = defineStore("mavlink", () => {
             (autopilotVersion.value.capabilities & BigInt(MAV_PROTOCOL_CAPABILITY.PARAM_ENCODE_BYTEWISE)) !== 0n,
     );
 
+    /**
+     * The vehicle said what it supports, and the mission protocol is not part of it. False while that is
+     * unknown: a lossy radio can lose AUTOPILOT_VERSION, and that must not disable a mission.
+     */
+    const missionUnsupported = computed(
+        () =>
+            autopilotVersion.value !== null &&
+            (autopilotVersion.value.capabilities & BigInt(MAV_PROTOCOL_CAPABILITY.MISSION_INT)) === 0n,
+    );
+
     function clearTimers(): void {
         if (clock) {
             clearInterval(clock);
@@ -338,6 +348,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
         isBetaflight,
         armed,
         supportsParams,
+        missionUnsupported,
         connect,
         disconnect,
         subscribe,

@@ -7,7 +7,25 @@
                 <WikiButton docUrl="flight_plan" />
             </div>
 
-            <div class="flex flex-col gap-[25px]">
+            <p class="text-sm text-muted mb-2">{{ $t("mavlinkIntro") }}</p>
+
+            <!-- The MAVLink link is optional and serves both views. -->
+            <MavlinkLinkPanel class="mb-4" />
+
+            <SubtabNav v-model="view" :items="viewItems" />
+
+            <!-- Each view stays mounted once opened, so its map and inputs survive a change of view. -->
+            <div
+                v-show="view === 'plan'"
+                role="tabpanel"
+                :aria-label="$t('flightPlanViewPlan')"
+                class="flex flex-col gap-[25px]"
+                data-testid="flight-plan-view-plan"
+            >
+                <p v-if="isConnected && !fcHasFlightPlan" class="text-sm text-muted" data-testid="flight-plan-no-msp">
+                    {{ $t("flightPlanFCUnsupported") }}
+                </p>
+
                 <!-- Top row: Map and Waypoint List (stretch to matching heights) -->
                 <div class="grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-4">
                     <FlightPlanMap />
@@ -16,7 +34,35 @@
 
                 <!-- Full-width Elevation Profile -->
                 <ElevationProfile />
+
+                <MavlinkMissionPanel />
             </div>
+
+            <!-- Mounted on first use: the Fly map and its location lookup don't start before that. -->
+            <div
+                v-if="flyOpened"
+                v-show="view === 'fly'"
+                role="tabpanel"
+                :aria-label="$t('flightPlanViewFly')"
+                class="flex flex-col gap-4"
+                data-testid="flight-plan-view-fly"
+            >
+                <MavlinkGuidedPanel />
+                <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    <div class="flex flex-col gap-4">
+                        <MavlinkControlPanel />
+                        <UiBox type="neutral" :title="$t('mavlinkMissionTitle')">
+                            <MavlinkMissionList />
+                        </UiBox>
+                    </div>
+                    <div class="flex flex-col gap-4">
+                        <MavlinkTelemetryPanel />
+                        <MavlinkStatusPanel />
+                    </div>
+                </div>
+            </div>
+
+            <MavlinkParamsPanel collapsible :default-open="false" class="mt-6" />
         </div>
 
         <!-- Waypoint Editor Dialog -->
@@ -54,21 +100,16 @@
             </template>
         </Dialog>
 
-        <!-- Bottom toolbar -->
-        <div class="content_toolbar toolbar_fixed_bottom">
+        <!-- Bottom toolbar: the MSP transfer, which belongs to the plan -->
+        <div v-if="view === 'plan'" class="content_toolbar toolbar_fixed_bottom">
             <UButton variant="soft" color="error" :disabled="isSaving" @click="handleClear">
                 {{ $t("flightPlanClear") }}
             </UButton>
-            <UButton
-                variant="soft"
-                :disabled="!canUseFC || isSaving"
-                :title="$t('flightPlanLoadFromFC')"
-                @click="handleLoad"
-            >
-                {{ $t("flightPlanLoad") }}
+            <UButton variant="soft" :disabled="!canUseFC || isSaving" @click="handleLoad">
+                {{ $t("flightPlanLoadFromFC") }}
             </UButton>
-            <UButton :disabled="!canUseFC" :loading="isSaving" :title="$t('flightPlanSaveToFC')" @click="handleSave">
-                {{ $t("save") }}
+            <UButton :disabled="!canUseFC" :loading="isSaving" @click="handleSave">
+                {{ $t("flightPlanSaveToFC") }}
             </UButton>
         </div>
     </BaseTab>
@@ -76,7 +117,8 @@
 
 <script setup lang="ts">
 import { useSaving } from "@/composables/useSaving";
-import { ref, computed, onMounted } from "vue";
+import { ref, computed, onMounted, watch } from "vue";
+import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
 import Dialog from "@/components/elements/Dialog.vue";
@@ -84,6 +126,17 @@ import WaypointList from "./FlightPlan/WaypointList.vue";
 import WaypointEditor from "./FlightPlan/WaypointEditor.vue";
 import FlightPlanMap from "./FlightPlan/FlightPlanMap.vue";
 import ElevationProfile from "./FlightPlan/ElevationProfile.vue";
+import SubtabNav from "@/components/elements/SubtabNav.vue";
+import UiBox from "@/components/elements/UiBox.vue";
+import MavlinkLinkPanel from "./mavlink/MavlinkLinkPanel.vue";
+import MavlinkMissionPanel from "./mavlink/MavlinkMissionPanel.vue";
+import MavlinkMissionList from "./mavlink/MavlinkMissionList.vue";
+import MavlinkGuidedPanel from "./mavlink/MavlinkGuidedPanel.vue";
+import MavlinkControlPanel from "./mavlink/MavlinkControlPanel.vue";
+import MavlinkTelemetryPanel from "./mavlink/MavlinkTelemetryPanel.vue";
+import MavlinkStatusPanel from "./mavlink/MavlinkStatusPanel.vue";
+import MavlinkParamsPanel from "./mavlink/MavlinkParamsPanel.vue";
+import { useMavlinkSettingsRead } from "@/composables/useMavlinkSettingsRead";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useConnectionStore } from "@/stores/connection";
 import { useDialogStore } from "@/stores/dialog";
@@ -92,6 +145,23 @@ import { gui_log } from "@/js/gui_log";
 import { i18n } from "@/js/localization";
 
 const { isSaving, runSave } = useSaving();
+const { t } = useTranslation();
+
+type View = "plan" | "fly";
+/** The tab always opens in Plan; only the user changes the view. */
+const view = ref<View>("plan");
+const flyOpened = ref(false);
+watch(view, (next) => {
+    if (next === "fly") {
+        flyOpened.value = true;
+    }
+});
+const viewItems = computed(() => [
+    { label: t("flightPlanViewPlan"), value: "plan" },
+    { label: t("flightPlanViewFly"), value: "fly" },
+]);
+
+useMavlinkSettingsRead();
 
 const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();
 const connectionStore = useConnectionStore();

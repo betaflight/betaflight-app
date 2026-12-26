@@ -155,7 +155,10 @@ export const useMavlinkParamsStore = defineStore("mavlinkParams", () => {
         const result = await client.fetchAll();
         const loaded = result.params.map((p) => entry(p.id, p.value, p.type));
         if (connection.connectionValid) {
-            await describeFromCli(loaded);
+            // Names and limits only add to the list: when MSP fails here, the list read over MAVLink stands.
+            await describeFromCli(loaded).catch((error: unknown) => {
+                console.warn("MAVLink settings: the CLI description failed", error);
+            });
         }
         return { params: loaded, complete: result.complete };
     }

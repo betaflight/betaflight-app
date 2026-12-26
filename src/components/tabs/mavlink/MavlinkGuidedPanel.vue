@@ -27,6 +27,16 @@ If not, see <http://www.gnu.org/licenses/>.
             </div>
 
             <div class="flex flex-col gap-2">
+                <!-- First in the column, so on a narrow screen they sit directly below the map. -->
+                <div class="grid grid-cols-2 gap-2">
+                    <UButton :disabled="!ready" variant="soft" data-testid="mavlink-pause" @click="run(control.pause)">
+                        {{ $t("mavlinkGuidedPause") }}
+                    </UButton>
+                    <UButton :disabled="!ready" color="warning" data-testid="mavlink-land" @click="ask('land')">
+                        {{ $t("mavlinkGuidedLand") }}
+                    </UButton>
+                </div>
+
                 <p class="text-sm text-muted">
                     {{
                         target
@@ -105,17 +115,11 @@ If not, see <http://www.gnu.org/licenses/>.
                     >
                         {{ $t("mavlinkGuidedTakeoff") }}
                     </UButton>
-                    <UButton :disabled="!ready" color="warning" data-testid="mavlink-land" @click="ask('land')">
-                        {{ $t("mavlinkGuidedLand") }}
-                    </UButton>
                     <UButton :disabled="!ready || !target" data-testid="mavlink-goto" @click="ask('goTo')">
                         {{ $t("mavlinkGuidedGoTo") }}
                     </UButton>
                     <UButton :disabled="!ready || !target" data-testid="mavlink-orbit" @click="ask('orbit')">
                         {{ $t("mavlinkGuidedOrbit") }}
-                    </UButton>
-                    <UButton :disabled="!ready" variant="soft" data-testid="mavlink-pause" @click="run(control.pause)">
-                        {{ $t("mavlinkGuidedPause") }}
                     </UButton>
                     <UButton
                         :disabled="!ready || !control.missionPaused"
@@ -126,7 +130,7 @@ If not, see <http://www.gnu.org/licenses/>.
                         {{ $t("mavlinkGuidedResume") }}
                     </UButton>
                     <UButton
-                        :disabled="!ready || !mission.vehicleTotal"
+                        :disabled="!ready || !mission.vehicleTotal || mavlink.missionUnsupported"
                         variant="soft"
                         data-testid="mavlink-mission"
                         @click="ask('startMission')"
@@ -172,7 +176,7 @@ import { LineString, Point } from "ol/geom";
 import { Vector as LayerVector } from "ol/layer";
 import { fromLonLat, toLonLat } from "ol/proj";
 import { Vector as SourceVector } from "ol/source";
-import { Circle, Fill, Stroke, Style, Text } from "ol/style";
+import { Circle, Fill, RegularShape, Stroke, Style, Text } from "ol/style";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import Dialog from "@/components/elements/Dialog.vue";
@@ -204,11 +208,13 @@ function numberField(initial: number | null) {
     });
 }
 
+const DEFAULT_ALTITUDE_M = 10;
+const DEFAULT_RADIUS_M = 10;
 /** Metres above home; null keeps the current altitude for Go to and Orbit. */
-const altitude = numberField(10);
+const altitude = numberField(DEFAULT_ALTITUDE_M);
 /** m/s; null uses the vehicle's default. */
 const speed = numberField(null);
-const radius = numberField(10);
+const radius = numberField(DEFAULT_RADIUS_M);
 /** The target, picked on the map or typed in (degrees). */
 const targetLat = numberField(null);
 const targetLon = numberField(null);
@@ -221,6 +227,22 @@ const COORDINATE_FORMAT = { maximumFractionDigits: 7, useGrouping: false };
 const { confirming, ask, cancel, take } = useMavlinkConfirmation<Action>();
 
 const ready = computed(() => mavlink.vehicleAlive && !busy.value);
+
+// A target and its values were chosen for one vehicle: they go when the link closes or the link adopts
+// another vehicle. A target picked before any vehicle answered stays.
+watch(
+    () => (mavlink.vehicle ? mavlink.vehicleId : null),
+    (_vehicle, previous) => {
+        if (previous === null) {
+            return;
+        }
+        targetLat.value = null;
+        targetLon.value = null;
+        altitude.value = DEFAULT_ALTITUDE_M;
+        speed.value = null;
+        radius.value = DEFAULT_RADIUS_M;
+    },
+);
 
 const ACTIONS: Record<Action, { title: string; body: string; send: () => Promise<unknown> }> = {
     takeoff: {
@@ -283,8 +305,8 @@ let centredOnVehicle = false;
 
 function setupLayers(map: LocatedMapInstance): void {
     instance.value = map;
-    homeFeature.setStyle(markerStyle("--map-waypoint"));
-    targetFeature.setStyle(markerStyle("--map-waypoint-selected"));
+    homeFeature.setStyle(homeStyle());
+    targetFeature.setStyle(targetStyle());
     markers.addFeatures([homeFeature, targetFeature]);
     // The mission renders under the markers.
     map.map.addLayer(new LayerVector({ source: missionSource }));
@@ -335,11 +357,29 @@ function updateMission(): void {
     }
 }
 
-function markerStyle(colourVar: string): Style {
+// Home and the target share the mission's colours, so each has its own mark: numbered circles are
+// mission items, the circle with an H is home, and the diamond is the target.
+function homeStyle(): Style {
     return new Style({
         image: new Circle({
-            radius: 8,
-            fill: new Fill({ color: getCssVar(colourVar) }),
+            radius: 9,
+            fill: new Fill({ color: getCssVar("--map-waypoint") }),
+            stroke: new Stroke({ color: getCssVar("--map-waypoint-text"), width: 2 }),
+        }),
+        text: new Text({
+            text: t("mavlinkGuidedHomeMark"),
+            fill: new Fill({ color: getCssVar("--map-waypoint-text") }),
+            font: "bold 11px sans-serif",
+        }),
+    });
+}
+
+function targetStyle(): Style {
+    return new Style({
+        image: new RegularShape({
+            points: 4,
+            radius: 11,
+            fill: new Fill({ color: getCssVar("--map-waypoint-selected") }),
             stroke: new Stroke({ color: getCssVar("--map-waypoint-text"), width: 2 }),
         }),
     });

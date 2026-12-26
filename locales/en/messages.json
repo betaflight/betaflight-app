@@ -3497,17 +3497,25 @@
     "flightPlanClear": {
         "message": "Clear"
     },
-    "flightPlanLoad": {
-        "message": "Load"
-    },
     "flightPlanSaveToFC": {
-        "message": "Save to FC"
+        "message": "Save to FC (USB/MSP)"
     },
     "flightPlanCleared": {
         "message": "Flight plan cleared"
     },
     "flightPlanLoadFromFC": {
-        "message": "Load from FC"
+        "message": "Load from FC (USB/MSP)"
+    },
+    "flightPlanViewPlan": {
+        "message": "Plan",
+        "description": "Name of the Flight Plan tab's view for editing and transferring a mission"
+    },
+    "flightPlanViewFly": {
+        "message": "Fly",
+        "description": "Name of the Flight Plan tab's view for flying over a MAVLink link: telemetry and guided flight"
+    },
+    "flightPlanFCUnsupported": {
+        "message": "This firmware was built without flight plan support, so the plan can't be loaded from or saved to the flight controller over USB/MSP."
     },
     "flightPlanLoadedFromFC": {
         "message": "Flight plan loaded from flight controller"
@@ -9708,11 +9716,8 @@
     "speedCurvesCurveMaxHelp": {
         "message": "The hyperbolic curves max value limit, *0.01"
     },
-    "tabMavlink": {
-        "message": "MAVLink"
-    },
     "mavlinkIntro": {
-        "message": "A MAVLink connection of its own, next to the MSP connection: check telemetry from a MAVLink port or radio, and change the MAVLink and ground station settings."
+        "message": "Plan a mission and save it to the flight controller over USB/MSP. A MAVLink link is optional: with one open, the mission can also be read and uploaded over MAVLink, and the Fly view shows telemetry and guided flight."
     },
     "mavlinkLinkTitle": {
         "message": "Link"
@@ -9770,6 +9775,9 @@
     },
     "mavlinkVehicleLost": {
         "message": "No heartbeat for more than 3 seconds."
+    },
+    "mavlinkLinkVehicleConnected": {
+        "message": "Connected to the vehicle."
     },
     "mavlinkAutopilot": {
         "message": "Autopilot"
@@ -10036,7 +10044,7 @@
         "message": "Guided flight"
     },
     "mavlinkGuidedHelp": {
-        "message": "Click the map to pick a target, then send the vehicle there. Altitudes are above the home point, so the flight controller needs a home fix. It refuses what its arming and navigation checks don't allow."
+        "message": "Click the map to pick a target, then send the vehicle there. Altitudes are above the home point, so the flight controller needs a home fix. It refuses what its arming and navigation checks don't allow. On the map, the numbered circles are the mission as last read, H is the home point and the diamond is the target."
     },
     "mavlinkGuidedPickTarget": {
         "message": "Click the map, or enter a latitude and longitude, to pick a target."
@@ -10049,6 +10057,10 @@
     },
     "mavlinkGuidedTarget": {
         "message": "Target: {{lat}}, {{lon}}"
+    },
+    "mavlinkGuidedHomeMark": {
+        "message": "H",
+        "description": "One letter drawn on the map marker of the home point"
     },
     "mavlinkGuidedAltitude": {
         "message": "Altitude (m above home)"
@@ -10120,13 +10132,16 @@
         "message": "Mission"
     },
     "mavlinkMissionHelp": {
-        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission the Flight Plan tab reads and writes over MSP. Plan it in the Flight Plan tab; upload it here to send it over this link."
+        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission that Save to FC writes over USB/MSP. Upload sends the plan above over the MAVLink link."
     },
     "mavlinkMissionNotRead": {
         "message": "Not read yet."
     },
     "mavlinkMissionEmpty": {
         "message": "The flight controller has no mission."
+    },
+    "mavlinkMissionUnsupported": {
+        "message": "This flight controller reports no MAVLink mission support, so its mission can't be read, changed or started over this link."
     },
     "mavlinkMissionStale": {
         "message": "The mission on the flight controller changed since it was read here. Read it again."
@@ -10156,16 +10171,16 @@
         "message": "{{altitude}} m AMSL"
     },
     "mavlinkMissionRead": {
-        "message": "Read mission"
+        "message": "Read mission (MAVLink)"
     },
     "mavlinkMissionUpload": {
-        "message": "Upload Flight Plan ({{count}})"
+        "message": "Upload plan (MAVLink, {{count}})"
     },
     "mavlinkMissionClear": {
-        "message": "Clear mission"
+        "message": "Clear mission (MAVLink)"
     },
     "mavlinkMissionUploadConfirm": {
-        "message": "Replace the mission on the flight controller with the Flight Plan tab's plan? It is saved on the flight controller."
+        "message": "Replace the mission on the flight controller with this plan, over the MAVLink link? It is saved on the flight controller."
     },
     "mavlinkMissionClearConfirm": {
         "message": "Delete the mission stored on the flight controller?"

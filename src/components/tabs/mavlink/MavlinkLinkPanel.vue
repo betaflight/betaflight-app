@@ -20,44 +20,69 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkLinkTitle')" :help="$t('mavlinkLinkHelp')">
-        <SettingRow :label="$t('mavlinkTarget')" :help="$t('mavlinkTargetHelp')">
-            <!-- The add-port button sits inside the field, so the field is as wide as the select below. -->
-            <UInput
-                v-model="target"
-                :placeholder="$t('mavlinkTargetPlaceholder')"
-                :disabled="connected || connecting"
-                size="xs"
-                class="w-40"
-                :ui="{ trailing: 'pe-0.5' }"
-                list="mavlink-ports"
-                data-testid="mavlink-target"
-            >
-                <template #trailing>
-                    <UButton
-                        size="xs"
-                        variant="link"
-                        icon="i-lucide-plus"
-                        :disabled="connected || connecting"
-                        :title="$t('mavlinkAddPort')"
-                        :aria-label="$t('mavlinkAddPort')"
-                        @click="requestPort"
-                    />
-                </template>
-            </UInput>
-            <datalist id="mavlink-ports">
-                <option v-for="port in ports" :key="port.path" :value="port.path">{{ port.displayName }}</option>
-            </datalist>
-        </SettingRow>
+        <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <SettingRow :label="$t('mavlinkTarget')" :help="$t('mavlinkTargetHelp')">
+                <!-- The add-port button sits inside the field, so the field is as wide as the select below. -->
+                <UInput
+                    v-model="target"
+                    :placeholder="$t('mavlinkTargetPlaceholder')"
+                    :disabled="connected || connecting"
+                    size="xs"
+                    class="w-40"
+                    :ui="{ trailing: 'pe-0.5' }"
+                    list="mavlink-ports"
+                    data-testid="mavlink-target"
+                >
+                    <template #trailing>
+                        <UButton
+                            size="xs"
+                            variant="link"
+                            icon="i-lucide-plus"
+                            :disabled="connected || connecting"
+                            :title="$t('mavlinkAddPort')"
+                            :aria-label="$t('mavlinkAddPort')"
+                            @click="requestPort"
+                        />
+                    </template>
+                </UInput>
+                <datalist id="mavlink-ports">
+                    <option v-for="port in ports" :key="port.path" :value="port.path">{{ port.displayName }}</option>
+                </datalist>
+            </SettingRow>
 
-        <SettingRow v-if="isSerialTarget" :label="$t('mavlinkBaudRate')">
-            <USelect
-                v-model="baudRate"
-                :items="baudItems"
-                :disabled="connected || connecting"
-                size="xs"
-                class="min-w-40"
-            />
-        </SettingRow>
+            <SettingRow v-if="isSerialTarget" :label="$t('mavlinkBaudRate')">
+                <USelect
+                    v-model="baudRate"
+                    :items="baudItems"
+                    :disabled="connected || connecting"
+                    size="xs"
+                    class="min-w-40"
+                />
+            </SettingRow>
+
+            <output class="text-sm text-muted" data-testid="mavlink-link-state">{{ $t(stateKey) }}</output>
+
+            <div class="flex justify-end ms-auto">
+                <UButton
+                    v-if="!connected"
+                    :loading="connecting"
+                    :disabled="!targetSupported"
+                    data-testid="mavlink-connect"
+                    @click="connect"
+                >
+                    {{ connecting ? $t("mavlinkConnecting") : $t("mavlinkConnect") }}
+                </UButton>
+                <UButton
+                    v-else
+                    color="neutral"
+                    variant="soft"
+                    data-testid="mavlink-disconnect"
+                    @click="requestDisconnect"
+                >
+                    {{ $t("mavlinkDisconnect") }}
+                </UButton>
+            </div>
+        </div>
 
         <UiBox v-if="!targetSupported && target.trim() !== ''" highlight>
             <p class="text-sm">
@@ -70,21 +95,6 @@ If not, see <http://www.gnu.org/licenses/>.
                 {{ $t("mavlinkGcsFailsafeWarning") }}
             </p>
         </UiBox>
-
-        <div class="flex justify-end">
-            <UButton
-                v-if="!connected"
-                :loading="connecting"
-                :disabled="!targetSupported"
-                data-testid="mavlink-connect"
-                @click="connect"
-            >
-                {{ connecting ? $t("mavlinkConnecting") : $t("mavlinkConnect") }}
-            </UButton>
-            <UButton v-else color="neutral" variant="soft" data-testid="mavlink-disconnect" @click="requestDisconnect">
-                {{ $t("mavlinkDisconnect") }}
-            </UButton>
-        </div>
 
         <Dialog v-model="confirmOpen" :title="$t('mavlinkDisconnectArmedTitle')">
             <p>{{ $t("mavlinkDisconnectArmedBody") }}</p>
@@ -101,12 +111,13 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import { MAVLINK_BAUD_RATES, useMavlinkConnection } from "@/composables/useMavlinkConnection";
 import { useMavlinkGcsFailsafe } from "@/composables/useMavlinkGcsFailsafe";
+import { useMavlinkStore } from "@/stores/mavlink";
 
 const {
     target,
@@ -123,6 +134,22 @@ const {
     disconnect,
 } = useMavlinkConnection();
 const { failsafeState, disconnectNeedsConfirm } = useMavlinkGcsFailsafe();
+
+const mavlink = useMavlinkStore();
+
+/** The link's state in words, so it is known in either view without the vehicle panel. */
+const stateKey = computed(() => {
+    if (connecting.value) {
+        return "mavlinkConnecting";
+    }
+    if (!connected.value) {
+        return "mavlinkNotConnected";
+    }
+    if (!mavlink.vehicle) {
+        return "mavlinkNoVehicle";
+    }
+    return mavlink.vehicleAlive ? "mavlinkLinkVehicleConnected" : "mavlinkVehicleLost";
+});
 
 const baudItems = MAVLINK_BAUD_RATES.map((rate) => ({ label: String(rate), value: rate }));
 const confirmOpen = ref(false);
