@@ -15,6 +15,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -104,6 +105,18 @@ public class BetaflightTcpPlugin extends Plugin {
         }
     }
 
+    /** Settlement callback for a disconnect call (invoked at most once after cleanup completes). */
+    interface DisconnectSettlement {
+        void onResolved();
+        void onRejected(String message);
+    }
+
+    enum DisconnectAdmission {
+        ALREADY_DISCONNECTED,
+        JOINED_IN_FLIGHT,
+        STARTED_CLEANUP
+    }
+
     /** One link's socket, streams, reader thread, state and locks. */
     static final class Connection {
         final String link;
@@ -112,6 +125,10 @@ public class BetaflightTcpPlugin extends Plugin {
         final AtomicReference<ConnectAttempt> activeAttempt = new AtomicReference<>(null);
         final ReentrantLock socketLock = new ReentrantLock();
         final ReentrantLock writerLock = new ReentrantLock();
+
+        // Guarded by admissionLock.
+        boolean disconnectInProgress = false;
+        final List<DisconnectSettlement> disconnectWaiters = new ArrayList<>();
 
         volatile Socket socket;
         InputStream input;
@@ -226,6 +243,7 @@ public class BetaflightTcpPlugin extends Plugin {
     ConnectAttempt beginConnect(Connection conn, ConnectSettlement settlement) {
         synchronized (conn.admissionLock) {
             if (destroyed
+                    || conn.disconnectInProgress
                     || conn.state.get() != ConnectionState.DISCONNECTED
                     || conn.activeAttempt.get() != null) {
                 return null;
@@ -250,8 +268,8 @@ public class BetaflightTcpPlugin extends Plugin {
                     || conn.activeAttempt.get() != attempt
                     || conn.state.get() != ConnectionState.CONNECTING) {
                 closeQuietly(pendingSocket);
-                releaseAttemptIfOwned(conn, attempt);
                 attempt.rejectOnce("Connection cancelled");
+                releaseAttemptIfOwned(conn, attempt);
                 return null;
             }
             conn.socket = pendingSocket;
@@ -274,8 +292,8 @@ public class BetaflightTcpPlugin extends Plugin {
                     if (conn.socket == pendingSocket) {
                         conn.socket = null;
                     }
-                    releaseAttemptIfOwned(conn, attempt);
                     attempt.rejectOnce("Connection cancelled");
+                    releaseAttemptIfOwned(conn, attempt);
                     return null;
                 }
                 conn.input = pendingSocket.getInputStream();
@@ -287,8 +305,8 @@ public class BetaflightTcpPlugin extends Plugin {
                 }
                 if (!transitioned) {
                     closeResourcesInternal(conn);
-                    releaseAttemptIfOwned(conn, attempt);
                     attempt.rejectOnce("Connection cancelled");
+                    releaseAttemptIfOwned(conn, attempt);
                     return null;
                 }
                 // Resolve and launch reader under socketLock so disconnect cannot overtake success.
@@ -301,9 +319,9 @@ public class BetaflightTcpPlugin extends Plugin {
         } catch (IOException | RuntimeException e) {
             conn.socketLock.lock();
             try {
-                abortPendingSocket(conn, attempt, pendingSocket);
-                // Settle under socketLock so disconnect cannot resolve before this rejection.
+                // Settle before releasing ownership so a disconnect fast path cannot resolve first.
                 attempt.rejectOnce("Connection failed: " + e.getMessage());
+                abortPendingSocket(conn, attempt, pendingSocket);
             } finally {
                 conn.socketLock.unlock();
             }
@@ -328,7 +346,9 @@ public class BetaflightTcpPlugin extends Plugin {
         synchronized (conn.admissionLock) {
             if (conn.activeAttempt.get() == attempt) {
                 conn.activeAttempt.set(null);
-                conn.state.compareAndSet(ConnectionState.CONNECTING, ConnectionState.DISCONNECTED);
+                if (!conn.disconnectInProgress) {
+                    conn.state.compareAndSet(ConnectionState.CONNECTING, ConnectionState.DISCONNECTED);
+                }
             }
         }
     }
@@ -388,44 +408,102 @@ public class BetaflightTcpPlugin extends Plugin {
             call.resolve(result);
             return;
         }
-        synchronized (conn.admissionLock) {
-            if (conn.state.get() == ConnectionState.DISCONNECTED && conn.activeAttempt.get() == null) {
-                JSObject result = new JSObject();
-                result.put("success", true);
-                call.resolve(result);
-                return;
-            }
-            conn.state.set(ConnectionState.DISCONNECTING);
-        }
         call.setKeepAlive(true);
-
-        new Thread(() -> {
-            try {
-                disconnectConnection(conn);
+        DisconnectSettlement settlement = new DisconnectSettlement() {
+            @Override
+            public void onResolved() {
                 if (!destroyed) {
                     JSObject result = new JSObject();
                     result.put("success", true);
                     call.resolve(result);
                     Log.d(TAG, "[" + conn.link + "] Disconnected successfully");
                 }
-            } catch (Exception e) {
-                conn.state.set(ConnectionState.ERROR);
-                try {
-                    disconnectConnection(conn);
-                } catch (Exception ce) {
-                    Log.e(TAG, "[" + conn.link + "] Cleanup error during disconnect", ce);
-                }
-                if (!destroyed) {
-                    call.reject("Disconnect failed: " + e.getMessage());
-                    Log.e(TAG, "[" + conn.link + "] Disconnect failed", e);
-                }
-            } finally {
                 call.setKeepAlive(false);
             }
-        }).start();
+
+            @Override
+            public void onRejected(String message) {
+                if (!destroyed) {
+                    call.reject(message);
+                }
+                call.setKeepAlive(false);
+            }
+        };
+        DisconnectAdmission admission = admitDisconnect(conn, settlement);
+        if (admission == DisconnectAdmission.ALREADY_DISCONNECTED) {
+            settlement.onResolved();
+            return;
+        }
+        if (admission == DisconnectAdmission.JOINED_IN_FLIGHT) {
+            return;
+        }
+
+        new Thread(() -> runDisconnectCleanup(conn)).start();
     }
 
-    void disconnectConnection(Connection conn) {
+    /**
+     * Admits a disconnect call under {@code conn.admissionLock}, coalescing repeated calls
+     * arriving during {@link ConnectionState#DISCONNECTING} onto the single in-flight cleanup.
+     */
+    DisconnectAdmission admitDisconnect(Connection conn, DisconnectSettlement settlement) {
+        synchronized (conn.admissionLock) {
+            if (conn.disconnectInProgress) {
+                if (settlement != null) {
+                    conn.disconnectWaiters.add(settlement);
+                }
+                return DisconnectAdmission.JOINED_IN_FLIGHT;
+            }
+            if (conn.state.get() == ConnectionState.DISCONNECTED
+                    && conn.activeAttempt.get() == null) {
+                return DisconnectAdmission.ALREADY_DISCONNECTED;
+            }
+            conn.state.set(ConnectionState.DISCONNECTING);
+            conn.disconnectInProgress = true;
+            if (settlement != null) {
+                conn.disconnectWaiters.add(settlement);
+            }
+            return DisconnectAdmission.STARTED_CLEANUP;
+        }
+    }
+
+    void runDisconnectCleanup(Connection conn) {
+        List<DisconnectSettlement> waiters = Collections.emptyList();
+        Exception failure = null;
+        try {
+            waiters = disconnectConnection(conn);
+        } catch (Exception e) {
+            failure = e;
+            Log.e(TAG, "[" + conn.link + "] Disconnect failed", e);
+            synchronized (conn.admissionLock) {
+                conn.state.set(ConnectionState.ERROR);
+            }
+            try {
+                waiters = disconnectConnection(conn);
+            } catch (Exception ce) {
+                Log.e(TAG, "[" + conn.link + "] Cleanup error during disconnect", ce);
+                synchronized (conn.admissionLock) {
+                    conn.disconnectInProgress = false;
+                    if (!conn.disconnectWaiters.isEmpty()) {
+                        waiters = new ArrayList<>(conn.disconnectWaiters);
+                        conn.disconnectWaiters.clear();
+                    }
+                }
+            }
+        }
+        settleDisconnectWaiters(waiters, failure);
+    }
+
+    private void settleDisconnectWaiters(List<DisconnectSettlement> waiters, Exception failure) {
+        for (DisconnectSettlement waiter : waiters) {
+            if (failure == null) {
+                waiter.onResolved();
+            } else {
+                waiter.onRejected("Disconnect failed: " + failure.getMessage());
+            }
+        }
+    }
+
+    List<DisconnectSettlement> disconnectConnection(Connection conn) {
         // Stop reader before closing the socket so an active read() exits quietly rather than
         // reporting a spurious error, and close outside socketLock to abort any blocking connect().
         conn.readerRunning = false;
@@ -446,6 +524,13 @@ public class BetaflightTcpPlugin extends Plugin {
             closeResourcesInternal(conn);
             synchronized (conn.admissionLock) {
                 conn.state.set(ConnectionState.DISCONNECTED);
+                conn.disconnectInProgress = false;
+                if (conn.disconnectWaiters.isEmpty()) {
+                    return Collections.emptyList();
+                }
+                List<DisconnectSettlement> waiters = new ArrayList<>(conn.disconnectWaiters);
+                conn.disconnectWaiters.clear();
+                return waiters;
             }
         } finally {
             conn.socketLock.unlock();
@@ -491,7 +576,7 @@ public class BetaflightTcpPlugin extends Plugin {
         }
         Thread cleanupThread = new Thread(() -> {
             for (Connection conn : active) {
-                disconnectConnection(conn);
+                settleDisconnectWaiters(disconnectConnection(conn), null);
             }
         }, "BetaflightTcp-Destroy");
         cleanupThread.setDaemon(true);
@@ -590,7 +675,9 @@ public class BetaflightTcpPlugin extends Plugin {
             notifyListeners(event, detail);
         }
         synchronized (conn.admissionLock) {
-            conn.state.set(ConnectionState.DISCONNECTED);
+            conn.state.set(conn.disconnectInProgress
+                    ? ConnectionState.DISCONNECTING
+                    : ConnectionState.DISCONNECTED);
         }
     }
 

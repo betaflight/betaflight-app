@@ -294,6 +294,8 @@ public class BetaflightTcpPluginTest {
         BetaflightTcpPlugin.Connection conn = plugin.connectionFor("main");
         AtomicReference<String> rejectedMessage = new AtomicReference<>();
         AtomicInteger rejectCount = new AtomicInteger(0);
+        AtomicReference<BetaflightTcpPlugin.ConnectAttempt> attemptAtReject = new AtomicReference<>();
+        AtomicReference<BetaflightTcpPlugin.ConnectionState> stateAtReject = new AtomicReference<>();
 
         BetaflightTcpPlugin.ConnectAttempt attempt = plugin.beginConnect(
                 conn,
@@ -305,6 +307,8 @@ public class BetaflightTcpPluginTest {
 
                     @Override
                     public void onRejected(String message) {
+                        attemptAtReject.set(conn.activeAttempt.get());
+                        stateAtReject.set(conn.state.get());
                         rejectedMessage.set(message);
                         rejectCount.incrementAndGet();
                     }
@@ -318,6 +322,10 @@ public class BetaflightTcpPluginTest {
             threw = true;
             assertEquals("Connection failed: Connection refused", rejectedMessage.get());
             assertEquals(1, rejectCount.get());
+            assertSame("Rejection must settle before attempt ownership is released",
+                    attempt, attemptAtReject.get());
+            assertEquals("Rejection must settle before link transitions to DISCONNECTED",
+                    BetaflightTcpPlugin.ConnectionState.CONNECTING, stateAtReject.get());
             assertNull(conn.activeAttempt.get());
             assertEquals(BetaflightTcpPlugin.ConnectionState.DISCONNECTED, conn.state.get());
         }
@@ -501,5 +509,121 @@ public class BetaflightTcpPluginTest {
         assertSame(activeInput, conn.input);
         assertSame(activeAttempt, conn.activeAttempt.get());
         assertEquals(BetaflightTcpPlugin.ConnectionState.CONNECTED, conn.state.get());
+    }
+
+    @Test
+    public void repeatedDisconnectSharesSingleCleanupAndDoesNotCloseReplacement() throws Exception {
+        BlockingSocket socketA = new BlockingSocket(true);
+        BlockingSocket socketB = new BlockingSocket(false, true);
+        AtomicInteger created = new AtomicInteger(0);
+        List<String> events = Collections.synchronizedList(new ArrayList<>());
+        BetaflightTcpPlugin plugin = new BetaflightTcpPlugin(
+                () -> created.getAndIncrement() == 0 ? socketA : socketB) {
+            @Override
+            void startReaderThreadLocked(Connection c) {
+                events.add("B:readerStarted");
+            }
+        };
+        BetaflightTcpPlugin.Connection conn = plugin.connectionFor("main");
+
+        BetaflightTcpPlugin.ConnectAttempt attemptA = plugin.beginConnect(
+                conn,
+                new BetaflightTcpPlugin.ConnectSettlement() {
+                    @Override
+                    public void onResolved() {
+                        events.add("A:resolved");
+                    }
+
+                    @Override
+                    public void onRejected(String message) {
+                        events.add("A:rejected");
+                    }
+                });
+        assertNotNull(attemptA);
+
+        ExecutorService workerA = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> futureA = workerA.submit(() -> {
+                try {
+                    plugin.openSocket(conn, attemptA, "10.255.255.1", 5761);
+                } catch (Exception e) {
+                    attemptA.rejectOnce("Connection failed: " + e.getMessage());
+                }
+            });
+
+            assertTrue(socketA.connectEntered.await(2, TimeUnit.SECONDS));
+
+            BetaflightTcpPlugin.DisconnectAdmission first = plugin.admitDisconnect(
+                    conn,
+                    new BetaflightTcpPlugin.DisconnectSettlement() {
+                        @Override
+                        public void onResolved() {
+                            events.add("D1:resolved");
+                        }
+
+                        @Override
+                        public void onRejected(String message) {
+                            events.add("D1:rejected");
+                        }
+                    });
+            BetaflightTcpPlugin.DisconnectAdmission second = plugin.admitDisconnect(
+                    conn,
+                    new BetaflightTcpPlugin.DisconnectSettlement() {
+                        @Override
+                        public void onResolved() {
+                            events.add("D2:resolved");
+                        }
+
+                        @Override
+                        public void onRejected(String message) {
+                            events.add("D2:rejected");
+                        }
+                    });
+
+            assertEquals(BetaflightTcpPlugin.DisconnectAdmission.STARTED_CLEANUP, first);
+            assertEquals(BetaflightTcpPlugin.DisconnectAdmission.JOINED_IN_FLIGHT, second);
+            assertTrue("Neither disconnect may resolve before cleanup settles pending connect",
+                    events.isEmpty());
+            assertNull("Reconnect must wait until in-flight disconnect finishes",
+                    plugin.beginConnect(conn, null));
+
+            // Single shared cleanup settles A first, then resolves both disconnect waiters.
+            plugin.runDisconnectCleanup(conn);
+            futureA.get(2, TimeUnit.SECONDS);
+
+            assertEquals(List.of("A:rejected", "D1:resolved", "D2:resolved"), events);
+            assertEquals(BetaflightTcpPlugin.DisconnectAdmission.ALREADY_DISCONNECTED,
+                    plugin.admitDisconnect(conn, null));
+
+            // Reconnect B immediately after disconnect settles; no stale second worker exists to close it.
+            BetaflightTcpPlugin.ConnectAttempt attemptB = plugin.beginConnect(
+                    conn,
+                    new BetaflightTcpPlugin.ConnectSettlement() {
+                        @Override
+                        public void onResolved() {
+                            events.add("B:resolved");
+                        }
+
+                        @Override
+                        public void onRejected(String message) {
+                            events.add("B:rejected");
+                        }
+                    });
+            assertNotNull(attemptB);
+            socketB.releaseConnect.countDown();
+            Socket connectedB = plugin.openSocket(conn, attemptB, "127.0.0.1", 5761);
+
+            assertSame(socketB, connectedB);
+            assertFalse("Replacement socket must remain open", socketB.isClosed());
+            assertEquals(BetaflightTcpPlugin.ConnectionState.CONNECTED, conn.state.get());
+            assertEquals(
+                    List.of("A:rejected", "D1:resolved", "D2:resolved", "B:resolved", "B:readerStarted"),
+                    events);
+        } finally {
+            plugin.disconnectConnection(conn);
+            socketA.close();
+            socketB.close();
+            workerA.shutdownNow();
+        }
     }
 }
