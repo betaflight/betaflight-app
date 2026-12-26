@@ -22,7 +22,7 @@
                 </div>
 
                 <!-- ROLL -->
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">ROLL</div>
+                <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">ROLL</div>
 
                 <UInputNumber
                     v-model="psasRollPilot"
@@ -49,7 +49,7 @@
                 <div>---</div>
 
                 <!-- PITCH -->
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
+                <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                     PITCH
                 </div>
                 <UInputNumber
@@ -86,7 +86,7 @@
                 />
 
                 <!-- YAW -->
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">YAW</div>
+                <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">YAW</div>
                 <UInputNumber
                     v-model="psasYawPilot"
                     :step="1"
@@ -135,7 +135,7 @@
                     <HelpIcon :text="$t('psasTuningMainAccelFiltersHelp')" />
                 </div>
 
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
+                <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                     PITCH
                 </div>
                 <UInputNumber
@@ -158,7 +158,7 @@
                     orientation="vertical"
                     class="w-full"
                 />
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">YAW</div>
+                <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">YAW</div>
                 <UInputNumber
                     v-model="psasYawGyroHPF"
                     :step="1"
@@ -196,7 +196,7 @@
                     <div class="flex items-center justify-center gap-0.5 text-xs">
                         <span v-html="$t('psasSpeedCurvesEnableStick')"></span>
                     </div>
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">
+                    <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">
                         ROLL
                     </div>
                     <USwitch
@@ -209,7 +209,7 @@
                         size="sm"
                         :aria-label="$t('psasSpeedCurvesPilotRollEnabledHelp')"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
+                    <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                         PITCH
                     </div>
                     <USwitch
@@ -222,7 +222,7 @@
                         size="sm"
                         :aria-label="$t('psasSpeedCurvesPilotPitchEnabledHelp')"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">
+                    <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">
                         YAW
                     </div>
                     <USwitch
@@ -682,7 +682,7 @@
                         <span v-html="$t('psasTrimmingNeutral')"></span>
                         <HelpIcon :text="$t('psasTrimmingNeutralHelp')" />
                     </div>
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">
+                    <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">
                         ROLL
                     </div>
                     <USwitch
@@ -706,7 +706,7 @@
                         orientation="vertical"
                         class="w-full"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
+                    <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                         PITCH
                     </div>
                     <USwitch
@@ -730,7 +730,7 @@
                         orientation="vertical"
                         class="w-full"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">
+                    <div class="font-bold text-black text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">
                         YAW
                     </div>
                     <USwitch
