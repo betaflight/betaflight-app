@@ -32,7 +32,7 @@
                 <div class="waypoint-order">{{ waypoint.order + 1 }}</div>
                 <div class="waypoint-info">
                     <div class="waypoint-coords">
-                        <template v-if="isModifierWaypointType(waypoint.type)">
+                        <template v-if="!hasWaypointPosition(waypoint.type)">
                             {{ getWaypointTypeLabel(waypoint.type) }}
                         </template>
                         <template v-else>
@@ -48,6 +48,9 @@
                         </template>
                         <template v-else-if="waypoint.type === 'yaw_rate'">
                             {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }}°/s
+                        </template>
+                        <template v-else-if="waypoint.type === 'rtl'">
+                            {{ $t("flightPlanRtlDetails") }}
                         </template>
                         <template v-else>
                             {{ formatAltitude(waypoint.altitude) }} AMSL - {{ formatSpeed(waypoint.speed) }} -
@@ -115,7 +118,7 @@ const {
     removeWaypoint,
     reorderWaypoints,
     getWaypointTypeLabel,
-    isModifierWaypointType,
+    hasWaypointPosition,
 } = useFlightPlan();
 const { formatAltitude, formatSpeed } = useFlightPlanUnits();
 
@@ -150,6 +153,7 @@ const confirmDelete = () => {
 
 const getPatternLabel = (pattern: string) => {
     const labels: Record<string, string | undefined> = {
+        none: i18n.getMessage("flightPlanPatternNone"),
         circle: i18n.getMessage("flightPlanPatternCircle"),
         figure8: i18n.getMessage("flightPlanPatternFigure8"),
         orbit: i18n.getMessage("flightPlanPatternOrbit"),
