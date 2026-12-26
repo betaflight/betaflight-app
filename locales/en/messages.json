@@ -8649,6 +8649,19 @@
     "confirmDeleteAccount": {
         "message": "This will permanently delete your Betaflight account, including your profile, passkeys, sign-in tokens and all cloud backups. This cannot be undone and the data cannot be recovered. Are you sure you want to continue?"
     },
+    "osdTextAnchor": {
+        "message": "Text anchor",
+        "description": "Which part of an OSD readout stays in place as its value changes"
+    },
+    "osdAnchorLeft": {
+        "message": "Keep the left edge fixed"
+    },
+    "osdAnchorCenter": {
+        "message": "Keep the center fixed"
+    },
+    "osdAnchorRight": {
+        "message": "Keep the right edge fixed"
+    },
     "osdPresetPositionAlignTitle": {
         "message": "Align to position",
         "description": "Label for the preset position alignment menu in the OSD elements list"

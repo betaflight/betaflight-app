@@ -109,16 +109,50 @@
                                     <div
                                         v-if="field.positionable"
                                         class="relative flex items-center justify-center ml-auto shrink-0"
+                                        @keydown.esc="closePresetMenu"
                                     >
-                                        <div
+                                        <button
+                                            type="button"
                                             class="tab-osd-preset-btn"
                                             @click="openPresetMenu(field, $event)"
                                             :title="$t('presetsOptions')"
+                                            :aria-label="$t('presetsOptions') + ': ' + $t(field.text, field.textParams)"
+                                            :aria-expanded="presetMenu?.field === field"
                                         >
                                             ...
-                                        </div>
+                                        </button>
                                         <!-- Context Menu (Level 1) -->
-                                        <div v-if="presetMenuField === field" class="tab-osd-context-menu" @click.stop>
+                                        <div
+                                            v-if="presetMenu?.field === field"
+                                            class="tab-osd-context-menu"
+                                            @click.stop
+                                        >
+                                            <div v-if="field.alignment" class="px-2 py-1">
+                                                <div class="text-xs mb-1">{{ $t("osdTextAnchor") }}</div>
+                                                <UFieldGroup
+                                                    :aria-label="$t('osdTextAnchor')"
+                                                    role="group"
+                                                    class="w-full"
+                                                >
+                                                    <UButton
+                                                        v-for="option in anchorOptions"
+                                                        :key="option.value"
+                                                        :icon="option.icon"
+                                                        :title="$t(option.label)"
+                                                        :aria-label="$t(option.label)"
+                                                        :aria-pressed="field.alignment === option.value"
+                                                        :color="
+                                                            field.alignment === option.value ? 'primary' : 'neutral'
+                                                        "
+                                                        :variant="
+                                                            field.alignment === option.value ? 'solid' : 'outline'
+                                                        "
+                                                        class="flex-1 justify-center"
+                                                        size="xs"
+                                                        @click="setTextAnchor(field, option.value)"
+                                                    />
+                                                </UFieldGroup>
+                                            </div>
                                             <div class="tab-osd-context-menu-item">
                                                 <div
                                                     class="tab-osd-context-menu-display"
@@ -195,8 +229,6 @@
                                             :key="cIdx"
                                             class="tab-osd-char"
                                             :class="getPreviewCellClass(cell)"
-                                            :data-x="cIdx"
-                                            :data-y="rIdx"
                                             :data-position="rIdx * osdStore.displaySize.x + cIdx"
                                             :draggable="cell.field?.positionable"
                                             @dragstart="onDragStart($event, cell)"
@@ -617,13 +649,14 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted, nextTick, watch } from "vue";
-import { useOsdStore, type OsdDisplayItem, type OsdPreview, type OsdTextParams } from "@/stores/osd";
+import { useOsdStore, type OsdAlignment, type OsdDisplayItem, type OsdTextParams } from "@/stores/osd";
 import { useFlightControllerStore } from "@/stores/fc";
 import {
     useOsdPreview,
-    clampStringPreviewPosition,
-    clampArrayPreviewPosition,
-    isStringArrayPreview,
+    forEachPreviewCell,
+    previewAnchor,
+    previewDropAnchor,
+    previewStart,
     type OsdDisplaySize,
     type PreviewCell,
 } from "@/composables/useOsdPreview";
@@ -760,9 +793,14 @@ const saveMenuItems = computed(() => [
 ]);
 const hasLoadedConfig = ref(false);
 // State for popover
-const presetMenuField = ref<OsdDisplayItem | null>(null);
+const presetMenu = ref<{ field: OsdDisplayItem; trigger: HTMLButtonElement } | null>(null);
 const showPresetSubmenu = ref(false); // Track click state for submenu
 const presetGridCells = getPresetGridCells();
+const anchorOptions = [
+    { value: "left", icon: "i-lucide-align-left", label: "osdAnchorLeft" },
+    { value: "center", icon: "i-lucide-align-center", label: "osdAnchorCenter" },
+    { value: "right", icon: "i-lucide-align-right", label: "osdAnchorRight" },
+] as const;
 // setDragImage needs an already-loaded image, so this is created up front.
 const transparentDragImage = new Image(1, 1);
 transparentDragImage.src = "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
@@ -795,17 +833,11 @@ const onPreviewMouseDown = () => {
 const onPreviewMouseUp = () => {
     isDraggingGrid.value = false;
     dragGhostPosition.value = null;
-    dragState.value = { field: null, startIdx: -1, grabX: Number.NaN, grabY: Number.NaN };
+    dragState.value = null;
 };
 
-// Current drag state. grabX/grabY is the cell the drag started on, kept here because
-// dataTransfer.getData() is unreadable during dragover.
-const dragState = ref<{ field: OsdDisplayItem | null; startIdx: number; grabX: number; grabY: number }>({
-    field: null,
-    startIdx: -1,
-    grabX: Number.NaN,
-    grabY: Number.NaN,
-});
+// The browser does not allow dataTransfer.getData() during dragover.
+const dragState = ref<{ field: OsdDisplayItem; startIdx: number; grabbedCell: number } | null>(null);
 
 // Where the dragged field would land if dropped now; null hides the ghost.
 const dragGhostPosition = ref<number | null>(null);
@@ -813,22 +845,17 @@ const dragGhostPosition = ref<number | null>(null);
 // Grid index -> glyph image for the snapped drop preview, laid out like useOsdPreview draws it.
 const dragGhostImages = computed(() => {
     const images = new Map<number, string>();
-    const field = dragState.value.field;
+    const field = dragState.value?.field;
     if (!field || dragGhostPosition.value === null) {
         return images;
     }
 
     const displaySize = osdStore.displaySize;
-    const origin = ((dragGhostPosition.value % displaySize.total) + displaySize.total) % displaySize.total;
-    for (const glyph of getPreviewCells(field.preview)) {
-        if (!Number.isFinite(glyph.charCode)) {
-            continue;
+    forEachPreviewCell(field, dragGhostPosition.value, displaySize, (index, charCode) => {
+        if (index >= 0 && index < displaySize.total && Number.isFinite(charCode)) {
+            images.set(index, FONT.draw(charCode));
         }
-        const index = origin + glyph.x + glyph.y * displaySize.x;
-        if (index >= 0 && index < displaySize.total) {
-            images.set(index, FONT.draw(glyph.charCode as number));
-        }
-    }
+    });
     return images;
 });
 
@@ -1068,7 +1095,7 @@ function getPreviewCellClass(cell: PreviewCell) {
         "preview-element": !!cell.field,
         draggable: cell.field?.positionable,
         highlighted: cell.field != null && cell.field === highlightedField.value,
-        "drag-source": cell.field != null && cell.field === dragState.value.field && dragGhostPosition.value !== null,
+        "drag-source": cell.field != null && cell.field === dragState.value?.field && dragGhostPosition.value !== null,
     };
 
     if (cell.field) {
@@ -1076,40 +1103,6 @@ function getPreviewCellClass(cell: PreviewCell) {
     }
 
     return classes;
-}
-
-interface PreviewGlyph {
-    x: number;
-    y: number;
-    charCode: number | undefined;
-}
-
-function getPreviewCells(preview: OsdPreview | null | undefined): PreviewGlyph[] {
-    if (typeof preview === "string") {
-        return Array.from(preview).map((char, index) => ({
-            x: index,
-            y: 0,
-            charCode: char.codePointAt(0),
-        }));
-    }
-
-    if (!Array.isArray(preview)) {
-        return [];
-    }
-
-    if (isStringArrayPreview(preview)) {
-        const cells: PreviewGlyph[] = [];
-        preview.forEach((line, y) => {
-            Array.from(line).forEach((char, x) => {
-                cells.push({ x, y, charCode: char.codePointAt(0) });
-            });
-        });
-        return cells;
-    }
-
-    return preview
-        .filter((entry) => typeof entry?.x === "number" && typeof entry?.y === "number")
-        .map((entry) => ({ x: entry.x, y: entry.y, charCode: entry.sym }));
 }
 
 // Drag and drop handlers
@@ -1142,36 +1135,10 @@ function onDragStart(event: DragEvent, cell: PreviewCell) {
 
     dragState.value = {
         field,
-        startIdx: field.position,
-        grabX: Number.parseInt(cellElement.dataset.x ?? "", 10),
-        grabY: Number.parseInt(cellElement.dataset.y ?? "", 10),
+        startIdx: previewStart(field, osdStore.displaySize),
+        grabbedCell: Number.parseInt(cellElement.dataset.position ?? "", 10),
     };
     isDraggingGrid.value = true;
-}
-
-/**
- * Where the dragged field lands when dropped on the cell at cellPosition: moved by the offset
- * from the grabbed cell, then clamped to the screen. Null when no valid position exists.
- */
-function resolveDropPosition(displayItem: OsdDisplayItem, cellPosition: number, startIdx: number): number | null {
-    const displaySize = osdStore.displaySize;
-    const cursorX = cellPosition % displaySize.x;
-    const cursorY = Math.trunc(cellPosition / displaySize.x);
-    const { grabX, grabY } = dragState.value;
-
-    // Without a grab cell (a drag from outside the preview) the field's origin goes under the cursor.
-    let position = cellPosition;
-    if (!Number.isNaN(grabX) && !Number.isNaN(grabY)) {
-        position = startIdx + cellPosition - (grabX + grabY * displaySize.x);
-    }
-
-    if (displayItem.ignoreSize) {
-        return position;
-    }
-    if (Array.isArray(displayItem.preview)) {
-        return clampArrayPreviewPosition(displayItem, position, displaySize, cursorX);
-    }
-    return clampStringPreviewPosition(displayItem, position, displaySize, cursorY);
 }
 
 function onDragOverCell(event: DragEvent) {
@@ -1179,13 +1146,13 @@ function onDragOverCell(event: DragEvent) {
         event.dataTransfer.dropEffect = "move";
     }
 
-    const field = dragState.value.field;
+    const drag = dragState.value;
     const cellElement = event.currentTarget;
-    if (!field || !(cellElement instanceof HTMLElement)) {
+    if (!drag || !(cellElement instanceof HTMLElement)) {
         return;
     }
     const cellPosition = Number.parseInt(cellElement.dataset.position ?? "", 10);
-    dragGhostPosition.value = resolveDropPosition(field, cellPosition, dragState.value.startIdx);
+    dragGhostPosition.value = previewDropAnchor(drag.field, cellPosition, osdStore.displaySize, drag);
 }
 
 function onPreviewDragLeave(event: DragEvent) {
@@ -1227,19 +1194,16 @@ function onDropCell(event: DragEvent) {
         return;
     }
 
-    const startIdx =
-        dragState.value.field?.index === fieldId && dragState.value.startIdx >= 0
-            ? dragState.value.startIdx
-            : displayItem.position;
-    const position = resolveDropPosition(
+    const drag = dragState.value;
+    const position = previewDropAnchor(
         displayItem,
         Number.parseInt(cellElement.dataset.position ?? "", 10),
-        startIdx,
+        osdStore.displaySize,
+        drag?.field.index === fieldId ? drag : null,
     );
 
-    dragState.value = { field: null, startIdx: -1, grabX: Number.NaN, grabY: Number.NaN };
-    dragGhostPosition.value = null;
-    if (position === null) {
+    onPreviewMouseUp();
+    if (position === null || position === displayItem.position) {
         return;
     }
 
@@ -1264,13 +1228,30 @@ function onCellMouseLeave(cell: PreviewCell) {
 // Preset position system
 function openPresetMenu(field: OsdDisplayItem, event: Event) {
     event.stopPropagation();
-    // Reset submenu state when opening main menu
-    showPresetSubmenu.value = false;
-    presetMenuField.value = presetMenuField.value === field ? null : field;
+    const trigger = event.currentTarget;
+    if (trigger instanceof HTMLButtonElement) {
+        showPresetSubmenu.value = false;
+        presetMenu.value = presetMenu.value?.field === field ? null : { field, trigger };
+    }
 }
 
 function closePresetMenu() {
-    presetMenuField.value = null;
+    presetMenu.value?.trigger.focus();
+    presetMenu.value = null;
+}
+
+function setTextAnchor(field: OsdDisplayItem, alignment: OsdAlignment) {
+    if (alignment === field.alignment) {
+        closePresetMenu();
+        return;
+    }
+    // Keep the widest row in place when changing the anchor.
+    const start = previewStart(field, osdStore.displaySize);
+    field.alignment = alignment;
+    field.position = previewAnchor(field, start, osdStore.displaySize);
+    trackChange("alignment", field.name);
+    updatePreview();
+    closePresetMenu();
 }
 
 function applyPresetPosition(field: OsdDisplayItem, positionKey: string | null) {
@@ -1334,7 +1315,7 @@ function applyPresetPosition(field: OsdDisplayItem, positionKey: string | null) 
         return;
     }
 
-    field.position = finalPosition;
+    field.position = previewAnchor(field, finalPosition, displaySize);
     trackChange("position", field.name);
     updatePreview();
 
@@ -1792,7 +1773,9 @@ watch(activeProfile, (newVal) => {
 });
 
 // Lifecycle
-const handleClickOutside = () => closePresetMenu();
+const handleClickOutside = () => {
+    presetMenu.value = null;
+};
 
 onMounted(async () => {
     document.addEventListener("click", handleClickOutside);
@@ -1915,6 +1898,10 @@ onUnmounted(() => {
 .tab-osd-preset-btn:hover {
     background-color: var(--surface-700);
     transform: scale(1.1);
+}
+.tab-osd-preset-btn:focus-visible {
+    outline: 1px solid var(--text);
+    outline-offset: 1px;
 }
 
 .tab-osd-preset-btn:active {

@@ -153,6 +153,8 @@ export interface OsdData {
 
 /** Written by VirtualFC.setupVirtualOSD; stands in for the FC in virtual mode. */
 export interface OsdVirtualMode {
+    videoSystem: number | null;
+    alignmentWords: number[];
     itemPositions: (number | undefined)[];
     statisticsState: boolean[];
     warningFlags: number;
@@ -345,22 +347,22 @@ OSD.generateGpsLatLongPreview = function (osdData, elementName) {
             value =
                 elementName === "GPS_LON"
                     ? `${FONT.symbol(SYM.GPS_LON)}-000.0000000`
-                    : `${FONT.symbol(SYM.GPS_LAT)}-00.0000000 `;
+                    : `${FONT.symbol(SYM.GPS_LAT)}-00.0000000`;
             break;
 
         case 1:
             value =
                 elementName === "GPS_LON"
                     ? `${FONT.symbol(SYM.GPS_LON)}-000.0000`
-                    : `${FONT.symbol(SYM.GPS_LAT)}-00.0000 `;
+                    : `${FONT.symbol(SYM.GPS_LAT)}-00.0000`;
             break;
 
         case 2: {
             const degreesSymbol = FONT.symbol(SYM.STICK_OVERLAY_SPRITE_HIGH);
             value =
                 elementName === "GPS_LON"
-                    ? `${FONT.symbol(SYM.GPS_LON)}00${degreesSymbol}000'00.0"N`
-                    : `${FONT.symbol(SYM.GPS_LAT)}00${degreesSymbol}00'00.0"E `;
+                    ? `${FONT.symbol(SYM.GPS_LON)}000${degreesSymbol}00'00.0"E`
+                    : `${FONT.symbol(SYM.GPS_LAT)}00${degreesSymbol}00'00.0"N`;
             break;
         }
 
@@ -1084,7 +1086,7 @@ OSD.loadDisplayFields = function () {
             defaultPosition: -1,
             draw_order: 1000,
             positionable: true,
-            preview: ["22600", "22600", "22600", "22600"],
+            preview: ["22600", "9780", "18420", "5760"],
         },
         REMAINING_TIME_ESTIMATE: {
             name: "REMAINING_TIME_ESTIMATE",
@@ -1277,7 +1279,7 @@ OSD.loadDisplayFields = function () {
             defaultPosition: -1,
             draw_order: 1010,
             positionable: true,
-            preview: ["22600", "22600", "22600", "22600"],
+            preview: ["376", "163", "307", "96"],
         },
         RATE_PROFILE_NAME: {
             name: "RATE_PROFILE_NAME",
