@@ -1,6 +1,8 @@
 <template>
-    <div ref="containerRef" class="chart-container">
-        <canvas ref="chartCanvas" :width="canvasWidth" :height="canvasHeight"></canvas>
+    <div class="chart-container">
+        <div ref="canvasAreaRef" class="canvas-area">
+            <canvas ref="chartCanvas" :width="canvasWidth" :height="canvasHeight"></canvas>
+        </div>
         <div v-if="showLegend" class="flex flex-wrap justify-center gap-4 mt-1 text-xs">
             <div v-for="(curve, index) in chartCurves" :key="index">
                 <span>
@@ -48,7 +50,7 @@ const props = defineProps({
     showLegend: { type: Boolean, default: true },
 });
 
-const containerRef = ref<HTMLElement | null>(null);
+const canvasAreaRef = ref<HTMLElement | null>(null);
 const chartCanvas = ref<HTMLCanvasElement | null>(null);
 const canvasWidth = ref(0);
 const canvasHeight = ref(0);
@@ -57,11 +59,11 @@ let resizeObserver: ResizeObserver | null = null;
 let themeObserver: MutationObserver | null = null;
 
 function resizeCanvas() {
-    const container = containerRef.value;
-    if (!container) {
+    const area = canvasAreaRef.value;
+    if (!area) {
         return;
     }
-    const rect = container.getBoundingClientRect();
+    const rect = area.getBoundingClientRect();
     if (rect.width === 0 || rect.height === 0) {
         return;
     }
@@ -309,8 +311,8 @@ onMounted(() => {
     resizeCanvas();
 
     resizeObserver = new ResizeObserver(() => resizeCanvas());
-    if (containerRef.value) {
-        resizeObserver.observe(containerRef.value);
+    if (canvasAreaRef.value) {
+        resizeObserver.observe(canvasAreaRef.value);
     }
 
     window.addEventListener("resize", resizeCanvas);
@@ -338,13 +340,22 @@ watch(
 
 <style lang="less">
 .chart-container {
-    canvas {
-        display: block;
-        width: 100%;
-        height: 100%;
-    }
+    display: flex;
+    flex-direction: column;
     width: 100%;
     height: 100%;
     min-height: 150px;
+
+    .canvas-area {
+        flex: 1 1 auto;
+        min-height: 0;
+        position: relative;
+
+        canvas {
+            display: block;
+            width: 100%;
+            height: 100%;
+        }
+    }
 }
 </style>
