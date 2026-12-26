@@ -22,7 +22,7 @@
                 </div>
 
                 <!-- ROLL -->
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-[#e24761] rounded text-xs w-full">ROLL</div>
+                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">ROLL</div>
 
                 <UInputNumber
                     v-model="psasRollPilot"
@@ -49,7 +49,7 @@
                 <div>---</div>
 
                 <!-- PITCH -->
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-[#49c747] rounded text-xs w-full">
+                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                     PITCH
                 </div>
                 <UInputNumber
@@ -86,7 +86,7 @@
                 />
 
                 <!-- YAW -->
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-[#477ac7] rounded text-xs w-full">YAW</div>
+                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">YAW</div>
                 <UInputNumber
                     v-model="psasYawPilot"
                     :step="1"
@@ -135,7 +135,7 @@
                     <HelpIcon :text="$t('psasTuningMainAccelFiltersHelp')" />
                 </div>
 
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-[#49c747] rounded text-xs w-full">
+                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                     PITCH
                 </div>
                 <UInputNumber
@@ -158,7 +158,7 @@
                     orientation="vertical"
                     class="w-full"
                 />
-                <div class="font-bold text-white text-center py-0.5 px-1 bg-[#477ac7] rounded text-xs w-full">YAW</div>
+                <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">YAW</div>
                 <UInputNumber
                     v-model="psasYawGyroHPF"
                     :step="1"
@@ -196,7 +196,7 @@
                     <div class="flex items-center justify-center gap-0.5 text-xs">
                         <span v-html="$t('psasSpeedCurvesEnableStick')"></span>
                     </div>
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#e24761] rounded text-xs w-full">
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">
                         ROLL
                     </div>
                     <USwitch
@@ -209,7 +209,7 @@
                         size="sm"
                         :aria-label="$t('psasSpeedCurvesPilotRollEnabledHelp')"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#49c747] rounded text-xs w-full">
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                         PITCH
                     </div>
                     <USwitch
@@ -222,7 +222,7 @@
                         size="sm"
                         :aria-label="$t('psasSpeedCurvesPilotPitchEnabledHelp')"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#477ac7] rounded text-xs w-full">
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">
                         YAW
                     </div>
                     <USwitch
@@ -682,7 +682,7 @@
                         <span v-html="$t('psasTrimmingNeutral')"></span>
                         <HelpIcon :text="$t('psasTrimmingNeutralHelp')" />
                     </div>
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#e24761] rounded text-xs w-full">
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-roll rounded text-xs w-full">
                         ROLL
                     </div>
                     <USwitch
@@ -694,15 +694,19 @@
                         v-model="psasTrimmingRollNeutral"
                         :aria-label="$t('psasTrimmingRollNeutralHelp')"
                         :step="1"
-                        :min="-PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
-                        :max="PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
+                        :min="-psasTrimmingLimit"
+                        :max="psasTrimmingLimit"
                         :disabled="!psasTrimmingRollEnabled"
-                        :class="{ 'opacity-50': !psasTrimmingRollEnabled }"
+                        :class="{
+                            'opacity-50': !psasTrimmingRollEnabled,
+                            'ring-2 ring-[var(--error-500)]': psasTrimmingRollNeutralOverLimit,
+                        }"
+                        :aria-invalid="psasTrimmingRollNeutralOverLimit"
                         size="xs"
                         orientation="vertical"
                         class="w-full"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#49c747] rounded text-xs w-full">
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-pitch rounded text-xs w-full">
                         PITCH
                     </div>
                     <USwitch
@@ -714,15 +718,19 @@
                         v-model="psasTrimmingPitchNeutral"
                         :aria-label="$t('psasTrimmingPitchNeutralHelp')"
                         :step="1"
-                        :min="-PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
-                        :max="PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
+                        :min="-psasTrimmingLimit"
+                        :max="psasTrimmingLimit"
                         :disabled="!psasTrimmingPitchEnabled"
-                        :class="{ 'opacity-50': !psasTrimmingPitchEnabled }"
+                        :class="{
+                            'opacity-50': !psasTrimmingPitchEnabled,
+                            'ring-2 ring-[var(--error-500)]': psasTrimmingPitchNeutralOverLimit,
+                        }"
+                        :aria-invalid="psasTrimmingPitchNeutralOverLimit"
                         size="xs"
                         orientation="vertical"
                         class="w-full"
                     />
-                    <div class="font-bold text-white text-center py-0.5 px-1 bg-[#477ac7] rounded text-xs w-full">
+                    <div class="font-bold text-white text-center py-0.5 px-1 bg-axis-yaw rounded text-xs w-full">
                         YAW
                     </div>
                     <USwitch
@@ -734,10 +742,14 @@
                         v-model="psasTrimmingYawNeutral"
                         :aria-label="$t('sasTrimmingYawNeutralHelp')"
                         :step="1"
-                        :min="-PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
-                        :max="PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
+                        :min="-psasTrimmingLimit"
+                        :max="psasTrimmingLimit"
                         :disabled="!psasTrimmingYawEnabled"
-                        :class="{ 'opacity-50': !psasTrimmingYawEnabled }"
+                        :class="{
+                            'opacity-50': !psasTrimmingYawEnabled,
+                            'ring-2 ring-[var(--error-500)]': psasTrimmingYawNeutralOverLimit,
+                        }"
+                        :aria-invalid="psasTrimmingYawNeutralOverLimit"
                         size="xs"
                         orientation="vertical"
                         class="w-full"
@@ -783,7 +795,6 @@
                 <SettingRow :label="$t('psasTrimmingLimit')" :help="$t('psasTrimmingLimitHelp')">
                     <UInputNumber
                         v-model="psasTrimmingLimit"
-                        @change="onPsasTrimmingLimitChange"
                         :step="1"
                         :min="PSAS_LIMITS.TRIMMING_OUTPUT_RANGE_MIN"
                         :max="PSAS_LIMITS.TRIMMING_OUTPUT_RANGE"
@@ -1223,24 +1234,34 @@ const psasTrimmingYawEnabled = computed({
     },
 });
 
+const psasTrimmingLimit = computed({
+    get: () => fcStore.psasConfig.psas_trim_limit,
+    set: (val) => {
+        fcStore.psasConfig.psas_trim_limit = val;
+    },
+});
+
 const psasTrimmingRollNeutral = computed({
     get: () => fcStore.psasConfig.psas_trim_neutral[0],
     set: (val) => {
-        fcStore.psasConfig.psas_trim_neutral[0] = val;
+        const limit = psasTrimmingLimit.value;
+        fcStore.psasConfig.psas_trim_neutral[0] = Math.max(-limit, Math.min(limit, val));
     },
 });
 
 const psasTrimmingPitchNeutral = computed({
     get: () => fcStore.psasConfig.psas_trim_neutral[1],
     set: (val) => {
-        fcStore.psasConfig.psas_trim_neutral[1] = val;
+        const limit = psasTrimmingLimit.value;
+        fcStore.psasConfig.psas_trim_neutral[1] = Math.max(-limit, Math.min(limit, val));
     },
 });
 
 const psasTrimmingYawNeutral = computed({
     get: () => fcStore.psasConfig.psas_trim_neutral[2],
     set: (val) => {
-        fcStore.psasConfig.psas_trim_neutral[2] = val;
+        const limit = psasTrimmingLimit.value;
+        fcStore.psasConfig.psas_trim_neutral[2] = Math.max(-limit, Math.min(limit, val));
     },
 });
 
@@ -1265,39 +1286,22 @@ const psasTrimmingRate = computed({
     },
 });
 
-const psasTrimmingLimit = computed({
-    get: () => fcStore.psasConfig.psas_trim_limit,
-    set: (val) => {
-        fcStore.psasConfig.psas_trim_limit = val;
-    },
-});
-
-function onPsasTrimmingLimitChange() {
-    if (psasTrimmingRollNeutral.value > psasTrimmingLimit.value) {
-        psasTrimmingRollNeutral.value = psasTrimmingLimit.value;
-    } else if (psasTrimmingRollNeutral.value < -psasTrimmingLimit.value) {
-        psasTrimmingRollNeutral.value = -psasTrimmingLimit.value;
-    }
-
-    if (psasTrimmingPitchNeutral.value > psasTrimmingLimit.value) {
-        psasTrimmingPitchNeutral.value = psasTrimmingLimit.value;
-    } else if (psasTrimmingPitchNeutral.value < -psasTrimmingLimit.value) {
-        psasTrimmingPitchNeutral.value = -psasTrimmingLimit.value;
-    }
-
-    if (psasTrimmingYawNeutral.value > psasTrimmingLimit.value) {
-        psasTrimmingYawNeutral.value = psasTrimmingLimit.value;
-    } else if (psasTrimmingYawNeutral.value < -psasTrimmingLimit.value) {
-        psasTrimmingYawNeutral.value = -psasTrimmingLimit.value;
-    }
-}
-
 const psasTrimmingTauReset = computed({
     get: () => fcStore.psasConfig.psas_trim_tau_reset,
     set: (val) => {
         fcStore.psasConfig.psas_trim_tau_reset = val;
     },
 });
+
+const psasTrimmingRollNeutralOverLimit = computed(
+    () => Math.abs(psasTrimmingRollNeutral.value) > psasTrimmingLimit.value,
+);
+const psasTrimmingPitchNeutralOverLimit = computed(
+    () => Math.abs(psasTrimmingPitchNeutral.value) > psasTrimmingLimit.value,
+);
+const psasTrimmingYawNeutralOverLimit = computed(
+    () => Math.abs(psasTrimmingYawNeutral.value) > psasTrimmingLimit.value,
+);
 
 const psasTrimmingEntryMode = computed({
     get: () => fcStore.psasConfig.psas_trim_entry_mode,
