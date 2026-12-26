@@ -121,7 +121,7 @@ interface TabVm {
 function mountTab({ signedIn = true, uploadSwitch = true, used = FLASH_USED } = {}) {
     const fcStore = useFlightControllerStore();
     fcStore.dataflash = { ready: true, supported: true, sectors: 3, totalSize: FLASH_TOTAL, usedSize: used };
-    useConnectionStore().connectedTo = "/dev/ttyACM0";
+    useConnectionStore().connectedTo = { type: "serial", id: "/dev/ttyACM0" };
     session.signedIn = signedIn;
     useAuthStore().isLoggedIn = signedIn;
 
