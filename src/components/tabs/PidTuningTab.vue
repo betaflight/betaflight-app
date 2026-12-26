@@ -749,7 +749,14 @@ async function resetPsasProfile() {
     try {
         await sendResetPsasProfile();
         pidTuningStore.markProfileUnsaved();
-        await loadData();
+        if (!(await loadData())) {
+            // Reload failed: the store still holds the pre-reset PSAS values while the FC
+            // has the reset ones. Keep Save blocked (reloadFailed) until a Refresh succeeds,
+            // and do not report success.
+            reloadFailed.value = true;
+            return;
+        }
+        reloadFailed.value = false;
         gui_log(t("pidTuningPsasProfileReset"));
     } catch (error) {
         console.error("[PsasTuningTab] Failed to reset profile:", error);
