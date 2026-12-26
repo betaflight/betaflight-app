@@ -2036,6 +2036,24 @@
     "cliExitNotSent": {
         "message": "The flight controller did not get the exit command. It stays in CLI mode."
     },
+    "failedSaveNoticeTitle": {
+        "message": "A save failed"
+    },
+    "failedSaveNoticeText": {
+        "message": "The flight controller can hold settings that are not saved. Reboot it to discard them."
+    },
+    "failedSaveNoticeReboot": {
+        "message": "Reboot without saving"
+    },
+    "saveAfterFailedWriteTitle": {
+        "message": "An earlier save failed"
+    },
+    "saveAfterFailedWriteText": {
+        "message": "An earlier save failed, so the flight controller can hold settings that are not saved. This save also stores them. To discard them, select Cancel and then select Reboot without saving in the notice."
+    },
+    "saveAfterFailedWriteConfirm": {
+        "message": "Save anyway"
+    },
     "configurationEepromSaved": {
         "message": "$t(eeprom_saved_ok.message)",
         "description": "Don't translate!!!"
