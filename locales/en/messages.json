@@ -4003,6 +4003,9 @@
     "dataflashButtonEraseCancel": {
         "message": "Cancel"
     },
+    "dataflashEraseSkipped": {
+        "message": "The flash was not erased, because the connection was lost or the tab was closed before the save finished."
+    },
     "dataflashFileWriteFailed": {
         "message": "Failed to write to the file you selected, are the permissions on that folder okay?"
     },

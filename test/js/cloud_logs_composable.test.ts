@@ -743,6 +743,21 @@ describe("cancelling", () => {
         expect(userApi.uploadLog).toHaveBeenCalledTimes(1);
     });
 
+    it("shows a confirmed upload as uploading while the account is being checked, so it can be cancelled", async () => {
+        const listed = deferred<CloudLogList>();
+        userApi.getLogs.mockReturnValueOnce(listed.promise);
+
+        const result = uploader.upload(logBlob(), "log.bbl", { roomConfirmed: true });
+        expect(uploader.uploading.value).toBe(true);
+
+        uploader.cancel();
+        listed.resolve({ logs: [], used: 0 });
+
+        await expect(result).resolves.toBeNull();
+        expect(userApi.uploadLog).not.toHaveBeenCalled();
+        expect(uploader.uploading.value).toBe(false);
+    });
+
     it("keeps the newest list when an older reload answers last", async () => {
         const older = deferred<CloudLogList>();
         const newer = deferred<CloudLogList>();

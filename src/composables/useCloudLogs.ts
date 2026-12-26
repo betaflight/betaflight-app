@@ -117,6 +117,8 @@ export function useCloudLogUpload() {
         busy = true;
         const operation = new AbortController();
         controller = operation;
+        progress.value = 0;
+        uploading.value = roomConfirmed;
         try {
             if (file.size > MAX_CLOUD_LOG_BYTES) {
                 gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${i18n.getMessage("cloudLogTooLarge")}`);
@@ -136,7 +138,6 @@ export function useCloudLogUpload() {
                 return null;
             }
 
-            progress.value = 0;
             uploading.value = true;
             const log = await api.uploadLog(file, name, {
                 onProgress: (fraction) => {

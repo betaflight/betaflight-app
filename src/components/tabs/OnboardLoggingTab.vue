@@ -333,7 +333,7 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, computed, onMounted, onUnmounted } from "vue";
+import { defineComponent, ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useConnectionStore } from "@/stores/connection";
 import BaseTab from "./BaseTab.vue";
@@ -373,6 +373,18 @@ import { describeCloudLogError, useCloudLogUpload } from "@/composables/useCloud
 import { MAX_CLOUD_LOG_BYTES } from "@/js/UserApi";
 
 const BLOCK_SIZE = 4096;
+
+interface FlashSave {
+    openedFile: Awaited<ReturnType<typeof FileSystem.openFile>>;
+    uploadChunks: Uint8Array<ArrayBuffer>[] | null;
+    name: string;
+    startTime: number;
+    nextAddress: number;
+    totalBytesCompressed: number | null;
+    maxBytes: number;
+    /** The connection to erase the flash on afterwards, or null to keep the flash. */
+    eraseConnection: number | null;
+}
 
 // Helper function for GCD calculation
 function gcd(a: number, b: number): number {
@@ -574,6 +586,15 @@ export default defineComponent({
         const uploadToCloud = ref(getConfig<boolean>("cloudLogUpload", false).cloudLogUpload === true);
         const cloudUploadTooLarge = computed(() => dataflashUsedSize.value > MAX_CLOUD_LOG_BYTES);
         let unmounted = false;
+        let connectionNumber = 0;
+
+        watch(
+            () => connectionStore.connectionValid,
+            () => {
+                connectionNumber++;
+            },
+            { flush: "sync" },
+        );
 
         function setUploadToCloud(value: boolean) {
             uploadToCloud.value = value;
@@ -779,20 +800,18 @@ export default defineComponent({
             }
         }
 
-        function completeSave(
-            startTime: number,
-            nextAddress: number,
-            totalBytesCompressed: number | null,
-            maxBytes: number,
-            alsoErase: boolean,
-        ) {
+        function completeSave({ startTime, nextAddress, totalBytesCompressed, maxBytes, eraseConnection }: FlashSave) {
             logSaveStats(startTime, nextAddress, totalBytesCompressed);
 
-            if (alsoErase && !saveCancelled.value) {
+            if (eraseConnection !== null && !saveCancelled.value) {
                 // Save-and-erase: skip the "Save completed, press OK" confirmation and flow
                 // straight into the erase, which shows its own progress dialog. The extra OK
                 // step only made sense for the plain save-to-file flow.
                 dismissSavingDialog();
+                if (unmounted || eraseConnection !== connectionNumber) {
+                    gui_log(i18n.getMessage("dataflashEraseSkipped"));
+                    return;
+                }
                 conditionallyEraseFlash(maxBytes, nextAddress);
             } else {
                 saveDone.value = true;
@@ -824,16 +843,8 @@ export default defineComponent({
             }
         }
 
-        async function finishSave(
-            openedFile: Awaited<ReturnType<typeof FileSystem.openFile>>,
-            uploadChunks: Uint8Array<ArrayBuffer>[] | null,
-            name: string,
-            startTime: number,
-            nextAddress: number,
-            totalBytesCompressed: number | null,
-            maxBytes: number,
-            alsoErase: boolean,
-        ) {
+        async function finishSave(save: FlashSave) {
+            const { openedFile, uploadChunks, name, nextAddress, maxBytes } = save;
             try {
                 await FileSystem.closeFile(openedFile);
             } catch (error) {
@@ -847,7 +858,7 @@ export default defineComponent({
                 const log = new Blob(uploadChunks).slice(0, Math.min(nextAddress, maxBytes));
                 await cloudUpload.upload(log, name, { roomConfirmed: true });
             }
-            completeSave(startTime, nextAddress, totalBytesCompressed, maxBytes, alsoErase);
+            completeSave(save);
         }
 
         async function flashSaveBegin(alsoErase = false) {
@@ -856,6 +867,7 @@ export default defineComponent({
             }
 
             blockSize.value = BLOCK_SIZE;
+            const eraseConnection = alsoErase ? connectionNumber : null;
 
             // Refresh the occupied size
             requestDataflashSummary(async () => {
@@ -943,16 +955,16 @@ export default defineComponent({
                                             FileSystem.closeFile(openedFile);
                                             dismissSavingDialog();
                                         } else {
-                                            void finishSave(
+                                            void finishSave({
                                                 openedFile,
                                                 uploadChunks,
-                                                uploadName,
+                                                name: uploadName,
                                                 startTime,
                                                 nextAddress,
                                                 totalBytesCompressed,
                                                 maxBytes,
-                                                alsoErase,
-                                            );
+                                                eraseConnection,
+                                            });
                                         }
                                         return;
                                     }
@@ -966,16 +978,16 @@ export default defineComponent({
                                 });
                             } else {
                                 // Zero-byte block = end of file
-                                void finishSave(
+                                void finishSave({
                                     openedFile,
                                     uploadChunks,
-                                    uploadName,
+                                    name: uploadName,
                                     startTime,
                                     nextAddress,
                                     totalBytesCompressed,
                                     maxBytes,
-                                    alsoErase,
-                                );
+                                    eraseConnection,
+                                });
                             }
                         } else {
                             // Error - retry

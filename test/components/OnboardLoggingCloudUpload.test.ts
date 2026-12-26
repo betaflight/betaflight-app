@@ -290,6 +290,60 @@ describe("Onboard Logging flash save with cloud upload", () => {
         expect(mounted.vm.saveOpen).toBe(false);
     });
 
+    describe("when the upload outlives the connection or the tab", () => {
+        let finishUpload: () => void;
+
+        beforeEach(() => {
+            cloud.upload.mockImplementation(
+                () =>
+                    new Promise((resolve) => {
+                        finishUpload = () => resolve({ log: { id: "a" }, duplicate: false });
+                    }),
+            );
+        });
+
+        it("does not erase a flight controller that connected after the save started", async () => {
+            const connection = useConnectionStore();
+            connection.connectionValid = true;
+            const mounted = mountTab();
+            wrapper = mounted.wrapper;
+
+            await save(mounted.vm, true);
+            connection.connectionValid = false;
+            connection.connectionValid = true;
+            finishUpload();
+            await flushPromises();
+
+            expect(erase.start).not.toHaveBeenCalled();
+            expect(gui_log).toHaveBeenCalledOnce();
+            expect(mounted.vm.saveOpen).toBe(false);
+        });
+
+        it("does not erase once the tab is closed", async () => {
+            const mounted = mountTab();
+
+            await save(mounted.vm, true);
+            mounted.wrapper.unmount();
+            finishUpload();
+            await flushPromises();
+
+            expect(erase.start).not.toHaveBeenCalled();
+        });
+
+        it("erases the next save made on the new connection", async () => {
+            const connection = useConnectionStore();
+            connection.connectionValid = true;
+            const mounted = mountTab({ uploadSwitch: false });
+            wrapper = mounted.wrapper;
+            connection.connectionValid = false;
+            connection.connectionValid = true;
+
+            await save(mounted.vm, true);
+
+            expect(erase.start).toHaveBeenCalledOnce();
+        });
+    });
+
     it("skips the upload when the used flash is larger than the server takes", async () => {
         const mounted = mountTab({ used: MAX_CLOUD_LOG_BYTES + 1 });
         wrapper = mounted.wrapper;
