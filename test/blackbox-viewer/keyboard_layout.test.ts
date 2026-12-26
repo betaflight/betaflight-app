@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 /**
  * @vitest-environment jsdom
  * @vitest-environment-options { "url": "http://localhost/" }
@@ -265,7 +286,7 @@ describe("Keyboard Handler - Layout Independence", () => {
 
     describe('Digit keys - Use event.code.startsWith("Digit") (unchanged)', () => {
         it("should handle workspace switch on digit 1", () => {
-            mockCtx.workspaceStore.workspaceGraphConfigs[1] = { title: "Test", graphConfig: null };
+            mockCtx.workspaceStore.workspaceGraphConfigs[1] = { title: "Test", graphConfig: [] };
 
             const event = createKeyboardEvent("1", "Digit1");
 
@@ -276,7 +297,7 @@ describe("Keyboard Handler - Layout Independence", () => {
         });
 
         it("should handle workspace switch on digit 5", () => {
-            mockCtx.workspaceStore.workspaceGraphConfigs[5] = { title: "Test", graphConfig: null };
+            mockCtx.workspaceStore.workspaceGraphConfigs[5] = { title: "Test", graphConfig: [] };
 
             const event = createKeyboardEvent("5", "Digit5");
 

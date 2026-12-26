@@ -26,6 +26,12 @@ import type { GraphPanelConfig } from "./graph";
 export interface Workspace {
     title: string;
     graphConfig: GraphPanelConfig[] | null;
+    /**
+     * Set once this workspace's pitot[0] bounds have been migrated from m/s to the
+     * units chartUnits recorded. Written in the same JSON record as the bounds, so a
+     * failed write leaves the flag unset and only this workspace is retried.
+     */
+    pitotBoundsMigrated?: boolean;
 }
 
 /** Slots 0-9; an empty slot is null, or a hole in a list that was never filled. */
