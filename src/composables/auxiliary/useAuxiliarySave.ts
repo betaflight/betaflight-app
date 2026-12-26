@@ -25,7 +25,8 @@ import { AUTO_CHANNEL_INDEX, buildModeRangePayload, type Mode } from "../../js/u
 import { i18n } from "../../js/localization";
 import adjustBoxNameIfPeripheralWithModeID from "../../js/peripherals";
 import { useFlightControllerStore } from "@/stores/fc";
-import { useSaving } from "@/composables/useSaving";
+import { useConnectionStore } from "@/stores/connection";
+import { useSaving, withSaveFailureMessage } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { useDialog } from "@/composables/useDialog";
 import type { DirtyState } from "@/composables/useDirtyState";
@@ -35,12 +36,12 @@ import type { DirtyState } from "@/composables/useDirtyState";
  * to the FC and persist to EEPROM. Refused up front while any range is still on "Auto", since
  * the FC rejects a range without a channel and the save would abort part way through.
  * @param modes the tab's editable modes
- * @param requiredModeRangeCount how many range slots the FC reported; the payload is padded to it
+ * @param requiredModeRangeCount the FC's slot count, undefined until loading succeeds
  * @param dirtyState the tab's dirty tracking; the baseline only moves after a successful persist
  */
 export function useAuxiliarySave(
     modes: Mode[],
-    requiredModeRangeCount: Ref<number>,
+    requiredModeRangeCount: Ref<number | undefined>,
     { takeSnapshot, markClean }: Pick<DirtyState, "takeSnapshot" | "markClean">,
 ) {
     const fcStore = useFlightControllerStore();
@@ -61,6 +62,10 @@ export function useAuxiliarySave(
             );
 
     const saveModes = async () => {
+        const slotCount = requiredModeRangeCount.value;
+        if (slotCount === undefined) {
+            return false;
+        }
         const unassigned = modesWithoutChannel();
         if (unassigned.length) {
             openInfo(
@@ -71,7 +76,17 @@ export function useAuxiliarySave(
         }
 
         return runSave(async () => {
-            const { modeRanges, modeRangesExtra } = buildModeRangePayload(modes, requiredModeRangeCount.value || 0);
+            const { modeRanges, modeRangesExtra } = buildModeRangePayload(modes, slotCount, fcStore);
+            if (!useConnectionStore().virtualMode && modeRanges.length > slotCount) {
+                throw new Error("The mode assignments exceed the available activation range slots");
+            }
+
+            const links = modeRangesExtra.filter(({ linkedTo }) => linkedTo !== 0);
+            const linkedModeIds = new Set(links.map(({ id }) => id));
+            if (links.some(({ linkedTo }) => linkedModeIds.has(linkedTo))) {
+                const message = i18n.getMessage("auxiliaryChainedLinks");
+                throw withSaveFailureMessage(new Error(message), message);
+            }
 
             const savedSnapshot = takeSnapshot();
 

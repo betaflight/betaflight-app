@@ -27,7 +27,7 @@ import semver from "semver";
 import vtxDeviceStatusFactory from "../utils/VtxDeviceStatus/VtxDeviceStatusFactory";
 import MSP from "../msp";
 import MSPCodes, { MSP2TextType } from "./MSPCodes";
-import { MspCrcError } from "./mspErrors";
+import { MspCancelledError, MspCrcError, MspError } from "./mspErrors";
 import { MspBuffer, MspDataView } from "./mspBytes";
 import {
     API_VERSION_1_45,
@@ -42,7 +42,7 @@ import { defaultHuffmanTree, defaultHuffmanLenIndex } from "../default_huffman_t
 import { updateTabList } from "../utils/updateTabList";
 import { showErrorDialog } from "../utils/showErrorDialog";
 import { OSD } from "../../components/tabs/osd/osd";
-import type { MspCallback, MspFrame, MspResponse } from "../msp";
+import type { MspCallback, MspFrame, MspRequest, MspResponse } from "../msp";
 import type { CurrentMeterConfig, LedStripEntry } from "../../stores/fc.types";
 import type Features from "../Features";
 import type Beepers from "../Beepers";
@@ -217,6 +217,47 @@ function deliverResponse(callback: MspCallback, errorAware: boolean, frame: MspF
     } catch (e) {
         console.error(`callback for code ${code} threw:`, e);
     }
+}
+
+const BOX_PAGE_SIZE = 32;
+const BOX_PAGINATION_API_VERSION = "1.36.0";
+
+interface ModeCatalog {
+    ids: number[];
+    names: string[];
+}
+
+function checkModeQueue(queue: MspRequest[]) {
+    if (MSP.callbacks !== queue) {
+        throw new MspCancelledError("MSP mode catalog request cleared");
+    }
+}
+
+function isValidModePage(page: ModeCatalog, catalog: ModeCatalog, paginated: boolean): boolean {
+    // MSP replies do not echo the page index. A delayed retry can deliver an earlier page.
+    const repeatedNames =
+        page.names.length === BOX_PAGE_SIZE &&
+        catalog.names.some(
+            (_, index) =>
+                index % BOX_PAGE_SIZE === 0 &&
+                page.names.every((name, offset) => name === catalog.names[index + offset]),
+        );
+    return (
+        page.ids.length === page.names.length &&
+        (!paginated || page.ids.length <= BOX_PAGE_SIZE) &&
+        new Set(page.ids).size === page.ids.length &&
+        !page.ids.some((id) => catalog.ids.includes(id)) &&
+        !repeatedNames
+    );
+}
+
+function readBoxNames(data: MspDataView): string[] {
+    const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
+    const names = String.fromCodePoint(...bytes).split(";");
+    if (names.pop() !== "") {
+        throw new MspError("Incomplete MSP_BOXNAMES reply", MSPCodes.MSP_BOXNAMES);
+    }
+    return names;
 }
 
 class MspHelper {
@@ -574,6 +615,82 @@ class MspHelper {
         }
     }
 
+    private modeCatalogRequest?: { queue: MspRequest[]; promise: Promise<void> };
+
+    loadModeCatalog(): Promise<void> {
+        // Tab switches and disconnects replace the request queue.
+        const queue = MSP.callbacks;
+        if (this.modeCatalogRequest?.queue === queue) {
+            return this.modeCatalogRequest.promise;
+        }
+        const promise = this.fetchModeCatalog(queue).finally(() => {
+            if (this.modeCatalogRequest?.queue === queue) {
+                this.modeCatalogRequest = undefined;
+            }
+        });
+        this.modeCatalogRequest = { queue, promise };
+        return promise;
+    }
+
+    private async requestModePage(page: number, queue: MspRequest[]): Promise<ModeCatalog | undefined> {
+        const payload = page === 0 ? undefined : [page];
+        const idReply = await MSP.promise(MSPCodes.MSP_BOXIDS, payload);
+        checkModeQueue(queue);
+        if (!idReply) {
+            return; // The virtual FC populates the store directly.
+        }
+        if (idReply.unsupported) {
+            throw new MspError("MSP_BOXIDS was rejected", MSPCodes.MSP_BOXIDS);
+        }
+
+        const { buffer, byteOffset, byteLength } = idReply.data;
+        const ids = Array.from(new Uint8Array(buffer, byteOffset, byteLength));
+        if (page > 0 && ids.length === 0) {
+            return { ids, names: [] };
+        }
+
+        const nameReply = await MSP.promise(MSPCodes.MSP_BOXNAMES, payload);
+        checkModeQueue(queue);
+        if (!nameReply || nameReply.unsupported) {
+            throw new MspError("MSP_BOXNAMES was rejected", MSPCodes.MSP_BOXNAMES);
+        }
+        return { ids, names: readBoxNames(nameReply.data) };
+    }
+
+    private async fetchModeCatalog(queue: MspRequest[]) {
+        const fcStore = useFlightControllerStore();
+        const paginated = fcStore.isApiVersionSupported(BOX_PAGINATION_API_VERSION);
+        const catalog: ModeCatalog = { ids: [], names: [] };
+        let page = 0;
+        let retry = false;
+
+        while (true) {
+            const reply = await this.requestModePage(page, queue);
+            checkModeQueue(queue);
+            if (!reply) {
+                return;
+            }
+
+            if (!isValidModePage(reply, catalog, paginated)) {
+                if (retry) {
+                    throw new MspError(`Invalid MSP mode catalog page ${page}`);
+                }
+                retry = true;
+                continue;
+            }
+
+            catalog.ids.push(...reply.ids);
+            catalog.names.push(...reply.names);
+            if (!paginated || reply.ids.length !== BOX_PAGE_SIZE) {
+                break;
+            }
+            page++;
+            retry = false;
+        }
+
+        fcStore.$patch({ auxConfig: catalog.names, auxConfigIds: catalog.ids });
+    }
+
     async sendModeRanges() {
         const fcStore = useFlightControllerStore();
         for (let modeRangeIndex = 0; modeRangeIndex < fcStore.modeRanges.length; modeRangeIndex++) {
@@ -591,7 +708,10 @@ class MspHelper {
 
             buffer.push8(modeRangeExtra.modeLogic).push8(modeRangeExtra.linkedTo);
 
-            await MSP.promise(MSPCodes.MSP_SET_MODE_RANGE, buffer);
+            const reply = await MSP.promise(MSPCodes.MSP_SET_MODE_RANGE, buffer);
+            if (reply?.unsupported) {
+                throw new MspError(`Mode range slot ${modeRangeIndex} was rejected`, MSPCodes.MSP_SET_MODE_RANGE);
+            }
         }
     }
 
@@ -861,11 +981,11 @@ const DECODERS: Partial<Record<number, Decoder>> = {
         fcStore.config.numProfiles = data.readU8();
         fcStore.config.rateProfile = data.readU8();
 
-        // Read flight mode flags
-        const byteCount = data.readU8();
-        for (let i = 0; i < byteCount; i++) {
-            data.readU8();
-        }
+        // The first 32 flags are in config.mode. The header's low nibble counts the rest.
+        const byteCount = data.readU8() & 0x0f;
+        fcStore.config.modeFlagsExtra = Array.from({ length: Math.min(byteCount, data.remaining()) }, () =>
+            data.readU8(),
+        );
 
         // Read arming disable flags
         fcStore.config.armingDisableCount = data.readU8(); // Flag count
@@ -1274,26 +1394,7 @@ const DECODERS: Partial<Record<number, Decoder>> = {
         fcStore.motor3dConfig.neutral = data.readU16();
     },
 
-    [MSPCodes.MSP_BOXNAMES](data) {
-        const fcStore = useFlightControllerStore();
-        let buff: number[] = [];
-        let char = 0;
-        fcStore.auxConfig = []; // empty the array as new data is coming in
-
-        buff = [];
-        for (let i = 0; i < data.byteLength; i++) {
-            char = data.readU8();
-            if (char == 0x3b) {
-                // ; (delimeter char)
-                fcStore.auxConfig.push(String.fromCodePoint(...buff)); // convert bytes into ASCII and save as strings
-
-                // empty buffer
-                buff = [];
-            } else {
-                buff.push(char);
-            }
-        }
-    },
+    [MSPCodes.MSP_BOXNAMES]: NOTHING_TO_DO,
 
     [MSPCodes.MSP_PIDNAMES](data) {
         const fcStore = useFlightControllerStore();
@@ -1316,14 +1417,7 @@ const DECODERS: Partial<Record<number, Decoder>> = {
         }
     },
 
-    [MSPCodes.MSP_BOXIDS](data) {
-        const fcStore = useFlightControllerStore();
-        fcStore.auxConfigIds = []; // empty the array as new data is coming in
-
-        for (let i = 0; i < data.byteLength; i++) {
-            fcStore.auxConfigIds.push(data.readU8());
-        }
-    },
+    [MSPCodes.MSP_BOXIDS]: NOTHING_TO_DO,
 
     [MSPCodes.MSP_SERVO_MIX_RULES]: NOTHING_TO_DO,
 

@@ -11,7 +11,7 @@ const saveAndReboot = vi.fn();
 
 vi.mock("../../src/js/msp", () => ({ default: { promise: vi.fn() } }));
 vi.mock("../../src/js/msp/MSPHelper", () => ({
-    mspHelper: { crunch: () => [], sendRxFailConfig: (callback: () => void) => callback() },
+    mspHelper: { loadModeCatalog: vi.fn(), crunch: () => [], sendRxFailConfig: (callback: () => void) => callback() },
 }));
 vi.mock("../../src/composables/useReboot", () => ({ useReboot: () => ({ saveAndReboot }) }));
 vi.mock("../../src/js/localization", () => ({

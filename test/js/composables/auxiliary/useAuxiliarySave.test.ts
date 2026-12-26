@@ -33,7 +33,7 @@ describe("useAuxiliarySave", () => {
         markClean = vi.fn();
     });
 
-    const save = (modes: Mode[], required = 0) =>
+    const save = (modes: Mode[], required = 1) =>
         useAuxiliarySave(modes, ref(required), { takeSnapshot, markClean }).saveModes();
 
     it("puts the payload in the store before sending, then persists and moves the baseline", async () => {
@@ -68,10 +68,71 @@ describe("useAuxiliarySave", () => {
         expect(fcStore.modeRanges[2]).toEqual({ id: 0, auxChannelIndex: 0, range: { start: 900, end: 900 } });
     });
 
+    it("writes ranges and links by permanent ID while keeping unlisted slots in place", async () => {
+        const hidden = { id: 87, auxChannelIndex: 3, range: { start: 1300, end: 1300 } };
+        const hiddenExtra = { id: 87, modeLogic: 1, linkedTo: 0 };
+        fcStore.modeRanges = [{ id: 0, auxChannelIndex: 0, range: { start: 900, end: 900 } }, hidden];
+        fcStore.modeRangesExtra = [{ id: 0, modeLogic: 0, linkedTo: 0 }, hiddenExtra];
+        const modes: Mode[] = [
+            ARM,
+            { id: 91, entries: [{ kind: "range", auxChannelIndex: 2, modeLogic: 0, sliderRange: [1450, 1750] }] },
+            { id: 104, entries: [{ kind: "link", modeLogic: 1, linkedTo: 91 }] },
+        ];
+
+        expect(await save(modes, 4)).toBe(true);
+        expect(fcStore.modeRanges.map(({ id }) => id)).toEqual([0, 87, 91, 104]);
+        expect(fcStore.modeRanges[1]).toEqual(hidden);
+        expect(fcStore.modeRangesExtra[1]).toEqual(hiddenExtra);
+        expect(fcStore.modeRangesExtra[3]).toEqual({ id: 104, modeLogic: 1, linkedTo: 91 });
+        expect(saveToEeprom).toHaveBeenCalledOnce();
+    });
+
+    it("never writes when the tab's data did not finish loading", async () => {
+        const { saveModes } = useAuxiliarySave([ARM], ref(undefined), { takeSnapshot, markClean });
+
+        expect(await saveModes()).toBe(false);
+        expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
+        expect(saveToEeprom).not.toHaveBeenCalled();
+    });
+
+    it("rejects a chained link before EEPROM validation can delete its mode's assignments", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const blank = { id: 0, auxChannelIndex: 0, range: { start: 900, end: 900 } };
+        fcStore.modeRanges = [
+            blank,
+            { id: 1, auxChannelIndex: 1, range: { start: 1300, end: 1700 } },
+            { ...blank, id: 2 },
+        ];
+        fcStore.modeRangesExtra = [
+            { id: 0, modeLogic: 0, linkedTo: 0 },
+            { id: 1, modeLogic: 0, linkedTo: 0 },
+            { id: 2, modeLogic: 0, linkedTo: 1 },
+        ];
+        const modes: Mode[] = [
+            { id: 0, entries: [] },
+            { id: 1, entries: [{ kind: "range", auxChannelIndex: 1, modeLogic: 0, sliderRange: [1300, 1700] }] },
+            { id: 2, entries: [{ kind: "link", modeLogic: 0, linkedTo: 1 }] },
+            { id: 13, entries: [{ kind: "link", modeLogic: 0, linkedTo: 2 }] },
+        ];
+
+        expect(await save(modes, 3)).toBe(false);
+        expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
+        expect(saveToEeprom).not.toHaveBeenCalled();
+        expect(fcStore.modeRangesExtra.map(({ id }) => id)).toEqual([0, 1, 2]);
+    });
+
+    it("refuses an edit that would exceed the independent activation range slot count", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+
+        expect(await save([ARM, { ...ARM, id: 91 }], 1)).toBe(false);
+        expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
+        expect(saveToEeprom).not.toHaveBeenCalled();
+    });
+
     it("leaves the baseline alone and skips EEPROM when the send fails", async () => {
         vi.mocked(mspHelper.sendModeRanges).mockRejectedValue(new Error("MSP timeout"));
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const { saveModes, isSaving } = useAuxiliarySave([ARM], ref(0), { takeSnapshot, markClean });
+        const { saveModes, isSaving } = useAuxiliarySave([ARM], ref(1), { takeSnapshot, markClean });
 
         await saveModes();
 
@@ -96,7 +157,7 @@ describe("useAuxiliarySave", () => {
             id: 1,
             entries: [{ kind: "range", auxChannelIndex: -1, modeLogic: 0, sliderRange: [1300, 1700] }],
         };
-        const { saveModes, isSaving } = useAuxiliarySave([ARM, auto], ref(0), { takeSnapshot, markClean });
+        const { saveModes, isSaving } = useAuxiliarySave([ARM, auto], ref(2), { takeSnapshot, markClean });
 
         expect(await saveModes()).toBe(false);
 
