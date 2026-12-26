@@ -1578,7 +1578,7 @@ export class FlightLog {
             if (!gpsVelNED[0]) {
                 gpsVelNED = false;
             }
-            if (!psasData[0][0]) {
+            if (!psasData.some((axis) => axis.some((index) => index !== undefined))) {
                 psasData = false;
             }
 
