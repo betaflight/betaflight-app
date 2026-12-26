@@ -825,6 +825,7 @@ export default defineComponent({
         }
 
         async function finishSave(
+            openedFile: Awaited<ReturnType<typeof FileSystem.openFile>>,
             uploadChunks: Uint8Array<ArrayBuffer>[] | null,
             name: string,
             startTime: number,
@@ -833,6 +834,15 @@ export default defineComponent({
             maxBytes: number,
             alsoErase: boolean,
         ) {
+            try {
+                await FileSystem.closeFile(openedFile);
+            } catch (error) {
+                console.error("Error closing blackbox file:", error);
+                gui_log(i18n.getMessage("dataflashFileWriteFailed"));
+                dismissSavingDialog();
+                return;
+            }
+
             if (uploadChunks && !saveCancelled.value && !unmounted) {
                 const log = new Blob(uploadChunks).slice(0, Math.min(nextAddress, maxBytes));
                 await cloudUpload.upload(log, name, { roomConfirmed: true });
@@ -929,11 +939,12 @@ export default defineComponent({
                                 const blob = new Blob([bytes]);
                                 FileSystem.writeChunck(openedFile, blob).then(() => {
                                     if (saveCancelled.value || nextAddress >= maxBytes) {
-                                        FileSystem.closeFile(openedFile);
                                         if (saveCancelled.value) {
+                                            FileSystem.closeFile(openedFile);
                                             dismissSavingDialog();
                                         } else {
                                             void finishSave(
+                                                openedFile,
                                                 uploadChunks,
                                                 uploadName,
                                                 startTime,
@@ -955,8 +966,8 @@ export default defineComponent({
                                 });
                             } else {
                                 // Zero-byte block = end of file
-                                FileSystem.closeFile(openedFile);
                                 void finishSave(
+                                    openedFile,
                                     uploadChunks,
                                     uploadName,
                                     startTime,

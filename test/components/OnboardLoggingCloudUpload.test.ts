@@ -104,6 +104,8 @@ vi.mock("@/composables/onboardLogging/useOnboardLoggingData", async (importOrigi
     };
 });
 
+import { gui_log } from "../../src/js/gui_log";
+import FileSystem from "../../src/js/FileSystem";
 import OnboardLoggingTab from "../../src/components/tabs/OnboardLoggingTab.vue";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { useConnectionStore } from "../../src/stores/connection";
@@ -116,6 +118,7 @@ interface TabVm {
     setUploadToCloud: (value: boolean) => void;
     cloudUploadTooLarge: boolean;
     saveDone: boolean;
+    saveOpen: boolean;
 }
 
 function mountTab({ signedIn = true, uploadSwitch = true, used = FLASH_USED } = {}) {
@@ -251,6 +254,40 @@ describe("Onboard Logging flash save with cloud upload", () => {
 
         expect(cloud.upload).toHaveBeenCalledOnce();
         expect(erase.start).toHaveBeenCalledOnce();
+    });
+
+    it("waits for the local file to close before erasing", async () => {
+        let finishClose: () => void = () => {};
+        vi.mocked(FileSystem.closeFile).mockImplementationOnce(
+            () =>
+                new Promise((resolve) => {
+                    finishClose = resolve;
+                }),
+        );
+        const mounted = mountTab({ uploadSwitch: false });
+        wrapper = mounted.wrapper;
+
+        await save(mounted.vm, true);
+        expect(FileSystem.closeFile).toHaveBeenCalledOnce();
+        expect(erase.start).not.toHaveBeenCalled();
+
+        finishClose();
+        await flushPromises();
+        expect(erase.start).toHaveBeenCalledOnce();
+    });
+
+    it("neither uploads nor erases when the local file fails to close", async () => {
+        vi.mocked(FileSystem.closeFile).mockRejectedValueOnce(new Error("disk full"));
+        const mounted = mountTab();
+        wrapper = mounted.wrapper;
+
+        await save(mounted.vm, true);
+
+        expect(gui_log).toHaveBeenCalledOnce();
+        expect(cloud.upload).not.toHaveBeenCalled();
+        expect(erase.start).not.toHaveBeenCalled();
+        expect(mounted.vm.saveDone).toBe(false);
+        expect(mounted.vm.saveOpen).toBe(false);
     });
 
     it("skips the upload when the used flash is larger than the server takes", async () => {
