@@ -72,12 +72,14 @@ function asWire(items: readonly MissionItem[]): MissionItem[] {
     }));
 }
 
+/** The items of a plan without its speed items, for tests about the items themselves. */
+function navItems(plan: readonly PlanWaypoint[]): MissionItem[] {
+    return planToMissionItems(plan).items.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
+}
+
 describe("planToMissionItems", () => {
     it("converts the Flight Plan tab's units to the firmware's", () => {
-        const { items } = planToMissionItems([wp({ altitude: 400, speed: 10, duration: 0.5 })], {
-            speedItems: true,
-            orbit: ORBIT,
-        });
+        const { items } = planToMissionItems([wp({ altitude: 400, speed: 10, duration: 0.5 })], { orbit: ORBIT });
         // 10 kn = 514 cm/s, 400 ft = 12192 cm, 0.5 min = 300 ds.
         expect(items).toEqual([
             expect.objectContaining({ command: MAV_CMD.DO_CHANGE_SPEED, param1: SPEED_TYPE.GROUNDSPEED, param2: 5.14 }),
@@ -94,15 +96,13 @@ describe("planToMissionItems", () => {
     });
 
     it("marks fly-by with a pass radius and flyover without", () => {
-        const { items } = planToMissionItems([wp({ type: "flyover" }), wp({ type: "flyby" })], {
-            speedItems: false,
-        });
+        const items = navItems([wp({ type: "flyover" }), wp({ type: "flyby" })]);
         expect(items.map((it) => it.param3)).toEqual([0, 1]);
     });
 
     it("sends a speed item only where the speed changes, and none before modifiers", () => {
         const plan = [wp({ speed: 10 }), wp({ speed: 10 }), wp({ type: "delay", duration: 1 }), wp({ speed: 20 })];
-        const commands = planToMissionItems(plan, { speedItems: true }).items.map((it) => it.command);
+        const commands = planToMissionItems(plan).items.map((it) => it.command);
         expect(commands).toEqual([
             MAV_CMD.DO_CHANGE_SPEED,
             MAV_CMD.NAV_WAYPOINT,
@@ -114,7 +114,7 @@ describe("planToMissionItems", () => {
     });
 
     it("returns to the default speed with -2, never a speed of 0", () => {
-        const { items } = planToMissionItems([wp({ speed: 10 }), wp({ speed: 0 })], { speedItems: true });
+        const { items } = planToMissionItems([wp({ speed: 10 }), wp({ speed: 0 })]);
         const speeds = items.filter((it) => it.command === MAV_CMD.DO_CHANGE_SPEED).map((it) => it.param2);
         expect(speeds).toEqual([5.14, -2]);
     });
@@ -123,28 +123,27 @@ describe("planToMissionItems", () => {
         // 2 m radius at the 5 m/s default is capped at 0.25 rad/s: 2π / 0.25 = 25.13 s = 251 ds.
         expect(orbitPeriodDs(0, ORBIT)).toBe(251);
         const { items } = planToMissionItems([wp({ type: "hold", pattern: "orbit", duration: 1, speed: 0 })], {
-            speedItems: false,
             orbit: ORBIT,
         });
         expect(items[0]).toMatchObject({ command: MAV_CMD.NAV_LOITER_TURNS, param3: 2 });
         expect(items[0].param1).toBeCloseTo(600 / 251, 6);
     });
 
-    it("computes orbit turns at the default speed when no speed items go with them", () => {
+    it("computes orbit turns at the waypoint's speed, which its speed item sets", () => {
         // On a 20 m radius 2 kn (103 cm/s) orbits at 0.0515 rad/s, the 5 m/s default at the 0.25 rad/s cap.
         const wide = { holdRadiusCm: 2000, maxVelocityCmS: 500 };
-        const hold = [wp({ type: "hold", pattern: "orbit", duration: 1, speed: 2 })];
-        const withSpeed = planToMissionItems(hold, { speedItems: true, orbit: wide }).items.at(-1)!;
-        const without = planToMissionItems(hold, { speedItems: false, orbit: wide }).items.at(-1)!;
-        expect(withSpeed.param1).toBeCloseTo(600 / orbitPeriodDs(103, wide), 6);
-        expect(without.param1).toBeCloseTo(600 / orbitPeriodDs(0, wide), 6);
-        expect(without.param1).not.toBeCloseTo(withSpeed.param1, 3);
+        const hold = (speed: number) => [wp({ type: "hold", pattern: "orbit", duration: 1, speed })];
+        const slow = planToMissionItems(hold(2), { orbit: wide }).items;
+        const atDefault = planToMissionItems(hold(0), { orbit: wide }).items;
+        expect(slow.map((it) => it.command)).toEqual([MAV_CMD.DO_CHANGE_SPEED, MAV_CMD.NAV_LOITER_TURNS]);
+        expect(atDefault.map((it) => it.command)).toEqual([MAV_CMD.NAV_LOITER_TURNS]);
+        expect(slow[1].param1).toBeCloseTo(600 / orbitPeriodDs(103, wide), 6);
+        expect(atDefault[0].param1).toBeCloseTo(600 / orbitPeriodDs(0, wide), 6);
+        expect(atDefault[0].param1).not.toBeCloseTo(slow[1].param1, 3);
     });
 
     it("sends a hold with no pattern as a timed hold, with no loss", () => {
-        const { items, losses } = planToMissionItems([wp({ type: "hold", pattern: "none", duration: 2 })], {
-            speedItems: false,
-        });
+        const { items, losses } = planToMissionItems([wp({ type: "hold", pattern: "none", duration: 2, speed: 0 })]);
 
         expect(items).toHaveLength(1);
         expect(items[0]).toMatchObject({ command: MAV_CMD.NAV_LOITER_TIME, param1: 120 });
@@ -153,30 +152,26 @@ describe("planToMissionItems", () => {
 
     // Plans saved by older app versions use "circle" for an orbit.
     it("sends a circle hold as an orbit", () => {
-        const { items } = planToMissionItems([wp({ type: "hold", pattern: "circle", duration: 1 })], {
-            speedItems: false,
-        });
+        const items = navItems([wp({ type: "hold", pattern: "circle", duration: 1 })]);
 
         expect(items[0].command).toBe(MAV_CMD.NAV_LOITER_TURNS);
     });
 
     it("reports a figure 8, which MAVLink can't carry, and sends a timed hold", () => {
-        const result = planToMissionItems([wp({}), wp({ type: "hold", pattern: "figure8", duration: 2 })], {
-            speedItems: false,
-        });
+        const result = planToMissionItems([
+            wp({ speed: 0 }),
+            wp({ type: "hold", pattern: "figure8", duration: 2, speed: 0 }),
+        ]);
         expect(result.losses).toEqual([{ waypoint: 1, kind: "figure8" }]);
         expect(result.items[1]).toMatchObject({ command: MAV_CMD.NAV_LOITER_TIME, param1: 120 });
     });
 
     it("converts the modifiers, which have no position, and reports the yaw rate MAVLink can't carry", () => {
-        const { items, losses, waypoints } = planToMissionItems(
-            [
-                wp({ type: "alt_change", altitude: 100 }),
-                wp({ type: "delay", duration: 0.25 }),
-                wp({ type: "yaw_rate", speed: 45 }),
-            ],
-            { speedItems: true },
-        );
+        const { items, losses, waypoints } = planToMissionItems([
+            wp({ type: "alt_change", altitude: 100 }),
+            wp({ type: "delay", duration: 0.25 }),
+            wp({ type: "yaw_rate", speed: 45 }),
+        ]);
         expect(items).toEqual([
             expect.objectContaining({ command: MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT, x: 0, y: 0, z: 30.48 }),
             expect.objectContaining({
@@ -202,7 +197,7 @@ describe("planToMissionItems", () => {
             wp({ type: "hold", pattern: "figure8", duration: 1 }),
             wp({ type: "land" }),
         ];
-        const { items } = planToMissionItems(plan, { speedItems: true });
+        const { items } = planToMissionItems(plan);
         const positional = items.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
         expect(positional).toHaveLength(5);
         expect(positional.every((it) => Number.isNaN(it.param4))).toBe(true);
@@ -210,7 +205,7 @@ describe("planToMissionItems", () => {
     });
 
     it("converts a return to launch, which has no position or speed", () => {
-        const { items } = planToMissionItems([wp({ speed: 10 }), wp({ type: "rtl", speed: 20 })], { speedItems: true });
+        const { items } = planToMissionItems([wp({ speed: 10 }), wp({ type: "rtl", speed: 20 })]);
         expect(items.map((it) => it.command)).toEqual([
             MAV_CMD.DO_CHANGE_SPEED,
             MAV_CMD.NAV_WAYPOINT,
@@ -220,7 +215,7 @@ describe("planToMissionItems", () => {
     });
 
     it("converts land and takeoff with their position", () => {
-        const { items } = planToMissionItems([wp({ type: "takeoff" }), wp({ type: "land" })], { speedItems: false });
+        const items = navItems([wp({ type: "takeoff" }), wp({ type: "land" })]);
         expect(items.map((it) => [it.command, it.x])).toEqual([
             [MAV_CMD.NAV_TAKEOFF, -338500000],
             [MAV_CMD.NAV_LAND, -338500000],
@@ -229,9 +224,7 @@ describe("planToMissionItems", () => {
 });
 
 describe("compareMissions", () => {
-    const sent = planToMissionItems([wp({ type: "flyover", speed: 10 }), wp({ type: "flyby", speed: 10 })], {
-        speedItems: true,
-    }).items;
+    const sent = planToMissionItems([wp({ type: "flyover", speed: 10 }), wp({ type: "flyby", speed: 10 })]).items;
     const withoutSpeeds = sent.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
 
     it("finds nothing when the vehicle kept the mission", () => {
@@ -257,11 +250,12 @@ describe("compareMissions", () => {
 
     it("judges an orbit's duration at each side's own speed", () => {
         const wide = { holdRadiusCm: 2000, maxVelocityCmS: 500 };
-        const hold = [wp({ type: "hold", pattern: "orbit", duration: 1, speed: 2 })];
-        const intended = planToMissionItems(hold, { speedItems: true, orbit: wide }).items;
-        const fallback = planToMissionItems(hold, { speedItems: false, orbit: wide }).items;
-        // The speedless fallback holds as long as planned: only the speed is reported.
-        expect(compareMissions(intended, asWire(fallback), { orbit: wide })).toEqual([{ waypoint: 0, kind: "speed" }]);
+        const hold = (speed: number) => [wp({ type: "hold", pattern: "orbit", duration: 1, speed })];
+        const intended = planToMissionItems(hold(2), { orbit: wide }).items;
+        // Kept with no speed item and the turns of the default speed: it holds as long as planned, so
+        // only the speed is reported.
+        const atDefault = planToMissionItems(hold(0), { orbit: wide }).items;
+        expect(compareMissions(intended, asWire(atDefault), { orbit: wide })).toEqual([{ waypoint: 0, kind: "speed" }]);
         // Turns computed at the plan's speed but flown at the default would end the hold early.
         const atPlanSpeed = intended.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
         expect(compareMissions(intended, atPlanSpeed, { orbit: wide })).toContainEqual({
@@ -271,7 +265,7 @@ describe("compareMissions", () => {
     });
 
     it("reports changed positions and altitudes, but not the wire's rounding", () => {
-        const plan = planToMissionItems([wp({}), wp({ latitude: -33.86 })], { speedItems: false }).items;
+        const plan = navItems([wp({}), wp({ latitude: -33.86 })]);
         expect(compareMissions(plan, asWire(plan))).toEqual([]);
         const moved = plan.map((it, i) => (i === 1 ? { ...it, x: it.x + 10, z: it.z + 1 } : it));
         expect(compareMissions(plan, moved)).toEqual([
@@ -281,9 +275,11 @@ describe("compareMissions", () => {
     });
 
     it("numbers differences as in the plan when a yaw rate is left out", () => {
-        const sent = planToMissionItems([wp({ type: "yaw_rate", speed: 30 }), wp({}), wp({ latitude: -33.86 })], {
-            speedItems: false,
-        });
+        const sent = planToMissionItems([
+            wp({ type: "yaw_rate", speed: 30 }),
+            wp({ speed: 0 }),
+            wp({ latitude: -33.86, speed: 0 }),
+        ]);
         const moved = sent.items.map((it, i) => (i === 1 ? { ...it, x: it.x + 10 } : it));
         expect(compareMissions(sent.items, moved, { waypoints: sent.waypoints })).toEqual([
             { waypoint: 2, kind: "position" },
@@ -291,8 +287,8 @@ describe("compareMissions", () => {
     });
 
     it("reports items the vehicle has that weren't sent", () => {
-        const plan = planToMissionItems([wp({})], { speedItems: false }).items;
-        const extra = [...plan, ...planToMissionItems([wp({ type: "land" })], { speedItems: false }).items];
+        const plan = navItems([wp({})]);
+        const extra = [...plan, ...navItems([wp({ type: "land" })])];
         expect(compareMissions(plan, extra)).toEqual([{ waypoint: 1, kind: "extra" }]);
     });
 
@@ -321,9 +317,7 @@ describe("MavlinkMissionClient", () => {
         vi.useRealTimers();
     });
 
-    const plan = planToMissionItems([wp({}), wp({ type: "flyby", speed: 20 }), wp({ type: "land" })], {
-        speedItems: true,
-    }).items;
+    const plan = planToMissionItems([wp({}), wp({ type: "flyby", speed: 20 }), wp({ type: "land" })]).items;
 
     it("uploads every item the vehicle requests, then reads them back", async () => {
         const upload = await client.upload(plan);
@@ -564,7 +558,7 @@ describe("useMavlinkMissionStore", () => {
 
     it("falls back to the item count for a vehicle that reports no mission id", async () => {
         vehicle.missionRoundTrip = false;
-        vehicle.mission = planToMissionItems(plan, { speedItems: false }).items;
+        vehicle.mission = navItems(plan);
         await mission.download();
         const current = (total: number) =>
             transport.receive(vehicleFrame("MISSION_CURRENT", { seq: 0, total, mission_state: 0, mission_mode: 0 }));

@@ -177,7 +177,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      * refuses the upload, and the refusal is reported.
      */
     async function uploadPlan(plan: readonly PlanWaypoint[]): Promise<MissionUploadReport | null> {
-        const intended = planToMissionItems(plan, { speedItems: true, orbit: orbitSettings() });
+        const intended = planToMissionItems(plan, { orbit: orbitSettings() });
         // A count of 0 clears the vehicle's mission: a plan MAVLink can carry none of is not sent.
         if (client && intended.items.length === 0) {
             lastUpload.value = { result: null, empty: true, losses: intended.losses, differences: [], verified: false };

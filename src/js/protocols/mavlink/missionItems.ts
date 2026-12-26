@@ -102,12 +102,13 @@ function item(command: number, fields: Partial<MissionItem> = {}): MissionItem {
 /**
  * Converts the Flight Plan tab's waypoints to mission items as the firmware's mission protocol reads
  * them (telemetry/mavlink_mission.c). Altitudes stay AMSL. A positional waypoint whose speed differs
- * from the one before it is preceded by a DO_CHANGE_SPEED item when `speedItems` is set. `waypoints`
+ * from the one before it is preceded by a DO_CHANGE_SPEED item, which the firmware stores since
+ * betaflight/betaflight#16142. `waypoints`
  * gives the plan position of each item that is not a speed item.
  */
 export function planToMissionItems(
     plan: readonly PlanWaypoint[],
-    options: { speedItems: boolean; orbit?: OrbitSettings },
+    options: { orbit?: OrbitSettings } = {},
 ): { items: MissionItem[]; losses: MissionLoss[]; waypoints: number[] } {
     const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const items: MissionItem[] = [];
@@ -130,7 +131,7 @@ export function planToMissionItems(
             z: Math.round(wp.altitude * FEET_TO_CM) / 100,
         };
 
-        if (!WITHOUT_SPEED.has(wp.type) && options.speedItems && speedCmS !== speedInEffect) {
+        if (!WITHOUT_SPEED.has(wp.type) && speedCmS !== speedInEffect) {
             items.push(
                 // -2 returns to the default speed; Betaflight refuses a speed of 0.
                 item(MAV_CMD.DO_CHANGE_SPEED, {
@@ -155,9 +156,8 @@ export function planToMissionItems(
                     items.push(
                         item(MAV_CMD.NAV_LOITER_TURNS, {
                             ...position,
-                            // The vehicle converts turns back at the speed it will fly: the default one
-                            // when no speed items are sent.
-                            param1: durationDs / orbitPeriodDs(options.speedItems ? speedCmS : 0, orbit),
+                            // The vehicle converts turns back at the speed it will fly.
+                            param1: durationDs / orbitPeriodDs(speedCmS, orbit),
                             param3: orbit.holdRadiusCm / 100,
                         }),
                     );
