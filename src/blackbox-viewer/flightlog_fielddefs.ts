@@ -409,8 +409,21 @@ function replaceNames(list: readonly string[], names: readonly string[]): void {
     target.push(...names);
 }
 
-function isBetaflightFrom(firmwareType: number, firmwareVersion: string, version: string): boolean {
-    return firmwareType === FIRMWARE_TYPE_BETAFLIGHT && semver.gte(firmwareVersion, version);
+export function isBetaflightFrom(firmwareType: number, firmwareVersion: string, version: string): boolean {
+    if (firmwareType !== FIRMWARE_TYPE_BETAFLIGHT) {
+        return false;
+    }
+
+    const parsed = semver.valid(semver.coerce(firmwareVersion));
+    if (!parsed) {
+        // Empty, missing or unparseable revision: parseFirmwareRevision() falls
+        // back to "0.0.0" for unrecognised headers, and a garbled header can
+        // leave the raw string. Neither must reach semver.gte(), which throws
+        // on an invalid version.
+        return false;
+    }
+
+    return semver.gte(parsed, version);
 }
 
 function accHardwareFor(firmwareType: number, firmwareVersion: string): string[] {
