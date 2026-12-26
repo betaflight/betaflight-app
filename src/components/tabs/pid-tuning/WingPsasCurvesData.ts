@@ -1,5 +1,9 @@
 import type { PsasConfig, PsasCurvesState } from "../../../stores/fc.types";
 import { getCssVar } from "@/js/utils/cssVar";
+
+// Practical speed ceiling for RC aircraft, matching the TPA firmware/UI limit.
+const PSAS_MAX_SPEED = 85;
+
 export function getPsasHyperbolicCurves(psasConfig: PsasConfig, curvesState: PsasCurvesState) {
     // The list of charts curves
     const chartCurves = [];
@@ -56,7 +60,12 @@ function generatePsasCurve(refSpeed: number, power: number, minLimit: number, ma
     }
     const steps = 100;
     const minSpeed = refSpeed * Math.pow(maxLimit, -1 / power);
-    const maxSpeed = refSpeed * Math.pow(minLimit, -1 / power);
+    const rawMaxSpeed = refSpeed * Math.pow(minLimit, -1 / power);
+    // Cap the plotted range at the RC practical ceiling. Never let it collapse below minSpeed.
+    const maxSpeed = Math.min(rawMaxSpeed, PSAS_MAX_SPEED);
+    if (maxSpeed <= minSpeed) {
+        return [];
+    }
     const speedStep = (maxSpeed - minSpeed) / steps;
 
     const data = [];
@@ -73,9 +82,10 @@ function generatePsasCurve(refSpeed: number, power: number, minLimit: number, ma
             multiplier: multiplier,
         });
     }
+    // Stop at maxSpeed with the correct multiplier instead of overshooting past the ceiling.
     data.push({
-        speed: maxSpeed * 1.1,
-        multiplier: minLimit,
+        speed: maxSpeed,
+        multiplier: Math.pow(refSpeed / maxSpeed, power),
     });
     return data;
 }
