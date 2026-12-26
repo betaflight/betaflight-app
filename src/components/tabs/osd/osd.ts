@@ -1875,11 +1875,8 @@ function decodeWarnings(view: OsdDataView, d: OsdData) {
     }
 }
 
-/**
- * @param {number} [displayItemsCount] Element count reported by MSP, omitted before receiving a response.
- * @returns {void} Selects the positional MSP field layout for the connected firmware.
- */
-OSD.chooseFields = function (displayItemsCount) {
+// Pick display fields by version, order matters, so these are going in an array... pry could iterate the example map instead
+OSD.chooseFields = function () {
     const fcStore = useFlightControllerStore();
     chooseDisplayFields(fcStore);
     chooseStatisticFields(fcStore);
@@ -2052,7 +2049,7 @@ function buildGatedDisplayFields(fcStore: FcStore, F: typeof OSD.ALL_DISPLAY_FIE
         if (hasPitot) {
             fields = fields.concat([F.PITOT_AIRSPEED]);
         }
-        OSD.constants.DISPLAY_FIELDS.push(F.DECIMAL_COMPASS_BAR);
+        fields = fields.concat([F.DECIMAL_COMPASS_BAR]);
     }
 
     return fields;
