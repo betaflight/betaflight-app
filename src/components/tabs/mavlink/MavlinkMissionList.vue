@@ -76,10 +76,6 @@ const LABELS: Record<number, string> = {
 
 function itemLabel(item: MissionItem): string {
     if (item.command === MAV_CMD.NAV_WAYPOINT) {
-        // Firmware without mission ids reads every waypoint back as flyover, so it can't be told apart.
-        if (mission.loadedMissionId === 0) {
-            return t("mavlinkMissionWaypoint");
-        }
         return t(item.param3 > 0 ? "flightPlanTypeFlyby" : "flightPlanTypeFlyover");
     }
     const key = LABELS[item.command];

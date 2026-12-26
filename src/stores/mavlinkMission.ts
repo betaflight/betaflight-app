@@ -21,7 +21,7 @@
 
 import { defineStore } from "pinia";
 import { computed, ref, shallowRef, watch } from "vue";
-import { MAV_CMD, MAV_MISSION_RESULT, MISSION_STATE } from "../js/protocols/mavlink/definitions";
+import { MAV_MISSION_RESULT, MISSION_STATE } from "../js/protocols/mavlink/definitions";
 import { MavlinkMissionClient, type MissionClientOptions } from "../js/protocols/mavlink/mission";
 import {
     compareMissions,
@@ -84,8 +84,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     let clientOptions: MissionClientOptions = {};
 
     /**
-     * The mission changed on the vehicle since it was read: its id differs, or, for firmware without
-     * mission ids, its item count does.
+     * The mission changed on the vehicle since it was read: its id differs, or, for a vehicle that reports
+     * no mission id (0, as the specification allows), its item count does.
      */
     const stale = computed(() => {
         if (items.value === null) {
@@ -172,8 +172,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     }
 
     /**
-     * Uploads the Flight Plan tab's plan, then reads it back to report what the vehicle kept. Speed items
-     * go first; firmware that refuses them as unsupported gets the plan without them.
+     * Uploads the plan, then reads it back to report what the vehicle kept. Each change of speed goes as a
+     * DO_CHANGE_SPEED item, which the firmware stores since betaflight/betaflight#16142; older firmware
+     * refuses the upload, and the refusal is reported.
      */
     async function uploadPlan(plan: readonly PlanWaypoint[]): Promise<MissionUploadReport | null> {
         const intended = planToMissionItems(plan, { speedItems: true, orbit: orbitSettings() });
@@ -183,13 +184,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             return lastUpload.value;
         }
         const report = await run(async (c) => {
-            let upload = await c.upload(intended.items);
-            if (
-                upload.result === MAV_MISSION_RESULT.MAV_MISSION_UNSUPPORTED &&
-                intended.items.some((it) => it.command === MAV_CMD.DO_CHANGE_SPEED)
-            ) {
-                upload = await c.upload(planToMissionItems(plan, { speedItems: false, orbit: orbitSettings() }).items);
-            }
+            const upload = await c.upload(intended.items);
             if (upload.result !== MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
                 return { result: upload.result, losses: intended.losses, differences: [], verified: false };
             }
@@ -199,23 +194,11 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
                 items.value = kept.items;
                 loadedMissionId.value = kept.missionId;
             }
-            // Firmware without mission ids predates storing NAV_WAYPOINT's pass radius: it flies every
-            // waypoint as fly-by and reads every one back as flyover, so the read-back can't show it.
-            const passRadiusKept = upload.missionId !== 0;
-            const losses = passRadiusKept
-                ? intended.losses
-                : [
-                      ...intended.losses,
-                      ...plan.flatMap((wp, waypoint) =>
-                          wp.type === "flyover" ? [{ waypoint, kind: "flyover" as const }] : [],
-                      ),
-                  ];
             return {
                 result: upload.result,
-                losses,
+                losses: intended.losses,
                 differences: kept.items
                     ? compareMissions(intended.items, kept.items, {
-                          passRadiusKept,
                           orbit: orbitSettings(),
                           waypoints: intended.waypoints,
                       })

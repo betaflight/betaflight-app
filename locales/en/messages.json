@@ -10152,9 +10152,6 @@
     "mavlinkMissionValue": {
         "message": "Value"
     },
-    "mavlinkMissionWaypoint": {
-        "message": "Waypoint"
-    },
     "mavlinkMissionOrbit": {
         "message": "Orbit"
     },
@@ -10212,8 +10209,8 @@
     "mavlinkMissionLossYawRate": {
         "message": "Waypoint {{waypoint}}: MAVLink has no yaw rate limit, so it is not sent."
     },
-    "mavlinkMissionLossFlyover": {
-        "message": "Waypoint {{waypoint}}: this firmware flies every waypoint as fly-by."
+    "mavlinkMissionDiffFlyover": {
+        "message": "Waypoint {{waypoint}}: fly-over or fly-by was not kept as sent."
     },
     "mavlinkMissionDiffSpeed": {
         "message": "Waypoint {{waypoint}}: its speed was not kept; it flies at the default speed."

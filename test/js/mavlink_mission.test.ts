@@ -235,25 +235,24 @@ describe("compareMissions", () => {
     const withoutSpeeds = sent.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
 
     it("finds nothing when the vehicle kept the mission", () => {
-        expect(compareMissions(sent, sent, { passRadiusKept: true })).toEqual([]);
+        expect(compareMissions(sent, sent)).toEqual([]);
     });
 
     it("reports dropped speed items on the waypoints they applied to", () => {
-        expect(compareMissions(sent, withoutSpeeds, { passRadiusKept: true })).toEqual([
+        expect(compareMissions(sent, withoutSpeeds)).toEqual([
             { waypoint: 0, kind: "speed" },
             { waypoint: 1, kind: "speed" },
         ]);
     });
 
-    it("reports a flyover that came back as fly-by, only when the firmware keeps the pass radius", () => {
+    it("reports a flyover that came back as fly-by, and the reverse", () => {
         const flipped: MissionItem[] = sent.map((it) =>
             it.command === MAV_CMD.NAV_WAYPOINT ? { ...it, param3: it.param3 > 0 ? 0 : 1 } : it,
         );
-        expect(compareMissions(sent, flipped, { passRadiusKept: true })).toEqual([
+        expect(compareMissions(sent, flipped)).toEqual([
             { waypoint: 0, kind: "flyover" },
             { waypoint: 1, kind: "flyover" },
         ]);
-        expect(compareMissions(sent, flipped, { passRadiusKept: false })).toEqual([]);
     });
 
     it("judges an orbit's duration at each side's own speed", () => {
@@ -262,12 +261,10 @@ describe("compareMissions", () => {
         const intended = planToMissionItems(hold, { speedItems: true, orbit: wide }).items;
         const fallback = planToMissionItems(hold, { speedItems: false, orbit: wide }).items;
         // The speedless fallback holds as long as planned: only the speed is reported.
-        expect(compareMissions(intended, asWire(fallback), { passRadiusKept: true, orbit: wide })).toEqual([
-            { waypoint: 0, kind: "speed" },
-        ]);
+        expect(compareMissions(intended, asWire(fallback), { orbit: wide })).toEqual([{ waypoint: 0, kind: "speed" }]);
         // Turns computed at the plan's speed but flown at the default would end the hold early.
         const atPlanSpeed = intended.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
-        expect(compareMissions(intended, atPlanSpeed, { passRadiusKept: true, orbit: wide })).toContainEqual({
+        expect(compareMissions(intended, atPlanSpeed, { orbit: wide })).toContainEqual({
             waypoint: 0,
             kind: "duration",
         });
@@ -275,9 +272,9 @@ describe("compareMissions", () => {
 
     it("reports changed positions and altitudes, but not the wire's rounding", () => {
         const plan = planToMissionItems([wp({}), wp({ latitude: -33.86 })], { speedItems: false }).items;
-        expect(compareMissions(plan, asWire(plan), { passRadiusKept: true })).toEqual([]);
+        expect(compareMissions(plan, asWire(plan))).toEqual([]);
         const moved = plan.map((it, i) => (i === 1 ? { ...it, x: it.x + 10, z: it.z + 1 } : it));
-        expect(compareMissions(plan, moved, { passRadiusKept: true })).toEqual([
+        expect(compareMissions(plan, moved)).toEqual([
             { waypoint: 1, kind: "position" },
             { waypoint: 1, kind: "altitude" },
         ]);
@@ -288,7 +285,7 @@ describe("compareMissions", () => {
             speedItems: false,
         });
         const moved = sent.items.map((it, i) => (i === 1 ? { ...it, x: it.x + 10 } : it));
-        expect(compareMissions(sent.items, moved, { passRadiusKept: true, waypoints: sent.waypoints })).toEqual([
+        expect(compareMissions(sent.items, moved, { waypoints: sent.waypoints })).toEqual([
             { waypoint: 2, kind: "position" },
         ]);
     });
@@ -296,12 +293,12 @@ describe("compareMissions", () => {
     it("reports items the vehicle has that weren't sent", () => {
         const plan = planToMissionItems([wp({})], { speedItems: false }).items;
         const extra = [...plan, ...planToMissionItems([wp({ type: "land" })], { speedItems: false }).items];
-        expect(compareMissions(plan, extra, { passRadiusKept: true })).toEqual([{ waypoint: 1, kind: "extra" }]);
+        expect(compareMissions(plan, extra)).toEqual([{ waypoint: 1, kind: "extra" }]);
     });
 
     it("reports changed durations and missing items", () => {
         const changed = [{ ...sent[0] }, { ...sent[1], param1: 9 }];
-        expect(compareMissions(sent, changed, { passRadiusKept: true })).toEqual([
+        expect(compareMissions(sent, changed)).toEqual([
             { waypoint: 0, kind: "duration" },
             { waypoint: 1, kind: "missing" },
         ]);
@@ -467,18 +464,19 @@ describe("useMavlinkMissionStore", () => {
         expect(mission.loadedMissionId).toBe(vehicle.missionId());
     });
 
-    it("falls back without speed items on older firmware and reports what it lost", async () => {
+    // Firmware before betaflight/betaflight#16142 stores no speed items. The app needs that firmware: it
+    // reports the refusal, and does not upload the plan again without its speeds.
+    it("reports the refusal of firmware that takes no speed items, and uploads nothing in their place", async () => {
         vehicle.missionRoundTrip = false;
         const report = await mission.uploadPlan(plan);
-        expect(report?.result).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
-        // The flyover is lost (older firmware flies every waypoint as fly-by) and so are the speeds.
-        expect(report?.losses).toEqual([{ waypoint: 0, kind: "flyover" }]);
-        expect(report?.differences).toEqual([
-            { waypoint: 0, kind: "speed" },
-            { waypoint: 1, kind: "speed" },
-            { waypoint: 2, kind: "speed" },
-        ]);
-        expect(vehicle.mission.some((it) => it.command === MAV_CMD.DO_CHANGE_SPEED)).toBe(false);
+        expect(report).toEqual({
+            result: MAV_MISSION_RESULT.MAV_MISSION_UNSUPPORTED,
+            losses: [],
+            differences: [],
+            verified: false,
+        });
+        expect(vehicle.mission).toEqual([]);
+        expect(mission.items).toBeNull();
     });
 
     it("reports an upload refused while the mission is flown", async () => {
@@ -564,7 +562,7 @@ describe("useMavlinkMissionStore", () => {
         expect(vehicle.mission).toEqual(stored);
     });
 
-    it("falls back to the item count for firmware without mission ids", async () => {
+    it("falls back to the item count for a vehicle that reports no mission id", async () => {
         vehicle.missionRoundTrip = false;
         vehicle.mission = planToMissionItems(plan, { speedItems: false }).items;
         await mission.download();

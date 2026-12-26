@@ -934,15 +934,19 @@ describe("MavlinkMissionPanel", () => {
     it("lists what the vehicle did not keep, numbered as in the Flight Plan tab", async () => {
         mission.lastUpload = {
             result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED,
-            losses: [{ waypoint: 0, kind: "flyover" }],
-            differences: [{ waypoint: 2, kind: "speed" }],
+            losses: [{ waypoint: 0, kind: "figure8" }],
+            differences: [
+                { waypoint: 1, kind: "flyover" },
+                { waypoint: 2, kind: "speed" },
+            ],
             verified: true,
         };
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         await flushPromises();
         const report = wrapper.find('[data-testid="mavlink-mission-report"]').text();
         expect(report).toContain("mavlinkMissionUploaded");
-        expect(report).toContain("mavlinkMissionLossFlyover");
+        expect(report).toContain("mavlinkMissionLossFigure8");
+        expect(report).toContain("mavlinkMissionDiffFlyover");
         expect(report).toContain("mavlinkMissionDiffSpeed");
     });
 
@@ -973,15 +977,16 @@ describe("MavlinkMissionPanel", () => {
         expect(wrapper.find('[data-testid="mavlink-mission-stale"]').exists()).toBe(true);
     });
 
-    it("names waypoints generically when the firmware can't tell flyover from fly-by", async () => {
+    it("names a waypoint fly-over or fly-by from its pass radius", async () => {
+        const waypoint = { command: MAV_CMD.NAV_WAYPOINT, frame: 5, param1: 0, param2: 0, param4: 0, x: 1, y: 2 };
         mission.items = [
-            { command: MAV_CMD.NAV_WAYPOINT, frame: 5, param1: 0, param2: 0, param3: 0, param4: 0, x: 1, y: 2, z: 100 },
+            { ...waypoint, param3: 0, z: 100 },
+            { ...waypoint, param3: 5, z: 100 },
         ];
-        mission.loadedMissionId = 0;
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         await flushPromises();
-        const table = wrapper.find('[data-testid="mavlink-mission-items"]').text();
-        expect(table).toContain("mavlinkMissionWaypoint");
-        expect(table).not.toContain("flightPlanTypeFlyover");
+        const rows = wrapper.findAll('[data-testid="mavlink-mission-items"] tbody tr').map((row) => row.text());
+        expect(rows[0]).toContain("flightPlanTypeFlyover");
+        expect(rows[1]).toContain("flightPlanTypeFlyby");
     });
 });

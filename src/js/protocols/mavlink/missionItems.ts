@@ -61,7 +61,7 @@ export const DEFAULT_ORBIT_SETTINGS: OrbitSettings = { holdRadiusCm: 200, maxVel
 /** Something the conversion could not carry, by the plan's waypoint position (0-based). */
 export interface MissionLoss {
     waypoint: number;
-    kind: "figure8" | "flyover" | "yaw_rate";
+    kind: "figure8" | "yaw_rate";
 }
 
 // The firmware's units: the Flight Plan tab rounds to these when it writes the CLI.
@@ -219,15 +219,13 @@ const DURATION_TOLERANCE_DS = 1.5;
 /**
  * Compares a sent mission with the one read back after the upload, waypoint by waypoint, ignoring the
  * rounding the wire and the firmware's units allow. Speed items the vehicle dropped show as a speed
- * difference on the waypoints they applied to. Set `passRadiusKept` only for firmware that stores
- * NAV_WAYPOINT's pass radius: older Betaflight reads every waypoint back with a pass radius of 0 whatever
- * it stored, so the read-back says nothing about flyover or fly-by. `waypoints` numbers the differences
+ * difference on the waypoints they applied to. `waypoints` numbers the differences
  * as in the plan (from planToMissionItems), since waypoints MAVLink can't carry are not sent.
  */
 export function compareMissions(
     sent: readonly MissionItem[],
     kept: readonly MissionItem[],
-    options: { passRadiusKept: boolean; orbit?: OrbitSettings; waypoints?: readonly number[] },
+    options: { orbit?: OrbitSettings; waypoints?: readonly number[] } = {},
 ): MissionDifference[] {
     const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const differences: MissionDifference[] = [];
@@ -251,11 +249,7 @@ export function compareMissions(
         if (positional && Math.abs(got.speed - wanted.speed) > 0.01) {
             differences.push({ waypoint, kind: "speed" });
         }
-        if (
-            options.passRadiusKept &&
-            wanted.item.command === MAV_CMD.NAV_WAYPOINT &&
-            wanted.item.param3 > 0 !== got.item.param3 > 0
-        ) {
+        if (wanted.item.command === MAV_CMD.NAV_WAYPOINT && wanted.item.param3 > 0 !== got.item.param3 > 0) {
             differences.push({ waypoint, kind: "flyover" });
         }
         const wantedDuration = durationDs(wanted, orbit);

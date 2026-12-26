@@ -127,7 +127,7 @@ function resultText(result: number | null): string {
 
 const NOTE_KEYS: Record<string, string> = {
     figure8: "mavlinkMissionLossFigure8",
-    flyover: "mavlinkMissionLossFlyover",
+    flyover: "mavlinkMissionDiffFlyover",
     yaw_rate: "mavlinkMissionLossYawRate",
     speed: "mavlinkMissionDiffSpeed",
     duration: "mavlinkMissionDiffDuration",
