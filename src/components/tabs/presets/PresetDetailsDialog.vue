@@ -3,13 +3,13 @@
         :open="open"
         :close="false"
         :ui="{
-            content: 'w-[600px] max-w-[calc(100vw-2rem)] h-[520px]',
-            body: 'overflow-visible min-h-0',
+            content: 'max-w-6xl w-[calc(100vw-2rem)] min-h-[min(520px,calc(100dvh-4rem))]',
+            body: 'flex flex-col overflow-visible min-h-0',
         }"
         @update:open="onOpenChange"
     >
         <template #body>
-            <div class="flex flex-col flex-1 min-h-0 h-full">
+            <div class="flex flex-col flex-1 min-h-0">
                 <div v-if="!loading && preset" class="flex flex-col flex-1 min-h-0">
                     <PresetCard
                         :preset="preset"
@@ -96,11 +96,11 @@
 
                     <div
                         v-if="!showCli"
-                        class="preset-description-text preset-description-html"
+                        class="selectable-text preset-description-text preset-description-html"
                         data-testid="preset-html-description"
                         v-html="descriptionHtml"
                     ></div>
-                    <div v-if="showCli" class="preset-description-text">
+                    <div v-if="showCli" class="selectable-text preset-description-text">
                         {{ cliText }}
                     </div>
                 </div>
@@ -352,7 +352,6 @@ function handleOptionsToggle(event: Event) {
     min-height: 0;
     font-size: 110%;
     white-space: pre-line;
-    user-select: text;
 }
 
 /* Options panel summary arrow */
