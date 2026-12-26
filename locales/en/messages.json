@@ -4003,6 +4003,9 @@
     "dataflashButtonEraseCancel": {
         "message": "Cancel"
     },
+    "dataflashEraseSkipped": {
+        "message": "The flash was not erased, because the connection was lost or the tab was closed before the save finished."
+    },
     "dataflashFileWriteFailed": {
         "message": "Failed to write to the file you selected, are the permissions on that folder okay?"
     },
@@ -8623,6 +8626,102 @@
     },
     "titleEditBackup": {
         "message": "Edit Backup"
+    },
+    "tabCloudLogs": {
+        "message": "Blackbox Logs"
+    },
+    "cloudLogStorageUsed": {
+        "message": "Storage used: {{used}}"
+    },
+    "cloudLogNoLogs": {
+        "message": "No blackbox logs uploaded yet"
+    },
+    "cloudLogNoCraftName": {
+        "message": "No craft name"
+    },
+    "cloudLogFirmware": {
+        "message": "Firmware"
+    },
+    "cloudLogSessions": {
+        "message": "Flights"
+    },
+    "cloudLogSize": {
+        "message": "Size"
+    },
+    "cloudLogSessionsAndSize": {
+        "message": "Flights: {{sessions}}, size: {{size}}"
+    },
+    "cloudLogEditTitle": {
+        "message": "Edit Blackbox Log"
+    },
+    "itemCloudLog": {
+        "message": "blackbox log"
+    },
+    "cloudLogUploadFile": {
+        "message": "Upload log file"
+    },
+    "cloudLogUploading": {
+        "message": "Uploading blackbox log..."
+    },
+    "cloudLogUploadSuccess": {
+        "message": "Blackbox log \"{{name}}\" uploaded"
+    },
+    "cloudLogAlreadyUploaded": {
+        "message": "Blackbox log \"{{name}}\" is already in your account"
+    },
+    "cloudLogUploadFailed": {
+        "message": "Failed to upload blackbox log"
+    },
+    "cloudLogNotBlackbox": {
+        "message": "The file is not a blackbox log"
+    },
+    "cloudLogTooLarge": {
+        "message": "A blackbox log can be up to 64 MB"
+    },
+    "cloudLogStorageFull": {
+        "message": "Your blackbox log storage is full. Delete old logs and try again"
+    },
+    "cloudLogThrottled": {
+        "message": "Too many uploads. Try again in {{minutes}} minutes"
+    },
+    "cloudLogReplaceTitle": {
+        "message": "Replace oldest log"
+    },
+    "cloudLogReplaceConfirm": {
+        "message": "Your account keeps the latest {{limit}} blackbox logs. Uploading this log deletes \"{{name}}\"."
+    },
+    "cloudLogReplaceYes": {
+        "message": "Upload"
+    },
+    "cloudLogLoadFailed": {
+        "message": "Failed to load blackbox logs"
+    },
+    "cloudLogDownloadSuccess": {
+        "message": "Blackbox log saved to {{name}}"
+    },
+    "cloudLogDownloadFailed": {
+        "message": "Failed to download blackbox log"
+    },
+    "cloudLogUpdateSuccess": {
+        "message": "Blackbox log updated"
+    },
+    "cloudLogUpdateFailed": {
+        "message": "Failed to update blackbox log"
+    },
+    "cloudLogDeleteSuccess": {
+        "message": "Blackbox log \"{{name}}\" deleted"
+    },
+    "cloudLogDeleteFailed": {
+        "message": "Failed to delete blackbox log"
+    },
+    "dataflashUploadToCloud": {
+        "message": "Also upload to my Blackbox Logs"
+    },
+    "dataflashUploadToCloudHelp": {
+        "message": "After the log is saved to a file, it is also uploaded to the Blackbox Logs of your Betaflight account. Open them from the account menu."
+    },
+    "dataflashUploadToCloudTooLarge": {
+        "message": "The used flash is larger than 64 MB, the most a blackbox log upload can be. Save it to a file instead."
     },
     "sectionUserTokens": {
         "message": "User Tokens"

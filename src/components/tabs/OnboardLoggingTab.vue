@@ -158,7 +158,23 @@
                                     <template #body>
                                         <div class="dataflash-saving" :class="{ done: saveDone }">
                                             <h3>{{ $t("dataflashSavingTitle") }}</h3>
-                                            <div class="dataflash-saving-before">
+                                            <div v-if="cloudUploading" class="dataflash-saving-before">
+                                                <div>{{ $t("cloudLogUploading") }}</div>
+                                                <UProgress
+                                                    :model-value="cloudUploadProgress"
+                                                    :max="100"
+                                                    size="2xl"
+                                                    class="my-4"
+                                                />
+                                                <div class="buttons flex justify-end gap-2 mt-3">
+                                                    <UButton
+                                                        variant="outline"
+                                                        :label="$t('cancel')"
+                                                        @click="cancelCloudUpload"
+                                                    />
+                                                </div>
+                                            </div>
+                                            <div v-else class="dataflash-saving-before">
                                                 <div>{{ $t("dataflashSavingNote") }}</div>
                                                 <UProgress
                                                     :model-value="saveProgress"
@@ -234,6 +250,22 @@
                                         </template>
                                     </UButton>
                                 </div>
+                                <div v-if="isLoggedIn" class="flex items-center gap-2 mt-2">
+                                    <USwitch
+                                        size="xs"
+                                        :model-value="uploadToCloud && !cloudUploadTooLarge"
+                                        :disabled="cloudUploadTooLarge"
+                                        :label="$t('dataflashUploadToCloud')"
+                                        @update:model-value="setUploadToCloud($event === true)"
+                                    />
+                                    <HelpIcon
+                                        :text="
+                                            cloudUploadTooLarge
+                                                ? $t('dataflashUploadToCloudTooLarge')
+                                                : $t('dataflashUploadToCloudHelp')
+                                        "
+                                    />
+                                </div>
                                 <p class="mt-2" v-html="$t('dataflashSavetoFileNote')"></p>
                             </div>
 
@@ -301,7 +333,7 @@
 </template>
 
 <script lang="ts">
-import { defineComponent, ref, computed, onMounted, onUnmounted } from "vue";
+import { defineComponent, ref, computed, onMounted, onUnmounted, watch } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useConnectionStore } from "@/stores/connection";
 import BaseTab from "./BaseTab.vue";
@@ -318,7 +350,7 @@ import { useDebugStore } from "../../stores/debug";
 import FileSystem from "../../js/FileSystem";
 import { isExpertModeEnabled } from "../../js/utils/isExpertModeEnabled";
 import NotificationManager from "../../js/utils/notifications";
-import { get as getConfig } from "../../js/ConfigStorage";
+import { get as getConfig, set as setConfig } from "../../js/ConfigStorage";
 import { getTracking } from "../../js/Analytics";
 import { sensorTypes } from "../../js/sensor_types";
 import { bit_check, bit_set } from "../../js/bit";
@@ -336,8 +368,23 @@ import {
 } from "../../composables/onboardLogging/useOnboardLoggingData";
 import { useOnboardLoggingSave } from "../../composables/onboardLogging/useOnboardLoggingSave";
 import { registerTabSave } from "@/js/unsaved_changes";
+import { useAuthStore } from "@/stores/auth";
+import { describeCloudLogError, useCloudLogUpload } from "@/composables/useCloudLogs";
+import { MAX_CLOUD_LOG_BYTES } from "@/js/UserApi";
 
 const BLOCK_SIZE = 4096;
+
+interface FlashSave {
+    openedFile: Awaited<ReturnType<typeof FileSystem.openFile>>;
+    uploadChunks: Uint8Array<ArrayBuffer>[] | null;
+    name: string;
+    startTime: number;
+    nextAddress: number;
+    totalBytesCompressed: number | null;
+    maxBytes: number;
+    /** The connection to erase the flash on afterwards, or null to keep the flash. */
+    eraseConnection: number | null;
+}
 
 // Helper function for GCD calculation
 function gcd(a: number, b: number): number {
@@ -532,6 +579,27 @@ export default defineComponent({
         const debugFields = computed(() => debugStore.enableFields);
 
         const dataflashUsedSize = computed(() => fcStore.dataflash?.usedSize || 0);
+
+        const authStore = useAuthStore();
+        const cloudUpload = useCloudLogUpload();
+        const isLoggedIn = computed(() => authStore.isLoggedIn);
+        const uploadToCloud = ref(getConfig<boolean>("cloudLogUpload", false).cloudLogUpload === true);
+        const cloudUploadTooLarge = computed(() => dataflashUsedSize.value > MAX_CLOUD_LOG_BYTES);
+        let unmounted = false;
+        let connectionNumber = 0;
+
+        watch(
+            () => connectionStore.connectionValid,
+            () => {
+                connectionNumber++;
+            },
+            { flush: "sync" },
+        );
+
+        function setUploadToCloud(value: boolean) {
+            uploadToCloud.value = value;
+            setConfig({ cloudLogUpload: value });
+        }
         const dataflashTotalSize = computed(() => fcStore.dataflash?.totalSize || 0);
         const dataflashFreeSize = computed(() => dataflashTotalSize.value - dataflashUsedSize.value);
         const dataflashUsedPercent = computed(() => {
@@ -732,20 +800,18 @@ export default defineComponent({
             }
         }
 
-        function completeSave(
-            startTime: number,
-            nextAddress: number,
-            totalBytesCompressed: number | null,
-            maxBytes: number,
-            alsoErase: boolean,
-        ) {
+        function completeSave({ startTime, nextAddress, totalBytesCompressed, maxBytes, eraseConnection }: FlashSave) {
             logSaveStats(startTime, nextAddress, totalBytesCompressed);
 
-            if (alsoErase && !saveCancelled.value) {
+            if (eraseConnection !== null && !saveCancelled.value) {
                 // Save-and-erase: skip the "Save completed, press OK" confirmation and flow
                 // straight into the erase, which shows its own progress dialog. The extra OK
                 // step only made sense for the plain save-to-file flow.
                 dismissSavingDialog();
+                if (unmounted || eraseConnection !== connectionNumber) {
+                    gui_log(i18n.getMessage("dataflashEraseSkipped"));
+                    return;
+                }
                 conditionallyEraseFlash(maxBytes, nextAddress);
             } else {
                 saveDone.value = true;
@@ -768,12 +834,40 @@ export default defineComponent({
             }
         }
 
+        async function confirmCloudRoom() {
+            try {
+                return await cloudUpload.confirmRoom();
+            } catch (error) {
+                gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${describeCloudLogError(error)}`);
+                return false;
+            }
+        }
+
+        async function finishSave(save: FlashSave) {
+            const { openedFile, uploadChunks, name, nextAddress, maxBytes } = save;
+            try {
+                await FileSystem.closeFile(openedFile);
+            } catch (error) {
+                console.error("Error closing blackbox file:", error);
+                gui_log(i18n.getMessage("dataflashFileWriteFailed"));
+                dismissSavingDialog();
+                return;
+            }
+
+            if (uploadChunks && !saveCancelled.value && !unmounted) {
+                const log = new Blob(uploadChunks).slice(0, Math.min(nextAddress, maxBytes));
+                await cloudUpload.upload(log, name, { roomConfirmed: true });
+            }
+            completeSave(save);
+        }
+
         async function flashSaveBegin(alsoErase = false) {
             if (!connectionStore.connectedTo || dataflashUsedSize.value === 0) {
                 return;
             }
 
             blockSize.value = BLOCK_SIZE;
+            const eraseConnection = alsoErase ? connectionNumber : null;
 
             // Refresh the occupied size
             requestDataflashSummary(async () => {
@@ -796,6 +890,14 @@ export default defineComponent({
                     if (!fileWriter) {
                         return;
                     }
+
+                    const uploadAfterSave =
+                        uploadToCloud.value &&
+                        authStore.isLoggedIn &&
+                        maxBytes <= MAX_CLOUD_LOG_BYTES &&
+                        (await confirmCloudRoom());
+                    const uploadChunks: Uint8Array<ArrayBuffer>[] | null = uploadAfterSave ? [] : null;
+                    const uploadName = fileWriter.name;
 
                     let nextAddress = 0;
                     // null once a chunk reports no compressed size
@@ -840,26 +942,29 @@ export default defineComponent({
 
                                 // Copy into an ArrayBuffer-backed view: Blob does not take a view over
                                 // ArrayBufferLike. Same bytes, one extra copy per chunk.
-                                const blob = new Blob([
-                                    new Uint8Array(
-                                        chunkDataView.buffer,
-                                        chunkDataView.byteOffset,
-                                        chunkDataView.byteLength,
-                                    ).slice(),
-                                ]);
+                                const bytes = new Uint8Array(
+                                    chunkDataView.buffer,
+                                    chunkDataView.byteOffset,
+                                    chunkDataView.byteLength,
+                                ).slice();
+                                uploadChunks?.push(bytes);
+                                const blob = new Blob([bytes]);
                                 FileSystem.writeChunck(openedFile, blob).then(() => {
                                     if (saveCancelled.value || nextAddress >= maxBytes) {
-                                        FileSystem.closeFile(openedFile);
                                         if (saveCancelled.value) {
+                                            FileSystem.closeFile(openedFile);
                                             dismissSavingDialog();
                                         } else {
-                                            completeSave(
+                                            void finishSave({
+                                                openedFile,
+                                                uploadChunks,
+                                                name: uploadName,
                                                 startTime,
                                                 nextAddress,
                                                 totalBytesCompressed,
                                                 maxBytes,
-                                                alsoErase,
-                                            );
+                                                eraseConnection,
+                                            });
                                         }
                                         return;
                                     }
@@ -873,8 +978,16 @@ export default defineComponent({
                                 });
                             } else {
                                 // Zero-byte block = end of file
-                                FileSystem.closeFile(openedFile);
-                                completeSave(startTime, nextAddress, totalBytesCompressed, maxBytes, alsoErase);
+                                void finishSave({
+                                    openedFile,
+                                    uploadChunks,
+                                    name: uploadName,
+                                    startTime,
+                                    nextAddress,
+                                    totalBytesCompressed,
+                                    maxBytes,
+                                    eraseConnection,
+                                });
                             }
                         } else {
                             // Error - retry
@@ -984,6 +1097,8 @@ export default defineComponent({
         });
 
         onUnmounted(() => {
+            unmounted = true;
+            cloudUpload.cancel();
             if (sdcardTimer) {
                 clearTimeout(sdcardTimer);
                 sdcardTimer = null;
@@ -1044,6 +1159,13 @@ export default defineComponent({
             flashSaveCancel,
             dismissSavingDialog,
             rebootToMsc,
+            isLoggedIn,
+            uploadToCloud,
+            cloudUploadTooLarge,
+            setUploadToCloud,
+            cloudUploading: cloudUpload.uploading,
+            cloudUploadProgress: cloudUpload.progress,
+            cancelCloudUpload: cloudUpload.cancel,
         };
     },
 });
