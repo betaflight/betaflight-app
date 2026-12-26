@@ -74,7 +74,7 @@ describe("debugModes helper", () => {
             // A firmware reporting an API version this build has no table for still
             // decodes through the closest known enum rather than falling back to the
             // oldest one.
-            expect(getDebugModes("1.50.0")).toEqual(getDebugModes(API_VERSION_1_49));
+            expect(getDebugModes("1.51.0")).toEqual(getDebugModes(API_VERSION_1_49));
             expect(getDebugModes("1.47.3")).toEqual(getDebugModes(API_VERSION_1_47));
         });
 
