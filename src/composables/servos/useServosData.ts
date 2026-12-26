@@ -35,7 +35,6 @@ export function useServosData() {
         await MSP.promise(MSPCodes.MSP_SERVO_CONFIGURATIONS);
         await MSP.promise(MSPCodes.MSP_SERVO_MIX_RULES);
         await MSP.promise(MSPCodes.MSP_RC);
-        await MSP.promise(MSPCodes.MSP_BOXNAMES);
     };
 
     /**

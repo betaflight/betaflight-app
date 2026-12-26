@@ -21,6 +21,8 @@
 
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
+import { MspError } from "../../js/msp/mspErrors";
+import { useFlightControllerStore } from "@/stores/fc";
 import { mspHelper } from "../../js/msp/MSPHelper";
 import { useInterval } from "@/composables/useInterval";
 
@@ -33,13 +35,26 @@ export function useAuxiliaryData() {
 
     /** Fetch everything the tab renders from; the replies land in the flightController store. */
     const loadAuxiliaryData = async () => {
-        await MSP.promise(MSPCodes.MSP_BOXNAMES);
-        await MSP.promise(MSPCodes.MSP_MODE_RANGES);
-        await MSP.promise(MSPCodes.MSP_MODE_RANGES_EXTRA);
-        await MSP.promise(MSPCodes.MSP_BOXIDS);
+        await mspHelper.loadModeCatalog();
+        const ranges = await MSP.promise(MSPCodes.MSP_MODE_RANGES);
+        if (ranges && (ranges.unsupported || ranges.length % 4 !== 0)) {
+            throw new MspError("Invalid MSP_MODE_RANGES reply", MSPCodes.MSP_MODE_RANGES);
+        }
+
+        const extra = await MSP.promise(MSPCodes.MSP_MODE_RANGES_EXTRA);
+        const { modeRanges, modeRangesExtra } = useFlightControllerStore();
+        if (
+            extra &&
+            (extra.unsupported ||
+                extra.length !== 1 + 3 * modeRangesExtra.length ||
+                modeRanges.length !== modeRangesExtra.length ||
+                modeRanges.some(({ id }, index) => id !== modeRangesExtra[index].id))
+        ) {
+            throw new MspError("Invalid MSP_MODE_RANGES_EXTRA reply", MSPCodes.MSP_MODE_RANGES_EXTRA);
+        }
         await MSP.promise(MSPCodes.MSP_RSSI_CONFIG);
         await MSP.promise(MSPCodes.MSP_RC);
-        await new Promise<void>((resolve) => mspHelper.loadSerialConfig(resolve));
+        await MSP.promise(MSPCodes.MSP2_COMMON_SERIAL_CONFIG);
     };
 
     /**
@@ -48,7 +63,7 @@ export function useAuxiliaryData() {
      */
     const startPolling = (onRcData: () => void) => {
         addInterval("aux_data_pull", () => MSP.send_message(MSPCodes.MSP_RC, false, false, onRcData), 50);
-        addInterval("status_pull", () => MSP.send_message(MSPCodes.MSP_STATUS), 250, true);
+        addInterval("status_pull", () => MSP.send_message(MSPCodes.MSP_STATUS_EX), 250, true);
     };
 
     return { loadAuxiliaryData, startPolling };

@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent } from "vue";
+import { createPinia, setActivePinia } from "pinia";
+import { MspDataView } from "../../../../src/js/msp/mspBytes";
 import { flushPromises, mount } from "@vue/test-utils";
 import MSP from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
@@ -8,18 +10,17 @@ import { mspHelper } from "../../../../src/js/msp/MSPHelper";
 import { useAuxiliaryData } from "../../../../src/composables/auxiliary/useAuxiliaryData";
 
 vi.mock("../../../../src/js/msp", () => ({ default: { promise: vi.fn(), send_message: vi.fn() } }));
-vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { loadSerialConfig: vi.fn() } }));
+vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { loadModeCatalog: vi.fn() } }));
 vi.mock("../../../../src/js/timers", () => ({ addInterval: vi.fn(), removeInterval: vi.fn() }));
 
 type AuxiliaryData = ReturnType<typeof useAuxiliaryData>;
 
 const LOAD_ORDER = [
-    MSPCodes.MSP_BOXNAMES,
     MSPCodes.MSP_MODE_RANGES,
     MSPCodes.MSP_MODE_RANGES_EXTRA,
-    MSPCodes.MSP_BOXIDS,
     MSPCodes.MSP_RSSI_CONFIG,
     MSPCodes.MSP_RC,
+    MSPCodes.MSP2_COMMON_SERIAL_CONFIG,
 ];
 
 function mountData() {
@@ -39,7 +40,7 @@ describe("useAuxiliaryData", () => {
     beforeEach(() => {
         vi.resetAllMocks();
         vi.mocked(MSP.promise).mockResolvedValue(undefined);
-        vi.mocked(mspHelper.loadSerialConfig).mockImplementation((callback) => callback?.());
+        setActivePinia(createPinia());
     });
 
     it("loads in the order the tab depends on, finishing with the serial config", async () => {
@@ -47,21 +48,20 @@ describe("useAuxiliaryData", () => {
         vi.mocked(MSP.promise).mockImplementation(async (code) => {
             order.push(String(code));
         });
-        vi.mocked(mspHelper.loadSerialConfig).mockImplementation((callback) => {
-            order.push("serial");
-            callback?.();
+        vi.mocked(mspHelper.loadModeCatalog).mockImplementation(async () => {
+            order.push("catalog");
         });
 
         await mountData().data.loadAuxiliaryData();
 
-        expect(order).toEqual([...LOAD_ORDER.map(String), "serial"]);
+        expect(order).toEqual(["catalog", ...LOAD_ORDER.map(String)]);
     });
 
-    it("does not finish until the serial config callback fires", async () => {
+    it("waits for the complete catalog before requesting any ranges", async () => {
         let reply!: () => void;
-        vi.mocked(mspHelper.loadSerialConfig).mockImplementation((callback) => {
-            reply = () => callback?.();
-        });
+        vi.mocked(mspHelper.loadModeCatalog).mockImplementation(
+            () => new Promise<void>((resolve) => (reply = resolve)),
+        );
         let done = false;
 
         const loading = mountData()
@@ -71,6 +71,7 @@ describe("useAuxiliaryData", () => {
             });
         await flushPromises();
         expect(done).toBe(false);
+        expect(MSP.promise).not.toHaveBeenCalled();
 
         reply();
         await loading;
@@ -83,7 +84,18 @@ describe("useAuxiliaryData", () => {
         await expect(mountData().data.loadAuxiliaryData()).rejects.toThrow("MSP timeout");
 
         expect(MSP.promise).toHaveBeenCalledOnce();
-        expect(mspHelper.loadSerialConfig).not.toHaveBeenCalled();
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_MODE_RANGES_EXTRA);
+    });
+
+    it("rejects a truncated range-extra reply before enabling the tab", async () => {
+        const data = new MspDataView(Uint8Array.of(2, 0, 0, 0).buffer);
+        vi.mocked(MSP.promise).mockImplementation(async (code) =>
+            code === MSPCodes.MSP_MODE_RANGES_EXTRA
+                ? { command: code, data, length: data.byteLength, crcError: false, unsupported: 0 }
+                : undefined,
+        );
+        await expect(mountData().data.loadAuxiliaryData()).rejects.toThrow("Invalid MSP_MODE_RANGES_EXTRA");
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP2_COMMON_SERIAL_CONFIG);
     });
 
     it("polls RC every 50 ms (to the caller's callback) and status every 250 ms, and removes both on unmount", () => {
@@ -101,7 +113,7 @@ describe("useAuxiliaryData", () => {
         rcTick();
         statusTick();
         expect(MSP.send_message).toHaveBeenNthCalledWith(1, MSPCodes.MSP_RC, false, false, onRcData);
-        expect(MSP.send_message).toHaveBeenNthCalledWith(2, MSPCodes.MSP_STATUS);
+        expect(MSP.send_message).toHaveBeenNthCalledWith(2, MSPCodes.MSP_STATUS_EX);
 
         wrapper.unmount();
         expect(

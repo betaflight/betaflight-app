@@ -22,6 +22,7 @@
 import semver from "semver";
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
+import { mspHelper } from "../../js/msp/MSPHelper";
 import { API_VERSION_1_41 } from "../../js/data_storage";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useNavigationStore } from "@/stores/navigation";
@@ -45,8 +46,7 @@ export function useFailsafeData() {
 
         await MSP.promise(MSPCodes.MSP_RXFAIL_CONFIG);
         await MSP.promise(MSPCodes.MSP_FEATURE_CONFIG);
-        await MSP.promise(MSPCodes.MSP_BOXNAMES);
-        await MSP.promise(MSPCodes.MSP_BOXIDS);
+        await mspHelper.loadModeCatalog();
         await MSP.promise(MSPCodes.MSP_RC);
         await MSP.promise(MSPCodes.MSP_RSSI_CONFIG);
 
