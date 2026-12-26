@@ -20,11 +20,13 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { effectScope } from "vue";
 import { usePreflight, type CurrentWeather } from "../../src/composables/usePreflight";
 import { set as setConfig } from "../../src/js/ConfigStorage";
 import { IP_GEOLOCATION_CONSENT_KEY } from "../../src/js/utils/ipGeolocation";
 import type { NotamItem } from "../../src/js/notam/index";
 import * as faa from "../../src/js/notam/faa";
+import * as openAip from "../../src/js/notam/openaip";
 import type { Obstacle } from "../../src/js/obstacles/obstacles";
 import { TERRAIN_BEARINGS, TERRAIN_RADIUS_M, TERRAIN_RINGS } from "../../src/js/terrain/terrain";
 
@@ -664,6 +666,108 @@ describe("usePreflight NOTAM provider change", () => {
         await preflight.applyNotamSettings();
 
         expectNoAirspaceResult();
+    });
+});
+
+describe("usePreflight OpenAIP cancellation", () => {
+    beforeEach(() => {
+        preflight.location.latitude = 40;
+        preflight.location.longitude = -100;
+        preflight.notamSettings.provider = "openaip";
+        preflight.notamSettings.openAipApiKey = "old-key";
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        preflight.notamSettings.provider = null;
+        preflight.notamSettings.openAipApiKey = "";
+        preflight.notams.items = [];
+        preflight.notams.lastFetched = null;
+        preflight.location.latitude = null;
+        preflight.location.longitude = null;
+    });
+
+    it.each(["provider", "key", "empty key", "refresh"])("cancels an old lookup after %s changes", async (change) => {
+        let finish: (items: NotamItem[]) => void = () => {};
+        let requestSignal: AbortSignal | undefined;
+        vi.spyOn(openAip, "fetchFromOpenAip")
+            .mockResolvedValue([])
+            .mockImplementationOnce((_lat, _lon, _radius, _key, _countries, signal) => {
+                requestSignal = signal;
+                return new Promise((resolve) => (finish = resolve));
+            });
+        const pending = preflight.fetchNotams(40, -100);
+        if (change === "provider") {
+            preflight.notamSettings.provider = null;
+        } else if (change === "key") {
+            preflight.notamSettings.openAipApiKey = "new-key";
+        } else if (change === "empty key") {
+            preflight.notamSettings.openAipApiKey = "";
+        }
+        await preflight.applyNotamSettings();
+        finish([]);
+        await pending;
+
+        expect(requestSignal?.aborted).toBe(true);
+        expect(preflight.notams.error).toBeNull();
+        expect(preflight.notams.loading).toBe(false);
+    });
+
+    it("cancels the lookup when the tab's scope is disposed", async () => {
+        const scope = effectScope();
+        const scopedPreflight = scope.run(() => usePreflight())!;
+        let finish: (items: NotamItem[]) => void = () => {};
+        let requestSignal: AbortSignal | undefined;
+        vi.spyOn(openAip, "fetchFromOpenAip").mockImplementation((_lat, _lon, _radius, _key, _countries, signal) => {
+            requestSignal = signal;
+            return new Promise((resolve) => (finish = resolve));
+        });
+        const pending = scopedPreflight.fetchNotams(40, -100);
+        const previousFetch = preflight.notams.lastFetched;
+        scope.stop();
+        finish([]);
+        await pending;
+
+        expect(requestSignal?.aborted).toBe(true);
+        expect(preflight.notams.lastFetched).toBe(previousFetch);
+        expect(preflight.notams.loading).toBe(false);
+    });
+
+    it("keeps cancelled airspace unknown until a fresh lookup succeeds", async () => {
+        const scope = effectScope();
+        const scopedPreflight = scope.run(() => usePreflight())!;
+        const fetchOpenAip = vi.spyOn(openAip, "fetchFromOpenAip").mockResolvedValue([]);
+        await scopedPreflight.fetchNotams(40, -100);
+        expect(preflight.launchStatus.value.checks).toContainEqual(
+            expect.objectContaining({ nameKey: "preflightCheckAirspace", level: "good" }),
+        );
+        expect(preflight.notams.lastFetched).toBeInstanceOf(Date);
+
+        let finish: (items: NotamItem[]) => void = () => {};
+        fetchOpenAip.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
+        preflight.location.latitude = 52.1;
+        preflight.location.longitude = 5.1;
+        const pending = scopedPreflight.fetchNotams(52.1, 5.1);
+        scope.stop();
+        finish([]);
+        await pending;
+
+        const reopenedScope = effectScope();
+        const reopened = reopenedScope.run(() => usePreflight())!;
+        try {
+            expect(reopened.notams.lastFetched).toBeNull();
+            expect(reopened.launchStatus.value.checks).toContainEqual(
+                expect.objectContaining({ level: "unknown", label: "preflightAirspacePending" }),
+            );
+
+            await reopened.fetchNotams(52.1, 5.1);
+            expect(reopened.notams.lastFetched).toBeInstanceOf(Date);
+            expect(reopened.launchStatus.value.checks).toContainEqual(
+                expect.objectContaining({ level: "good", label: "preflightAirspaceClear" }),
+            );
+        } finally {
+            reopenedScope.stop();
+        }
     });
 });
 
