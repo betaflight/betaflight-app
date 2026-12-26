@@ -25,6 +25,7 @@ import MSPCodes, { MSP2TextType } from "@/js/msp/MSPCodes";
 import { mspHelper } from "@/js/msp/MSPHelper";
 import { API_VERSION_1_45, API_VERSION_1_47, API_VERSION_1_49, API_VERSION_1_50 } from "@/js/data_storage";
 import { useFlightControllerStore } from "@/stores/fc";
+import type { MspResponse } from "@/js/msp";
 
 /** `fcStore.copyProfile.type`: which kind of profile MSP_COPY_PROFILE copies. */
 export enum CopyProfileType {
@@ -48,6 +49,20 @@ const hasPSAS = () => {
     const fcStore = useFlightControllerStore();
     return semver.gte(fcStore.config.apiVersion, API_VERSION_1_50) && fcStore.config.buildOptions.includes("USE_PSAS");
 };
+
+/**
+ * Throws when the firmware rejected the request. Firmware signals rejection with MSP_RESULT_ERROR,
+ * which mspSerialEncode encodes as '!' in the reply header; the MSP decoder maps that to
+ * `response.unsupported` and MSP.promise() resolves with it rather than rejecting.
+ */
+function assertMspOk(response: MspResponse | undefined, label: string) {
+    if (!response) {
+        throw new Error(`${label}: no response from FC`);
+    }
+    if (response.unsupported) {
+        throw new Error(`${label}: rejected by firmware`);
+    }
+}
 
 /** Throws when the FC's live profile diverged from the one the tab displays. */
 function assertProfileMatches(live: number, displayed: number | undefined, label: string) {
@@ -74,7 +89,8 @@ async function sendProfileName(
     }
     const key = displayedProfile ?? liveProfile;
     names[liveProfile] = names[key] ?? "";
-    await MSP.promise(MSPCodes.MSP2_SET_TEXT, mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, textType));
+    const response = await MSP.promise(MSPCodes.MSP2_SET_TEXT, mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, textType));
+    assertMspOk(response, `MSP2_SET_TEXT(${textType})`);
 }
 
 /**
@@ -123,11 +139,13 @@ export function usePidTuningMsp() {
 
         // Plane SAS
         if (hasPSAS()) {
-            await MSP.promise(
+            const nameResponse = await MSP.promise(
                 MSPCodes.MSP2_GET_TEXT,
                 mspHelper.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.PSAS_PROFILE_NAME),
             );
-            await MSP.promise(MSPCodes.MSP_PSAS_CONFIG);
+            assertMspOk(nameResponse, "MSP2_GET_TEXT(PSAS_PROFILE_NAME)");
+            const configResponse = await MSP.promise(MSPCodes.MSP_PSAS_CONFIG);
+            assertMspOk(configResponse, "MSP_PSAS_CONFIG");
         }
     };
 
@@ -142,7 +160,11 @@ export function usePidTuningMsp() {
                     `UI shows ${psasProfile}. Save refused to avoid writing to the wrong profile.`,
             );
         }
-        await MSP.promise(MSPCodes.MSP_SET_PSAS_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_PSAS_CONFIG));
+        const configResponse = await MSP.promise(
+            MSPCodes.MSP_SET_PSAS_CONFIG,
+            mspHelper.crunch(MSPCodes.MSP_SET_PSAS_CONFIG),
+        );
+        assertMspOk(configResponse, "MSP_SET_PSAS_CONFIG");
         if (fcStore.config.psasProfileNames) {
             // Re-check after the config write: the FC can switch profiles during that round
             // trip too. If it did, do not copy or send the name — it would overwrite the new
@@ -160,10 +182,11 @@ export function usePidTuningMsp() {
             const nameKey = psasProfile ?? fcStore.config.psasProfile;
             fcStore.config.psasProfileNames[fcStore.config.psasProfile] =
                 fcStore.config.psasProfileNames[nameKey] ?? "";
-            await MSP.promise(
+            const nameResponse = await MSP.promise(
                 MSPCodes.MSP2_SET_TEXT,
                 mspHelper.crunch(MSPCodes.MSP2_SET_TEXT, MSP2TextType.PSAS_PROFILE_NAME),
             );
+            assertMspOk(nameResponse, "MSP2_SET_TEXT(PSAS_PROFILE_NAME)");
         }
     }
 
@@ -236,24 +259,32 @@ export function usePidTuningMsp() {
         MSP.promise(MSPCodes.MSP_SELECT_SETTING, [rateProfile | RATE_PROFILE_SELECT_FLAG]);
 
     /** Copy one PID or rate profile over another, in the FC's RAM. */
-    const copyProfile = (type: CopyProfileType, srcProfile: number, dstProfile: number) => {
+    const copyProfile = async (type: CopyProfileType, srcProfile: number, dstProfile: number) => {
         fcStore.copyProfile = fcStore.copyProfile || {};
         fcStore.copyProfile.type = type;
         fcStore.copyProfile.srcProfile = srcProfile;
         fcStore.copyProfile.dstProfile = dstProfile;
 
-        return MSP.promise(MSPCodes.MSP_COPY_PROFILE, mspHelper.crunch(MSPCodes.MSP_COPY_PROFILE));
+        const response = await MSP.promise(MSPCodes.MSP_COPY_PROFILE, mspHelper.crunch(MSPCodes.MSP_COPY_PROFILE));
+        if (type === CopyProfileType.PSAS) {
+            assertMspOk(response, "MSP_COPY_PROFILE(PSAS)");
+        }
     };
 
     /** Reset the active PID profile to defaults, in the FC's RAM. */
     const resetPidProfile = () => MSP.promise(MSPCodes.MSP_SET_RESET_CURR_PID);
 
     /** Switch the FC to another PSAS profile. */
-    const selectPsasProfile = (psasProfile: number) =>
-        MSP.promise(MSPCodes.MSP_SELECT_SETTING, [psasProfile | PSAS_PROFILE_SELECT_FLAG]);
+    const selectPsasProfile = async (psasProfile: number) => {
+        const response = await MSP.promise(MSPCodes.MSP_SELECT_SETTING, [psasProfile | PSAS_PROFILE_SELECT_FLAG]);
+        assertMspOk(response, "MSP_SELECT_SETTING(PSAS)");
+    };
 
     /** Reset the active PSAS profile to defaults, in the FC's RAM. */
-    const resetPsasProfile = () => MSP.promise(MSPCodes.MSP_SET_RESET_CURR_PSAS);
+    const resetPsasProfile = async () => {
+        const response = await MSP.promise(MSPCodes.MSP_SET_RESET_CURR_PSAS);
+        assertMspOk(response, "MSP_SET_RESET_CURR_PSAS");
+    };
 
     return {
         loadPidTuningData,
