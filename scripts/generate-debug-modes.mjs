@@ -14,18 +14,22 @@
  *                                     each `debug[n]`, read from the `//!<`
  *                                     annotations the firmware carries on its
  *                                     DEBUG_SET() call sites (see
- *                                     `src/main/build/debug.h`). A field with no
+ *                                     `src/main/build/debug.h`). A mode with no
  *                                     annotation is absent, and the
- *                                     hand-written table in
- *                                     `src/js/utils/debugModes.js` still
- *                                     supplies it.
+ *                                     hand-written tables in
+ *                                     `src/js/utils/debugModes.ts` still
+ *                                     supply it; within an annotated mode, a
+ *                                     field with none is one the firmware
+ *                                     does not write.
  *   test/generated/debug_field_usage.json
  *                                   - test fixture: which `debug[n]` indices
  *                                     each firmware version actually writes,
  *                                     scraped from `DEBUG_SET()` call sites.
- *                                     `test/js/utils/debugModesFirmware.test.js`
- *                                     compares it against the hand-written
- *                                     field labels in `src/js/utils/debugModes.js`.
+ *                                     `test/js/utils/debugModesFirmware.test.ts`
+ *                                     compares it against the field labels
+ *                                     that `getDebugFieldNames()` in
+ *                                     `src/js/utils/debugModes.ts` returns
+ *                                     (generated and hand-written).
  *
  * Backwards compatibility is the hard part and is enforced, not assumed:
  *
@@ -1579,7 +1583,7 @@ function renderEnums(apiVersion, enums) {
 /*
  * The shipped field table: what each `debug[n]` means, per API version, straight
  * from the firmware annotations. Only annotated fields appear; the hand-written
- * table in src/js/utils/debugModes.js still supplies the rest, so this file can
+ * table in src/js/utils/debugModes.ts still supplies the rest, so this file can
  * land incrementally as annotations do.
  */
 function renderFieldsModule({ repoUrl, versions }) {
