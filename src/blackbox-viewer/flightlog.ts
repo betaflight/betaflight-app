@@ -1654,7 +1654,8 @@ export class FlightLog {
             }
 
             if (ctx.psasData) {
-                fieldIndex = computePsasSums(srcFrame, destFrame, fieldIndex, ctx.psasData || []);
+                const psasStart = fieldNameToIndex["psasSum[0]"];
+                fieldIndex = computePsasSums(srcFrame, destFrame, psasStart, ctx.psasData);
             }
 
             destFrame.splice(fieldIndex);
