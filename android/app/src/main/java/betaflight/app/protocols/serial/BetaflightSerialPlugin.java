@@ -26,6 +26,7 @@ import com.hoho.android.usbserial.util.SerialInputOutputManager;
 import org.json.JSONException;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -58,6 +59,8 @@ public class BetaflightSerialPlugin extends Plugin {
     private static final String ACTION_USB_PERMISSION = "com.betaflight.USB_PERMISSION";
     private static final int WRITE_WAIT_MILLIS = 2000;
     private static final int READ_WAIT_MILLIS = 2000;
+    private static final byte[] HEX_ASCII_BYTES =
+        "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
     private static final String DEFAULT_LINK = "main";
 
     /** One link's open USB device, serial port and reader. */
@@ -393,9 +396,7 @@ public class BetaflightSerialPlugin extends Plugin {
 
             String hexData = "";
             if (numBytes > 0) {
-                byte[] data = new byte[numBytes];
-                System.arraycopy(buffer, 0, data, 0, numBytes);
-                hexData = byteArrayToHexString(data);
+                hexData = byteArrayToHexString(buffer, numBytes);
             }
 
             JSObject result = new JSObject();
@@ -621,15 +622,24 @@ public class BetaflightSerialPlugin extends Plugin {
      * Convert byte array to hex string
      * Example: [0x24, 0x58, 0x00, 0x00, 0xfb] -> "24580000fb"
      */
-    private String byteArrayToHexString(byte[] bytes) {
-        StringBuilder hexString = new StringBuilder();
-        for (byte b : bytes) {
-            String hex = Integer.toHexString(0xFF & b);
-            if (hex.length() == 1) {
-                hexString.append('0');
-            }
-            hexString.append(hex);
+    static String byteArrayToHexString(byte[] bytes) {
+        return byteArrayToHexString(bytes, bytes.length);
+    }
+
+    static String byteArrayToHexString(byte[] bytes, int length) {
+        if (length < 0 || length > bytes.length) {
+            throw new IllegalArgumentException(
+                "Invalid length " + length + " for array of length " + bytes.length);
         }
-        return hexString.toString();
+        if (length == 0) {
+            return "";
+        }
+        byte[] hexBytes = new byte[length * 2];
+        for (int i = 0; i < length; i++) {
+            int value = bytes[i] & 0xFF;
+            hexBytes[i * 2] = HEX_ASCII_BYTES[value >>> 4];
+            hexBytes[i * 2 + 1] = HEX_ASCII_BYTES[value & 0x0F];
+        }
+        return new String(hexBytes, StandardCharsets.US_ASCII);
     }
 }

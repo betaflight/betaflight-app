@@ -23,6 +23,7 @@ import com.getcapacitor.annotation.Permission;
 
 import org.json.JSONException;
 
+import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -53,6 +54,8 @@ public class BetaflightDfuPlugin extends Plugin {
     private static final String TAG = "BetaflightDfu";
     private static final String ACTION_USB_PERMISSION = "com.betaflight.DFU_USB_PERMISSION";
     private static final int DEFAULT_TIMEOUT_MS = 5000;
+    private static final byte[] HEX_ASCII_BYTES =
+        "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
 
     // Known DFU bootloader VID/PID pairs
     private static final int[][] DFU_DEVICE_FILTERS = {
@@ -414,9 +417,7 @@ public class BetaflightDfuPlugin extends Plugin {
             if (result >= 0) {
                 response.put("status", "ok");
                 // Return only the bytes actually received
-                byte[] received = new byte[result];
-                System.arraycopy(buffer, 0, received, 0, result);
-                response.put("data", byteArrayToHexString(received));
+                response.put("data", byteArrayToHexString(buffer, result));
                 response.put("length", result);
             } else {
                 response.put("status", "error");
@@ -974,15 +975,24 @@ public class BetaflightDfuPlugin extends Plugin {
         return data;
     }
 
-    private String byteArrayToHexString(byte[] bytes) {
-        StringBuilder hexString = new StringBuilder();
-        for (byte b : bytes) {
-            String hex = Integer.toHexString(0xFF & b);
-            if (hex.length() == 1) {
-                hexString.append('0');
-            }
-            hexString.append(hex);
+    static String byteArrayToHexString(byte[] bytes) {
+        return byteArrayToHexString(bytes, bytes.length);
+    }
+
+    static String byteArrayToHexString(byte[] bytes, int length) {
+        if (length < 0 || length > bytes.length) {
+            throw new IllegalArgumentException(
+                "Invalid length " + length + " for array of length " + bytes.length);
         }
-        return hexString.toString();
+        if (length == 0) {
+            return "";
+        }
+        byte[] hexBytes = new byte[length * 2];
+        for (int i = 0; i < length; i++) {
+            int value = bytes[i] & 0xFF;
+            hexBytes[i * 2] = HEX_ASCII_BYTES[value >>> 4];
+            hexBytes[i * 2 + 1] = HEX_ASCII_BYTES[value & 0x0F];
+        }
+        return new String(hexBytes, StandardCharsets.US_ASCII);
     }
 }
