@@ -136,9 +136,7 @@ export function useAdjustmentsData(adjustments: AdjustmentSlot[], t: (key: strin
         });
 
     const loadMSPData = async () => {
-        await sendMsp(MSPCodes.MSP_BOXNAMES);
         await sendMsp(MSPCodes.MSP_ADJUSTMENT_RANGES);
-        await sendMsp(MSPCodes.MSP_BOXIDS);
         await sendMsp(MSPCodes.MSP_RC);
     };
 

@@ -2,10 +2,13 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import MSP from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
+import { mspHelper } from "../../../../src/js/msp/MSPHelper";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useFailsafeData } from "../../../../src/composables/failsafe/useFailsafeData";
 
 vi.mock("../../../../src/js/msp", () => ({ default: { promise: vi.fn() } }));
+
+vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { loadModeCatalog: vi.fn() } }));
 
 const LOAD_ORDER = [
     MSPCodes.MSP_RX_CONFIG,
@@ -13,8 +16,6 @@ const LOAD_ORDER = [
     MSPCodes.MSP_GPS_RESCUE,
     MSPCodes.MSP_RXFAIL_CONFIG,
     MSPCodes.MSP_FEATURE_CONFIG,
-    MSPCodes.MSP_BOXNAMES,
-    MSPCodes.MSP_BOXIDS,
     MSPCodes.MSP_RC,
     MSPCodes.MSP_RSSI_CONFIG,
     MSPCodes.MSP_MODE_RANGES,
@@ -34,6 +35,7 @@ describe("useFailsafeData", () => {
         await useFailsafeData().loadFailsafeData();
 
         expect(requested()).toEqual(LOAD_ORDER);
+        expect(mspHelper.loadModeCatalog).toHaveBeenCalledOnce();
     });
 
     it("skips GPS Rescue before API 1.41", async () => {

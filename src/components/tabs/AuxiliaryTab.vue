@@ -22,9 +22,12 @@
                     />
                 </div>
 
-                <p v-if="modesLoaded && !visibleModesWithState.length" role="status" class="text-muted py-4">
-                    {{ $t("auxiliaryNoModesFound") }}
+                <p v-if="loadFailed" role="alert" class="text-error py-4">
+                    {{ $t("auxiliaryLoadFailed") }}
                 </p>
+                <output v-else-if="modesLoaded && !visibleModesWithState.length" class="block text-muted py-4">
+                    {{ $t("auxiliaryNoModesFound") }}
+                </output>
 
                 <div class="flex flex-col gap-2">
                     <div
@@ -162,7 +165,7 @@
         </div>
 
         <div class="content_toolbar toolbar_fixed_bottom">
-            <UButton :label="$t('save')" :disabled="!dirty" :loading="isSaving" @click="saveModes" />
+            <UButton :label="$t('save')" :disabled="!modesLoaded || !dirty" :loading="isSaving" @click="saveModes" />
         </div>
     </BaseTab>
 </template>
@@ -177,7 +180,7 @@ import { useDirtyState } from "../../composables/useDirtyState";
 import { runTabLoad } from "../../composables/useTabLoad";
 import { useAuxiliaryData } from "../../composables/auxiliary/useAuxiliaryData";
 import { useAuxiliarySave } from "../../composables/auxiliary/useAuxiliarySave";
-import { bit_check, bit_set } from "../../js/bit";
+import { bit_set } from "../../js/bit";
 import { get as getConfig, set as setConfig } from "../../js/ConfigStorage";
 import adjustBoxNameIfPeripheralWithModeID from "../../js/peripherals";
 import { i18n } from "../../js/localization";
@@ -251,11 +254,12 @@ export default defineComponent({
 
         // Reactive State
         const modes = reactive<TabMode[]>([]);
-        const modesLoaded = ref(false);
+        const loadFailed = ref(false);
         const hideUnused = ref(false);
         const searchQuery = ref("");
         const auxChannelCount = ref(0);
-        const requiredModeRangeCount = ref(0);
+        const requiredModeRangeCount = ref<number>();
+        const modesLoaded = computed(() => requiredModeRangeCount.value !== undefined);
         const infoMinWidth = ref(0);
         const rcMarkers = reactive<Record<number, number>>({});
         let prevChannelsValues: number[] | null = null;
@@ -357,7 +361,7 @@ export default defineComponent({
             if (!mode.entries.length) {
                 return "";
             }
-            if (bit_check(fcStore.config.mode, mode.index)) {
+            if (fcStore.isModeActive(mode.index)) {
                 return "on";
             }
             if (mode.index === 0) {
@@ -482,7 +486,10 @@ export default defineComponent({
             autoSelectChannel(channels, activeChannels, fcStore.rssiConfig?.channel || 0);
         };
 
-        const { saveModes, isSaving } = useAuxiliarySave(modes, requiredModeRangeCount, { takeSnapshot, markClean });
+        const { saveModes, isSaving } = useAuxiliarySave(modes, requiredModeRangeCount, {
+            takeSnapshot,
+            markClean,
+        });
         registerTabSave(() => saveModes());
         const { loadAuxiliaryData, startPolling } = useAuxiliaryData();
 
@@ -491,13 +498,15 @@ export default defineComponent({
                 async () => {
                     await loadAuxiliaryData();
 
-                    requiredModeRangeCount.value = fcStore.modeRanges.length;
                     auxChannelCount.value = Math.max(0, (fcStore.rc?.active_channels || 0) - 4);
                     buildModesFromFC();
                     updateMarkers();
-                    modesLoaded.value = true;
+                    requiredModeRangeCount.value = fcStore.modeRanges.length;
                 },
-                (error) => console.error("Failed to load auxiliary data", error),
+                (error) => {
+                    loadFailed.value = true;
+                    console.error("Failed to load auxiliary data", error);
+                },
             );
         };
 
@@ -514,6 +523,7 @@ export default defineComponent({
         return {
             modes,
             modesLoaded,
+            loadFailed,
             hideUnused,
             searchQuery,
             visibleModesWithState,

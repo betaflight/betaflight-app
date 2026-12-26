@@ -145,14 +145,30 @@ export function entriesFromModeRanges(
     return decoded;
 }
 
+type ModeRangePayload = { modeRanges: ModeRange[]; modeRangesExtra: ModeRangeExtra[] };
+
+function unlistedModeSlots(modes: Mode[], original?: ModeRangePayload) {
+    const visibleIds = new Set(modes.map(({ id }) => id));
+    return (
+        original?.modeRanges.flatMap((range, index) => {
+            const extra = original.modeRangesExtra[index];
+            const blank =
+                range.id === 0 &&
+                range.auxChannelIndex === 0 &&
+                range.range.start === CHANNEL_MIN &&
+                range.range.end === CHANNEL_MIN &&
+                extra.modeLogic === 0 &&
+                extra.linkedTo === 0;
+            return blank || visibleIds.has(range.id) ? [] : [{ index, range, extra }];
+        }) ?? []
+    );
+}
+
 /**
  * Project the mode model onto the MSP payload, padded to the slot count the FC expects. A link
  * row still on "None" has no target and is dropped; `serializeModes` ignores it to match.
  */
-export function buildModeRangePayload(
-    modes: Mode[],
-    requiredCount = 0,
-): { modeRanges: ModeRange[]; modeRangesExtra: ModeRangeExtra[] } {
+export function buildModeRangePayload(modes: Mode[], requiredCount = 0, original?: ModeRangePayload): ModeRangePayload {
     const modeRanges: ModeRange[] = [];
     const modeRangesExtra: ModeRangeExtra[] = [];
 
@@ -176,9 +192,16 @@ export function buildModeRangePayload(
         });
     });
 
-    while (modeRanges.length < requiredCount) {
+    // The FC can retain assignments for modes it does not currently advertise.
+    const unlisted = unlistedModeSlots(modes, original);
+    while (modeRanges.length < requiredCount - unlisted.length) {
         modeRanges.push({ id: 0, auxChannelIndex: 0, range: { start: CHANNEL_MIN, end: CHANNEL_MIN } });
         modeRangesExtra.push({ id: 0, modeLogic: 0, linkedTo: 0 });
+    }
+
+    for (const { index, range, extra } of unlisted) {
+        modeRanges.splice(index, 0, range);
+        modeRangesExtra.splice(index, 0, extra);
     }
 
     return { modeRanges, modeRangesExtra };

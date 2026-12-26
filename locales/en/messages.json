@@ -2795,6 +2795,12 @@
         "message": "Search modes",
         "description": "Accessible label and placeholder for the Modes tab search field. Matches any part of a mode name from the second character."
     },
+    "auxiliaryChainedLinks": {
+        "message": "A mode link cannot target a mode that is already linked to another mode."
+    },
+    "auxiliaryLoadFailed": {
+        "message": "Could not load flight modes and activation ranges. Reopen the Modes tab to try again."
+    },
     "auxiliaryNoModesFound": {
         "message": "No modes match the current filters."
     },

@@ -103,6 +103,7 @@ const INITIAL_CONFIG: FcState["config"] = {
     cpuTemp: 0,
     activeSensors: 0,
     mode: 0,
+    modeFlagsExtra: [],
     profile: 0,
     uid: [0, 0, 0],
     accelerometerTrims: [0, 0],
@@ -751,6 +752,17 @@ export const useFlightControllerStore = defineStore("flightController", () => {
 
     const failsafeActive = computed(() => isFailsafeActive(state.config.armingDisableFlags));
 
+    function isModeActive(index: number): boolean {
+        if (index < 0) {
+            return false;
+        }
+        if (index < 32) {
+            return bit_check(state.config.mode, index);
+        }
+        const extraIndex = index - 32;
+        return bit_check(state.config.modeFlagsExtra[extraIndex >> 3] ?? 0, extraIndex % 8);
+    }
+
     function resetState() {
         Object.assign(state, createInitialState());
     }
@@ -921,6 +933,7 @@ export const useFlightControllerStore = defineStore("flightController", () => {
         activeFlagNames,
         failsafeActive,
 
+        isModeActive,
         resetState,
         isApiVersionSupported,
         isApiVersionLessThan,

@@ -749,9 +749,9 @@ export function read_serial(info: ReadInfo) {
 // disconnect settles the in-flight request with MspCancelledError. That is an expected
 // lifecycle event for a background poller that outlives any single tab, so it is swallowed
 // silently; genuine failures (timeout, CRC) are still logged and the cycle continues.
-async function requestLiveData(code: number, name: string): Promise<boolean> {
+async function requestLiveData(request: number | (() => Promise<unknown>), name: string): Promise<boolean> {
     try {
-        await MSP.promise(code);
+        await (typeof request === "number" ? MSP.promise(request) : request());
         return true;
     } catch (error) {
         if (isMspCancelled(error)) {
@@ -770,7 +770,10 @@ export async function update_sensor_status() {
     if (!(await requestLiveData(MSPCodes.MSP_BATTERY_STATE, "MSP_BATTERY_STATE"))) {
         return;
     }
-    if (!(await requestLiveData(MSPCodes.MSP_BOXNAMES, "MSP_BOXNAMES"))) {
+    if (
+        fcStore.auxConfigIds.length === 0 &&
+        !(await requestLiveData(() => mspHelper.loadModeCatalog(), "mode catalog"))
+    ) {
         return;
     }
     if (!(await requestLiveData(MSPCodes.MSP_STATUS_EX, "MSP_STATUS_EX"))) {
