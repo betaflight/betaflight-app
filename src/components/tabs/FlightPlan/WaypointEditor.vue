@@ -33,6 +33,8 @@
                     :max="90"
                     required
                     :aria-label="$t('flightPlanLatitudeAria')"
+                    orientation="vertical"
+                    size="xs"
                     class="w-48"
                 />
             </SettingRow>
@@ -47,6 +49,8 @@
                     :max="180"
                     required
                     :aria-label="$t('flightPlanLongitudeAria')"
+                    orientation="vertical"
+                    size="xs"
                     class="w-48"
                 />
             </SettingRow>
@@ -59,6 +63,8 @@
                     :max="maxAltitude"
                     required
                     :aria-label="altitudeAriaLabel"
+                    orientation="vertical"
+                    size="xs"
                     class="w-48"
                 />
             </SettingRow>
@@ -72,13 +78,16 @@
                     required
                     :aria-label="speedAriaLabel"
                     :aria-describedby="speedHintId"
+                    orientation="vertical"
+                    size="xs"
                     class="w-48"
                 />
-                <!-- 0 is stored as "no speed given": said here, as the list and the flight time say it. -->
-                <p :id="speedHintId" class="text-xs text-muted mt-1" data-testid="waypoint-speed-hint">
-                    {{ $t("flightPlanSpeedDefaultHint") }}
-                </p>
             </SettingRow>
+            <!-- 0 is stored as "no speed given": said here, as the list and the flight time say it. Under
+                 the row, because inside it the text stands between the field and its label. -->
+            <p v-if="showSpeed" :id="speedHintId" class="text-xs text-muted -mt-2" data-testid="waypoint-speed-hint">
+                {{ $t("flightPlanSpeedDefaultHint") }}
+            </p>
 
             <SettingRow v-if="showYawRate" :label="$t('flightPlanYawRate')" fullWidth>
                 <UInputNumber
@@ -88,6 +97,8 @@
                     :max="720"
                     required
                     :aria-label="$t('flightPlanYawRateAria')"
+                    orientation="vertical"
+                    size="xs"
                     class="w-48"
                 />
             </SettingRow>
@@ -103,6 +114,8 @@
                     :min="0"
                     :max="maxDuration"
                     :aria-label="durationAriaLabel"
+                    orientation="vertical"
+                    size="xs"
                     class="w-48"
                 />
             </SettingRow>
