@@ -5,7 +5,7 @@
             <slot name="label"></slot>
             <span v-if="label" v-html="label"></span>
         </div>
-        <HelpIcon v-if="help" :text="help" :subject="label" class="text-muted" />
+        <HelpIcon v-if="help" :text="help" class="text-dimmed" />
     </div>
 </template>
 

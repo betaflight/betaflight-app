@@ -3630,14 +3630,6 @@
     "flightPlanStayDurationAria": {
         "message": "Time to Stay min"
     },
-    "helpIconLabel": {
-        "message": "Help",
-        "description": "Accessible name of the question mark icon that shows a help text"
-    },
-    "helpIconLabelFor": {
-        "message": "Help: {{subject}}",
-        "description": "Accessible name of a help icon. {{subject}} is the label or title the help is about"
-    },
     "flightPlanClearTitle": {
         "message": "Clear flight plan"
     },

@@ -12,12 +12,11 @@
             <!-- The MAVLink link is optional and serves both views. -->
             <MavlinkLinkPanel class="mb-4" />
 
-            <SubtabNav v-model="view" :items="viewItems" :panels="PANEL_IDS" />
+            <SubtabNav v-model="view" :items="viewItems" />
 
             <!-- Each view stays mounted once opened, so its map and inputs survive a change of view. -->
             <div
                 v-show="view === 'plan'"
-                :id="PANEL_IDS.plan"
                 role="tabpanel"
                 :aria-label="$t('flightPlanViewPlan')"
                 class="flex flex-col gap-6"
@@ -81,7 +80,6 @@
             <div
                 v-if="flyOpened"
                 v-show="view === 'fly'"
-                :id="PANEL_IDS.fly"
                 role="tabpanel"
                 :aria-label="$t('flightPlanViewFly')"
                 class="flex flex-col gap-4"
@@ -207,9 +205,6 @@ const viewItems = computed(() => [
     { label: t("flightPlanViewPlan"), value: "plan" },
     { label: t("flightPlanViewFly"), value: "fly" },
 ]);
-
-// The views by their ids, for the view switch to link each tab to the view it shows.
-const PANEL_IDS: Record<View, string> = { plan: "flight-plan-view-plan", fly: "flight-plan-view-fly" };
 
 const { settled: settingsSettled } = useMavlinkSettingsRead();
 useMavlinkMissionAutoRead({ settingsSettled, mspBusy: isSaving });

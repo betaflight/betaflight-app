@@ -525,7 +525,7 @@ describe("FlightPlanTab clear flow", () => {
         wrapper.unmount();
     });
 
-    it("shows progress on Load from FC while it runs, with Save and Clear off, and links the Plan view to its tab", async () => {
+    it("shows progress on Load from FC while it runs, with Save and Clear off, and names the Plan view", async () => {
         let answer: ((lines: string[], err?: Error | null) => void) | undefined;
         sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
             answer = cb;
@@ -535,7 +535,7 @@ describe("FlightPlanTab clear flow", () => {
         const spins = (id: string) => byId(id).find(".animate-spin").exists();
         const panel = byId("flight-plan-view-plan");
         expect(panel.attributes("role")).toBe("tabpanel");
-        expect(panel.attributes("id")).toBe("flight-plan-view-plan");
+        expect(panel.attributes("aria-label")).toBe("flightPlanViewPlan");
 
         // The tab asked on opening: load.
         await wrapper
