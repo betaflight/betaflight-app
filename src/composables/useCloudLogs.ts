@@ -133,10 +133,14 @@ export function useCloudLogUpload() {
                 return null;
             }
 
+            uploading.value = true;
             const api = loginManager.getUserApi();
             const before = await Promise.race([cancelled, api.getLogs()]);
-            if (!roomConfirmed && !(await confirmRoom(before))) {
-                return null;
+            if (!roomConfirmed && logEvictedByUpload(before)) {
+                uploading.value = false;
+                if (!(await confirmRoom(before))) {
+                    return null;
+                }
             }
             if (operation.signal.aborted) {
                 return null;

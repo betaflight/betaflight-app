@@ -20,7 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { effectScope, type EffectScope } from "vue";
+import { effectScope, watch, type EffectScope } from "vue";
 
 const guiLog = vi.hoisted(() => vi.fn());
 const getMessage = vi.hoisted(() =>
@@ -772,6 +772,30 @@ describe("cancelling", () => {
         await expect(result).resolves.toBeNull();
         expect(uploader.uploading.value).toBe(false);
         expect(guiLog).not.toHaveBeenCalled();
+    });
+
+    it("shows an unconfirmed upload as uploading during the account check, so it can be cancelled", async () => {
+        userApi.getLogs.mockReturnValueOnce(new Promise(() => {}));
+
+        const result = uploader.upload(logBlob(), "log.bbl");
+        await vi.waitFor(() => expect(userApi.getLogs).toHaveBeenCalledTimes(1));
+        expect(uploader.uploading.value).toBe(true);
+        uploader.cancel();
+
+        await expect(result).resolves.toBeNull();
+        expect(uploader.uploading.value).toBe(false);
+    });
+
+    it("stays uploading from the account check to the upload when there is nothing to ask", async () => {
+        const seen: boolean[] = [];
+        const stop = watch(uploader.uploading, (value) => seen.push(value), { flush: "sync" });
+        userApi.getLogs.mockResolvedValue({ logs: [], used: 0 });
+        userApi.uploadLog.mockResolvedValue(cloudLog("new", "2026-06-01T00:00:00Z"));
+
+        await uploader.upload(logBlob(), "log.bbl");
+        stop();
+
+        expect(seen).toEqual([true, false]);
     });
 
     it("keeps the newest list when an older reload answers last", async () => {
