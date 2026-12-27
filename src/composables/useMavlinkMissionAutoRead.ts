@@ -26,8 +26,8 @@ import { useMavlinkMissionStore } from "../stores/mavlinkMission";
 export interface MissionAutoReadOptions {
     /** The settings read is over for this vehicle (useMavlinkSettingsRead); the first read waits for it. */
     settingsSettled: Readonly<Ref<boolean>>;
-    /** A save or clear over MSP is writing the stored plan: no read starts meanwhile. */
-    planWriteBusy: Readonly<Ref<boolean>>;
+    /** The plan is being loaded, saved or cleared over MSP: no read starts meanwhile. */
+    mspBusy: Readonly<Ref<boolean>>;
 }
 
 /**
@@ -50,7 +50,7 @@ export function useMavlinkMissionAutoRead(options: MissionAutoReadOptions): void
             unsupported: mavlink.missionUnsupported,
             settled: options.settingsSettled.value,
             // Compared again when a transfer, save or clear ends.
-            busy: mission.busy || options.planWriteBusy.value,
+            busy: mission.busy || options.mspBusy.value,
             missionId: mission.vehicleMissionId,
             outdated: mission.stale || mission.readFailed,
         }),

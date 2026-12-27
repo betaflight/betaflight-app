@@ -7,33 +7,43 @@
             title ? 'mt-3' : '',
         ]"
     >
+        <!-- A click anywhere on the pill opens or closes a collapsible box. The button, for the keyboard
+             and assistive technology, is the title alone: the help icon beside it is a control of its
+             own, and one control inside another has no clear name or role. -->
         <div
             v-if="title"
-            data-ui-box-toggle
+            data-ui-box-pill
             :class="[
                 'flex gap-2 items-center w-fit p-1 px-3 rounded-full text-[13px] font-semibold translate-y-[-50%]',
-                // A box shadow: main.less removes every outline.
-                'focus-visible:ring-2 focus-visible:ring-inverted focus-visible:ring-offset-2 focus-visible:ring-offset-(--ui-bg)',
                 // Collapsed, the pill is all the box holds, so it sits in flow to give the box its
                 // size; ml-4 and the translate keep it where the absolute legend sits when open.
                 collapsed ? 'ml-4' : 'absolute top-0 left-4',
                 typeClass.pill,
                 collapsible ? 'cursor-pointer select-none' : '',
             ]"
-            :role="collapsible ? 'button' : undefined"
-            :tabindex="collapsible ? 0 : undefined"
-            :aria-expanded="collapsible ? isOpen : undefined"
             @click="collapsible && toggle()"
-            @keydown.enter.space.prevent="collapsible && toggle()"
         >
-            <UIcon
-                v-if="collapsible"
-                :name="isOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-                class="size-4"
-                aria-hidden="true"
-            />
-            <UIcon v-if="icon" :name="icon" class="size-4" aria-hidden="true" />
-            <span>{{ title }}</span>
+            <span
+                data-ui-box-toggle
+                :class="[
+                    'flex gap-2 items-center rounded-full',
+                    // A box shadow, offset to clear the pill, so that it shows on any pill colour.
+                    'outline-hidden focus-visible:ring-2 focus-visible:ring-inverted focus-visible:ring-offset-4 focus-visible:ring-offset-(--ui-bg)',
+                ]"
+                :role="collapsible ? 'button' : undefined"
+                :tabindex="collapsible ? 0 : undefined"
+                :aria-expanded="collapsible ? isOpen : undefined"
+                @keydown.enter.space.prevent="collapsible && toggle()"
+            >
+                <UIcon
+                    v-if="collapsible"
+                    :name="isOpen ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+                    class="size-4"
+                    aria-hidden="true"
+                />
+                <UIcon v-if="icon" :name="icon" class="size-4" aria-hidden="true" />
+                <span>{{ title }}</span>
+            </span>
             <slot name="title"></slot>
             <HelpIcon v-if="help" :text="help" :subject="title" />
         </div>

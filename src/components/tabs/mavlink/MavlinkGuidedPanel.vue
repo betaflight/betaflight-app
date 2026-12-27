@@ -29,6 +29,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     ref="mapRef"
                     class="map"
                     role="region"
+                    tabindex="0"
                     :aria-label="$t('mavlinkGuidedMapLabel')"
                     data-testid="mavlink-guided-map"
                 ></div>
@@ -40,13 +41,20 @@ If not, see <http://www.gnu.org/licenses/>.
                 <div class="grid grid-cols-2 gap-2">
                     <UButton
                         :disabled="!urgentReady"
+                        :loading="isRunning('mavlinkGuidedPause')"
                         variant="soft"
                         data-testid="mavlink-pause"
-                        @click="run(control.pause)"
+                        @click="run('mavlinkGuidedPause', control.pause)"
                     >
                         {{ $t("mavlinkGuidedPause") }}
                     </UButton>
-                    <UButton :disabled="!urgentReady" color="warning" data-testid="mavlink-land" @click="ask('land')">
+                    <UButton
+                        :disabled="!urgentReady"
+                        :loading="isRunning('mavlinkGuidedLand')"
+                        color="warning"
+                        data-testid="mavlink-land"
+                        @click="ask('land')"
+                    >
                         {{ $t("mavlinkGuidedLand") }}
                     </UButton>
                 </div>
@@ -56,12 +64,9 @@ If not, see <http://www.gnu.org/licenses/>.
                     <output data-testid="mavlink-craft-state">{{ craftText }}</output>
                     <span v-if="craftAgeText" data-testid="mavlink-craft-age">{{ " " + craftAgeText }}</span>
                 </p>
-                <p class="text-sm text-muted">
-                    {{
-                        target
-                            ? $t("mavlinkGuidedTarget", { lat: target.lat.toFixed(7), lon: target.lon.toFixed(7) })
-                            : $t("mavlinkGuidedPickTarget")
-                    }}
+                <!-- With a target, the two fields below show it. -->
+                <p v-if="!target" class="text-sm text-muted" data-testid="mavlink-guided-pick-target">
+                    {{ $t("mavlinkGuidedPickTarget") }}
                 </p>
                 <SettingRow :label="$t('mavlinkGuidedLatitude')">
                     <UInputNumber
@@ -107,7 +112,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <SettingRow :label="$t('mavlinkGuidedSpeed')" :help="$t('mavlinkGuidedSpeedHelp')">
                     <UInputNumber
                         v-model="speed"
-                        :min="0"
+                        :min="0.5"
                         :max="30"
                         :step="0.5"
                         size="xs"
@@ -131,16 +136,23 @@ If not, see <http://www.gnu.org/licenses/>.
                 <div class="grid grid-cols-2 gap-2">
                     <UButton
                         :disabled="!ready || altitude === null || inAir"
+                        :loading="isRunning('mavlinkGuidedTakeoff')"
                         data-testid="mavlink-takeoff"
                         @click="ask('takeoff')"
                     >
                         {{ $t("mavlinkGuidedTakeoff") }}
                     </UButton>
-                    <UButton :disabled="!ready || !target || onGround" data-testid="mavlink-goto" @click="ask('goTo')">
+                    <UButton
+                        :disabled="!ready || !target || onGround"
+                        :loading="isRunning('mavlinkGuidedGoTo')"
+                        data-testid="mavlink-goto"
+                        @click="ask('goTo')"
+                    >
                         {{ $t("mavlinkGuidedGoTo") }}
                     </UButton>
                     <UButton
                         :disabled="!ready || !target || onGround"
+                        :loading="isRunning('mavlinkGuidedOrbit')"
                         data-testid="mavlink-orbit"
                         @click="ask('orbit')"
                     >
@@ -148,6 +160,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                     <UButton
                         :disabled="!ready || !control.missionPaused"
+                        :loading="isRunning('mavlinkGuidedResume')"
                         variant="soft"
                         data-testid="mavlink-resume"
                         @click="ask('resume')"
@@ -156,6 +169,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                     <UButton
                         :disabled="!ready || !mission.vehicleTotal || mavlink.missionUnsupported"
+                        :loading="isRunning('mavlinkGuidedStartMission')"
                         variant="soft"
                         data-testid="mavlink-mission"
                         @click="ask('startMission')"
@@ -164,20 +178,23 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                     <UButton
                         :disabled="!ready"
+                        :loading="isRunning(speedCommand)"
                         variant="soft"
                         data-testid="mavlink-speed"
-                        @click="run(() => control.changeSpeed(speed))"
+                        @click="run(speedCommand, () => control.changeSpeed(speed))"
                     >
-                        {{ speed === null ? $t("mavlinkGuidedResetSpeed") : $t("mavlinkGuidedSetSpeed") }}
+                        {{ $t(speedCommand) }}
                     </UButton>
                 </div>
 
-                <p v-if="!mavlink.vehicle" class="text-sm text-muted" data-testid="mavlink-guided-no-vehicle">
-                    {{ $t("mavlinkGuidedNoVehicle") }}
+                <!-- Why buttons are off: one reason for all of them, or the ones for single buttons. -->
+                <p v-if="blockedNote" class="text-sm text-muted" data-testid="mavlink-guided-no-vehicle">
+                    {{ $t(blockedNote) }}
                 </p>
-                <p v-else-if="flightStateNote" class="text-sm text-muted" data-testid="mavlink-flight-state-note">
-                    {{ $t(flightStateNote) }}
-                </p>
+                <ul v-else class="text-sm text-muted flex flex-col gap-1" data-testid="mavlink-guided-notes">
+                    <li v-if="flightStateNote" data-testid="mavlink-flight-state-note">{{ $t(flightStateNote) }}</li>
+                    <li v-for="note in buttonNotes" :key="note">{{ $t(note) }}</li>
+                </ul>
 
                 <output v-if="outcome" :class="['block text-sm', outcome.ok ? 'text-muted' : 'text-error']">
                     {{ outcome.text }}
@@ -220,7 +237,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                     <!-- Not while the read that was asked for runs: its result belongs in the answer. -->
                     <UButton
-                        color="warning"
+                        :color="shown === 'land' ? 'warning' : 'primary'"
                         :disabled="offerRead && mission.busy"
                         data-testid="mavlink-guided-confirm"
                         @click="confirm"
@@ -255,6 +272,7 @@ import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore, type GuidedTarget } from "@/stores/mavlinkControl";
 import { useMavlinkTelemetryStore } from "@/stores/mavlinkTelemetry";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
+import { COORDINATE_FORMAT } from "@/js/flight_plan_limits";
 import { MAV_LANDED_STATE } from "@/js/protocols/mavlink/definitions";
 import { isPositionalItem } from "@/js/protocols/mavlink/missionItems";
 
@@ -265,7 +283,7 @@ const mavlink = useMavlinkStore();
 const control = useMavlinkControlStore();
 const telemetry = useMavlinkTelemetryStore();
 const mission = useMavlinkMissionStore();
-const { busy, outcome, run } = useMavlinkCommandOutcome();
+const { busy, outcome, run, isRunning } = useMavlinkCommandOutcome();
 
 /** A number field's value. A cleared field emits undefined; it is kept as null, "no value". */
 function numberField(initial: number | null) {
@@ -289,10 +307,10 @@ const targetLon = numberField(null);
 const target = computed(() =>
     targetLat.value === null || targetLon.value === null ? null : { lat: targetLat.value, lon: targetLon.value },
 );
-/** Enough decimals for a position to about a centimetre. */
-const COORDINATE_FORMAT = { maximumFractionDigits: 7, useGrouping: false };
+/** The speed button sets the typed speed, or goes back to the vehicle's default with none typed. */
+const speedCommand = computed(() => (speed.value === null ? "mavlinkGuidedResetSpeed" : "mavlinkGuidedSetSpeed"));
 // A confirmation belongs to the vehicle it was asked about; another vehicle taking over withdraws it.
-const { confirming, ask, cancel, take } = useMavlinkConfirmation<Action>();
+const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<Action>();
 
 const ready = computed(() => mavlink.vehicleAlive && !busy.value);
 /** Pause and Land do not wait for the answer to another command: they are what stops a flight. */
@@ -308,6 +326,30 @@ const flightStateNote = computed(() => {
         return "mavlinkGuidedOnGround";
     }
     return inAir.value ? "mavlinkGuidedInAir" : null;
+});
+/** Why nothing at all can be sent, or null. */
+const blockedNote = computed(() => {
+    if (mavlink.status !== "connected") {
+        return "mavlinkNotConnected";
+    }
+    if (!mavlink.vehicle) {
+        return "mavlinkGuidedNoVehicle";
+    }
+    return mavlink.vehicleAlive ? null : "mavlinkVehicleSilentNote";
+});
+/** Why single buttons are off, where their own state does not show it. */
+const buttonNotes = computed(() => {
+    const notes: string[] = [];
+    if (altitude.value === null && !inAir.value) {
+        notes.push("mavlinkGuidedTakeoffNeedsAltitude");
+    }
+    if (!control.missionPaused) {
+        notes.push("mavlinkGuidedResumeNeedsPause");
+    }
+    if (mavlink.missionUnsupported || !mission.vehicleTotal) {
+        notes.push("mavlinkGuidedStartNeedsMission");
+    }
+    return notes;
 });
 
 /** Whole seconds since the craft's last position with a fix. */
@@ -348,24 +390,34 @@ watch(
     },
 );
 
+// A command is named by its title, which is also the text of its button.
 const ACTIONS: Record<Action, { title: string; body: string; send: () => Promise<unknown> }> = {
     takeoff: {
         title: "mavlinkGuidedTakeoff",
         body: "mavlinkGuidedTakeoffConfirm",
-        send: () => run(() => control.takeoff(altitude.value ?? 0), "mavlinkTakeoffUnsupported"),
+        send: () =>
+            run("mavlinkGuidedTakeoff", () => control.takeoff(altitude.value ?? 0), "mavlinkTakeoffUnsupported"),
     },
-    land: { title: "mavlinkGuidedLand", body: "mavlinkGuidedLandConfirm", send: () => run(control.land) },
+    land: {
+        title: "mavlinkGuidedLand",
+        body: "mavlinkGuidedLandConfirm",
+        send: () => run("mavlinkGuidedLand", control.land),
+    },
     goTo: {
         title: "mavlinkGuidedGoTo",
         body: "mavlinkGuidedGoToTargetConfirm",
-        send: () => run(() => control.goTo(guidedTarget(), speed.value)),
+        send: () => run("mavlinkGuidedGoTo", () => control.goTo(guidedTarget(), speed.value)),
     },
     orbit: {
         title: "mavlinkGuidedOrbit",
         body: "mavlinkGuidedOrbitTargetConfirm",
-        send: () => run(() => control.orbit(guidedTarget(), radius.value, speed.value)),
+        send: () => run("mavlinkGuidedOrbit", () => control.orbit(guidedTarget(), radius.value, speed.value)),
     },
-    resume: { title: "mavlinkGuidedResume", body: "mavlinkGuidedResumeConfirm", send: () => run(control.resume) },
+    resume: {
+        title: "mavlinkGuidedResume",
+        body: "mavlinkGuidedResumeConfirm",
+        send: () => run("mavlinkGuidedResume", control.resume),
+    },
     startMission: {
         title: "mavlinkGuidedStartMission",
         body: "mavlinkGuidedStartMissionConfirm",
@@ -377,16 +429,17 @@ const ACTIONS: Record<Action, { title: string; body: string; send: () => Promise
                 return Promise.resolve();
             }
             // The whole mission: MISSION_START's last item is the last one run.
-            return run(() => control.startMission(total - 1));
+            return run("mavlinkGuidedStartMission", () => control.startMission(total - 1));
         },
     },
 };
 
-const confirmTitle = computed(() => (confirming.value ? t(ACTIONS[confirming.value].title) : ""));
+// From the action last asked about, so the dialog keeps its text while it closes.
+const confirmTitle = computed(() => (shown.value ? t(ACTIONS[shown.value].title) : ""));
 const confirmBody = computed(() =>
-    confirming.value
+    shown.value
         ? // Only Take off names the altitude here; Go to and Orbit list it with the target.
-          t(ACTIONS[confirming.value].body, { altitude: altitude.value })
+          t(ACTIONS[shown.value].body, { altitude: altitude.value })
         : "",
 );
 
@@ -457,7 +510,7 @@ function startMissionDetails(): ConfirmDetail[] {
 }
 
 const confirmDetails = computed<ConfirmDetail[]>(() => {
-    switch (confirming.value) {
+    switch (shown.value) {
         case "goTo":
         case "orbit":
             return targetDetails();
@@ -469,7 +522,7 @@ const confirmDetails = computed<ConfirmDetail[]>(() => {
 });
 /** Start mission offers to read the mission first when what is shown may not be what the vehicle has. */
 const offerRead = computed(
-    () => confirming.value === "startMission" && missionDoubtful.value && !mavlink.missionUnsupported,
+    () => shown.value === "startMission" && missionDoubtful.value && !mavlink.missionUnsupported,
 );
 
 function guidedTarget(): GuidedTarget {
@@ -625,6 +678,15 @@ watch(() => [mission.items, mission.currentSeq], updateMission);
 
 <style lang="less">
 .mavlink-guided {
+    /* The map's own outline is hidden under its tiles: the ring is drawn around its container. */
+    .map-container:focus-within:has(.map:focus-visible) {
+        box-shadow: 0 0 0 2px var(--ui-border-inverted);
+    }
+
+    .map:focus-visible {
+        outline: none;
+    }
+
     .map-container {
         min-height: 22.5rem;
         border-radius: 0.25rem;

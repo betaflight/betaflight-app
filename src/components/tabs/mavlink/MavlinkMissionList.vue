@@ -132,7 +132,8 @@ function itemValue(item: MissionItem): string {
         case MAV_CMD.NAV_SET_YAW_SPEED:
             return t("mavlinkMissionSpeedValue", { speed: item.param2.toFixed(1) });
         case MAV_CMD.NAV_DELAY:
-            return t("mavlinkMissionSeconds", { seconds: item.param1.toFixed(0) });
+            // Stored in tenths of a second.
+            return t("mavlinkMissionSeconds", { seconds: item.param1.toFixed(1) });
         // No position and no altitude.
         case MAV_CMD.NAV_RETURN_TO_LAUNCH:
             return "";

@@ -233,6 +233,15 @@ describe("useMavlinkPlanReadStore", () => {
         ]);
     });
 
+    it("loads nothing, and says nothing, when an empty mission is read into an empty editor", async () => {
+        vehicle.mission = [];
+        await planRead.readIntoEditor();
+        expect(mission.items).toEqual([]);
+        expect(replacePlan).not.toHaveBeenCalled();
+        expect(planRead.loaded).toBeNull();
+        expect(planRead.question).toBeNull();
+    });
+
     it("changes nothing when the read fails", async () => {
         vi.useFakeTimers();
         vehicle.ignore.MISSION_REQUEST_LIST = 100;

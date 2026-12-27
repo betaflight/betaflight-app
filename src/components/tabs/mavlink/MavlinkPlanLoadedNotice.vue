@@ -20,7 +20,7 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <!-- Above the plan it is about: a first mission loads by itself, and what it left out must be in view. -->
-    <UiBox v-if="planRead.loaded" role="status" data-testid="mavlink-plan-loaded" highlight>
+    <UiBox v-if="planRead.loaded" ref="boxRef" role="status" data-testid="mavlink-plan-loaded" highlight>
         <p class="text-sm">{{ $t("mavlinkPlanLoaded", { count: planRead.loaded.waypoints.length }) }}</p>
         <ul v-if="unreadable.length" class="text-sm list-disc ps-5" data-testid="mavlink-plan-unreadable">
             <li v-for="line in unreadable" :key="line">{{ line }}</li>
@@ -35,7 +35,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { useUnreadableLines } from "@/composables/useUnreadableLines";
 import { useMavlinkPlanReadStore } from "@/stores/mavlinkPlanRead";
@@ -43,4 +43,19 @@ import { useMavlinkPlanReadStore } from "@/stores/mavlinkPlanRead";
 const planRead = useMavlinkPlanReadStore();
 const unreadableLines = useUnreadableLines();
 const unreadable = computed(() => unreadableLines(planRead.loaded?.unreadable));
+
+// A read is asked for in the Mission box, further down the page: the notice is brought into view.
+const boxRef = ref<ComponentPublicInstance | null>(null);
+watch(
+    () => planRead.loaded,
+    async (loaded) => {
+        if (loaded) {
+            await nextTick();
+            const element: unknown = boxRef.value?.$el;
+            if (element instanceof HTMLElement) {
+                element.scrollIntoView?.({ block: "nearest" });
+            }
+        }
+    },
+);
 </script>

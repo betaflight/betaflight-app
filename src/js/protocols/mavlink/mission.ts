@@ -142,33 +142,44 @@ export class MavlinkMissionClient {
                 new Promise<MissionUpload>((resolve) => {
                     let attempt = 0;
                     let requested = false;
+                    /** How often the last item went out; 0 until it is asked for. */
+                    let lastItemSends = 0;
                     const sendCount = () => {
                         attempt++;
                         void this.send("MISSION_COUNT", { count: items.length, mission_type: MISSION, opaque_id: 0 });
                         exchange.after(onTimeout);
                     };
+                    const sendItem = (seq: number) => {
+                        void this.send("MISSION_ITEM_INT", {
+                            ...items[seq],
+                            seq,
+                            current: 0,
+                            autocontinue: 1,
+                            mission_type: MISSION,
+                        });
+                        exchange.after(onTimeout);
+                    };
                     const onTimeout = () => {
-                        // Before the first request the count may have been lost; after it, the vehicle
-                        // re-requests on its own, and silence means it has gone.
+                        // Before the first request the count may have been lost. After the last item,
+                        // silence can mean that the acknowledgement was lost: the vehicle has stored the
+                        // mission and waits for nothing, and repeats its answer when the last item comes
+                        // again. Anywhere else the vehicle asks again on its own, and silence means it has gone.
                         if (!requested && attempt < this.attempts) {
                             sendCount();
+                        } else if (lastItemSends > 0 && lastItemSends < this.attempts) {
+                            lastItemSends++;
+                            sendItem(items.length - 1);
                         } else {
                             exchange.finish({ result: null, missionId: 0 });
                         }
                     };
                     const exchange = this.exchange<MissionUpload>(resolve, { result: null, missionId: 0 }, (frame) => {
                         if (frame.name === "MISSION_REQUEST_INT" && frame.fields.mission_type === MISSION) {
-                            const item = items[frame.fields.seq];
-                            if (item) {
+                            const seq = frame.fields.seq;
+                            if (items[seq]) {
                                 requested = true;
-                                void this.send("MISSION_ITEM_INT", {
-                                    ...item,
-                                    seq: frame.fields.seq,
-                                    current: 0,
-                                    autocontinue: 1,
-                                    mission_type: MISSION,
-                                });
-                                exchange.after(onTimeout);
+                                lastItemSends = seq === items.length - 1 ? 1 : 0;
+                                sendItem(seq);
                             }
                         } else if (frame.name === "MISSION_ACK" && frame.fields.mission_type === MISSION) {
                             exchange.finish({ result: frame.fields.type, missionId: frame.fields.opaque_id });

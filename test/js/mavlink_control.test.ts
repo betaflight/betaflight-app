@@ -172,21 +172,59 @@ describe("MavlinkCommandClient", () => {
         expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0]);
         await vi.advanceTimersByTimeAsync(5000);
         expect((await pause).result).toBe(MAV_RESULT.ACCEPTED);
-        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0]);
+        // Sent once more when no answer to the continue could come any more: see the next test.
+        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0]);
     });
 
-    it("takes the last answer for an urgent command that replaced the same command", async () => {
-        // The continue was received after all, and its late ACCEPTED arrives first; the pause is refused.
-        // The vehicle answers in the order it received them, so the pause's answer is the last one.
-        vehicle.ignore.COMMAND_LONG = 2;
+    it("doesn't take the answer to the command it replaced for an urgent command's own", async () => {
+        // The continue was received after all and its late ACCEPTED arrives; the pause itself was lost.
+        // An acknowledgement names only DO_PAUSE_CONTINUE, so that answer says nothing about the pause.
+        vehicle.ignore.COMMAND_LONG = 1;
         const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
-        await vi.advanceTimersByTimeAsync(200);
+        await vi.advanceTimersByTimeAsync(300);
+        vehicle.ignore.COMMAND_LONG = 1;
         const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
         await resume;
+        let result: unknown = "pending";
+        void pause.then((answer) => (result = answer));
+        await vi.advanceTimersByTimeAsync(50);
         vehicle.ack(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
-        vehicle.ack(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.DENIED);
+        await vi.advanceTimersByTimeAsync(100);
+        expect(result).toBe("pending");
+
+        // Once no answer to the continue can come any more, the pause is sent again and answered.
+        vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.DENIED);
         await vi.advanceTimersByTimeAsync(1000);
         expect((await pause).result).toBe(MAV_RESULT.DENIED);
+        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0]);
+    });
+
+    it("keeps its usual number of sends for an urgent command after that extra one", async () => {
+        vehicle.ignore.COMMAND_LONG = 10;
+        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
+        await vi.advanceTimersByTimeAsync(300);
+        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
+        await resume;
+        await vi.advanceTimersByTimeAsync(10000);
+        expect(await pause).toEqual({ result: null, resultParam2: 0 });
+        // One continue; the pause at once, again when the continue's answer is no longer due, then twice more.
+        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0, 0, 0]);
+    });
+
+    it("holds another command back while an urgent one still waits for its answer", async () => {
+        // Sent in between, the mode would be undone when the unanswered return to launch is sent again.
+        vehicle.ignore.COMMAND_LONG = 1;
+        vehicle.commandResults.set(MAV_CMD.NAV_RETURN_TO_LAUNCH, MAV_RESULT.ACCEPTED);
+        vehicle.commandResults.set(MAV_CMD.DO_SET_MODE, MAV_RESULT.ACCEPTED);
+        const home = client.send(MAV_CMD.NAV_RETURN_TO_LAUNCH, [], { urgent: true });
+        await vi.advanceTimersByTimeAsync(100);
+        const mode = client.send(MAV_CMD.DO_SET_MODE, [1, 3]);
+        await vi.advanceTimersByTimeAsync(500);
+        expect(commandIds()).toEqual([MAV_CMD.NAV_RETURN_TO_LAUNCH]);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect((await home).result).toBe(MAV_RESULT.ACCEPTED);
+        expect((await mode).result).toBe(MAV_RESULT.ACCEPTED);
+        expect(commandIds()).toEqual([MAV_CMD.NAV_RETURN_TO_LAUNCH, MAV_CMD.NAV_RETURN_TO_LAUNCH, MAV_CMD.DO_SET_MODE]);
     });
 
     it("ends a queued command too when an urgent one is sent", async () => {

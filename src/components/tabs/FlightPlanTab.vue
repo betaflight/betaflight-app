@@ -1,9 +1,9 @@
 <template>
     <BaseTab tab-name="flight_plan">
-        <div ref="contentRef" class="content_wrapper flight-plan-content">
+        <div class="content_wrapper flight-plan-content">
             <!-- Title and Documentation -->
             <div class="cf_column">
-                <div class="tab_title" v-html="$t('tabFlightPlan')"></div>
+                <div class="tab_title" role="heading" aria-level="1" v-html="$t('tabFlightPlan')"></div>
                 <WikiButton docUrl="flight_plan" />
             </div>
 
@@ -12,20 +12,23 @@
             <!-- The MAVLink link is optional and serves both views. -->
             <MavlinkLinkPanel class="mb-4" />
 
-            <SubtabNav v-model="view" :items="viewItems" />
+            <SubtabNav v-model="view" :items="viewItems" :panels="PANEL_IDS" />
 
             <!-- Each view stays mounted once opened, so its map and inputs survive a change of view. -->
             <div
                 v-show="view === 'plan'"
                 :id="PANEL_IDS.plan"
                 role="tabpanel"
-                :aria-labelledby="tabIds.plan"
-                :aria-label="tabIds.plan ? undefined : $t('flightPlanViewPlan')"
+                :aria-label="$t('flightPlanViewPlan')"
                 class="flex flex-col gap-6"
                 data-testid="flight-plan-view-plan"
             >
+                <!-- Why Load from FC and Save to FC are off. -->
                 <p v-if="isConnected && !fcHasFlightPlan" class="text-sm text-muted" data-testid="flight-plan-no-msp">
                     {{ $t("flightPlanFCUnsupported") }}
+                </p>
+                <p v-else-if="!isConnected" class="text-sm text-muted" data-testid="flight-plan-not-connected">
+                    {{ $t("flightPlanFCNotConnected") }}
                 </p>
 
                 <MavlinkPlanLoadedNotice />
@@ -39,7 +42,39 @@
                 <!-- Full-width Elevation Profile -->
                 <ElevationProfile />
 
-                <MavlinkMissionPanel :plan-write-busy="isSaving" />
+                <MavlinkMissionPanel :msp-busy="isSaving" />
+
+                <!-- Bottom toolbar: the MSP transfer, which belongs to the plan. With no flight controller
+                     the plan is only in this app, and Clear plan has nothing to clear when it is empty. -->
+                <div class="content_toolbar toolbar_fixed_bottom">
+                    <UButton
+                        variant="soft"
+                        color="error"
+                        :disabled="isSaving || (waypoints.length === 0 && !canUseFC)"
+                        :loading="isClearing"
+                        data-testid="flight-plan-clear"
+                        @click="showClearDialog = true"
+                    >
+                        {{ $t("flightPlanClearPlan") }}
+                    </UButton>
+                    <UButton
+                        variant="soft"
+                        :disabled="!canUseFC || isSaving"
+                        :loading="isLoading"
+                        data-testid="flight-plan-load"
+                        @click="handleLoad"
+                    >
+                        {{ $t("flightPlanLoadFromFC") }}
+                    </UButton>
+                    <UButton
+                        :disabled="!canUseFC || isSaving"
+                        :loading="isWriting"
+                        data-testid="flight-plan-save"
+                        @click="handleSave"
+                    >
+                        {{ $t("flightPlanSaveToFC") }}
+                    </UButton>
+                </div>
             </div>
 
             <!-- Mounted on first use: the Fly map and its location lookup don't start before that. -->
@@ -48,8 +83,7 @@
                 v-show="view === 'fly'"
                 :id="PANEL_IDS.fly"
                 role="tabpanel"
-                :aria-labelledby="tabIds.fly"
-                :aria-label="tabIds.fly ? undefined : $t('flightPlanViewFly')"
+                :aria-label="$t('flightPlanViewFly')"
                 class="flex flex-col gap-4"
                 data-testid="flight-plan-view-fly"
             >
@@ -89,61 +123,43 @@
             </template>
         </Dialog>
 
-        <!-- Load-from-FC Confirmation Dialog -->
+        <!-- Load-from-FC Confirmation Dialog. On opening the tab it is a choice between two plans, which
+             has to be made. After Load from FC it asks, as Read mission (MAVLink) does, whether to replace
+             the plan. -->
         <Dialog
             v-model="showLoadPromptDialog"
-            :title="$t(loadAsked ? 'flightPlanLoadReplaceTitle' : 'flightPlanLoadPromptTitle')"
-            :closeable="false"
+            :title="$t(loadAsked ? 'mavlinkPlanReplaceTitle' : 'flightPlanLoadPromptTitle')"
+            :closeable="loadAsked"
         >
-            <p v-html="$t('flightPlanLoadPromptBody')"></p>
+            <p v-if="loadAsked">{{ $t("flightPlanLoadReplaceBody", { current: askedCount }) }}</p>
+            <p v-else>{{ $t("flightPlanLoadPromptBody") }}</p>
 
             <template #footer>
                 <div class="flex gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="declineLoadFromFC">
-                        {{ $t("flightPlanKeepLocal") }}
+                    <UButton
+                        variant="soft"
+                        color="neutral"
+                        data-testid="flight-plan-load-keep"
+                        @click="declineLoadFromFC"
+                    >
+                        {{ $t(loadAsked ? "mavlinkPlanKeep" : "flightPlanKeepLocal") }}
                     </UButton>
-                    <UButton @click="confirmLoadFromFC">
-                        {{ $t("flightPlanLoadFromFC") }}
+                    <UButton
+                        :color="loadAsked ? 'warning' : 'primary'"
+                        data-testid="flight-plan-load-confirm"
+                        @click="confirmLoadFromFC"
+                    >
+                        {{ $t(loadAsked ? "mavlinkPlanReplace" : "flightPlanLoadFromFC") }}
                     </UButton>
                 </div>
             </template>
         </Dialog>
-
-        <!-- Bottom toolbar: the MSP transfer, which belongs to the plan -->
-        <div v-if="view === 'plan'" class="content_toolbar toolbar_fixed_bottom">
-            <UButton
-                variant="soft"
-                color="error"
-                :disabled="isSaving || waypoints.length === 0"
-                data-testid="flight-plan-clear"
-                @click="showClearDialog = true"
-            >
-                {{ $t("flightPlanClearPlan") }}
-            </UButton>
-            <UButton
-                variant="soft"
-                :disabled="!canUseFC || isSaving"
-                :loading="isLoading"
-                data-testid="flight-plan-load"
-                @click="handleLoad"
-            >
-                {{ $t("flightPlanLoadFromFC") }}
-            </UButton>
-            <UButton
-                :disabled="!canUseFC || isSaving"
-                :loading="isWriting"
-                data-testid="flight-plan-save"
-                @click="handleSave"
-            >
-                {{ $t("flightPlanSaveToFC") }}
-            </UButton>
-        </div>
     </BaseTab>
 </template>
 
 <script setup lang="ts">
 import { useSaving } from "@/composables/useSaving";
-import { ref, computed, nextTick, onMounted, watch } from "vue";
+import { ref, computed, onMounted, watch, type Ref } from "vue";
 import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
@@ -172,9 +188,10 @@ import { useDialogStore } from "@/stores/dialog";
 import { useBuildOptions } from "@/composables/useBuildOptions";
 
 // isSaving holds for every exchange with the flight controller over MSP, a load included: one runs at
-// a time. isWriting is the save or clear, for the Save button's progress; isLoading is the Load button's.
+// a time. isWriting, isClearing and isLoading are the progress of the Save, Clear and Load buttons.
 const { isSaving, runSave } = useSaving();
 const isWriting = ref(false);
+const isClearing = ref(false);
 const { t } = useTranslation();
 
 type View = "plan" | "fly";
@@ -185,62 +202,47 @@ watch(view, (next) => {
     if (next === "fly") {
         flyOpened.value = true;
     }
-    // After the switch has drawn its tabs again, and the Fly view exists.
-    void nextTick(linkPanels);
 });
 const viewItems = computed(() => [
     { label: t("flightPlanViewPlan"), value: "plan" },
     { label: t("flightPlanViewFly"), value: "fly" },
 ]);
 
-// The view switch renders its tabs without panels, so nothing links a tab to its view. Each view is
-// named by its tab here, and each tab is told which view it controls once that view exists.
+// The views by their ids, for the view switch to link each tab to the view it shows.
 const PANEL_IDS: Record<View, string> = { plan: "flight-plan-view-plan", fly: "flight-plan-view-fly" };
-const contentRef = ref<HTMLElement | null>(null);
-const tabIds = ref<Partial<Record<View, string>>>({});
-function linkPanels(): void {
-    const tabs = [...(contentRef.value?.querySelectorAll<HTMLElement>('.subtab-nav [role="tab"]') ?? [])];
-    const ids: Partial<Record<View, string>> = {};
-    viewItems.value.forEach((item, index) => {
-        const tab = tabs[index];
-        const viewName = item.value as View;
-        if (tab?.id) {
-            ids[viewName] = tab.id;
-            if (viewName === "plan" || flyOpened.value) {
-                tab.setAttribute("aria-controls", PANEL_IDS[viewName]);
-            }
-        }
-    });
-    tabIds.value = ids;
-}
 
 const { settled: settingsSettled } = useMavlinkSettingsRead();
-useMavlinkMissionAutoRead({ settingsSettled, planWriteBusy: isSaving });
+useMavlinkMissionAutoRead({ settingsSettled, mspBusy: isSaving });
 const mavlinkMission = useMavlinkMissionStore();
 
 /**
  * Runs a save or clear over MSP. Afterwards the mission read over MAVLink may no longer be the stored plan,
  * also when the attempt failed part-way.
  */
-function writeToFC(write: () => Promise<void>): Promise<boolean> {
+function writeToFC(write: () => Promise<void>, progress: Ref<boolean> = isWriting): Promise<boolean> {
     // Marked before the save is over for the automatic read, which waits for it: a read that starts after
     // the write answers for the plan as written, and clears the mark.
-    isWriting.value = true;
+    progress.value = true;
     return runSave(async () => {
         try {
             await write();
         } finally {
             mavlinkMission.markPossiblyOutdated();
         }
-    }).finally(() => (isWriting.value = false));
+    }).finally(() => (progress.value = false));
 }
 
 const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();
 const connectionStore = useConnectionStore();
 const { hasBuildOption } = useBuildOptions();
 const showClearDialog = ref(false);
-/** The load prompt was opened by Load from FC, not by the tab finding a plan on both sides. */
+/**
+ * The load prompt was opened by Load from FC, not by the tab finding a plan on both sides. It is kept
+ * after the answer: the dialog words itself by it while it closes.
+ */
 const loadAsked = ref(false);
+/** The waypoints the plan had when Load from FC asked. */
+const askedCount = ref(0);
 const dialogStore = useDialogStore();
 // The load prompt waits while a global dialog (the problems report after a connect) is open.
 const loadPromptPending = ref(false);
@@ -276,7 +278,6 @@ const load = () => {
 };
 
 onMounted(async () => {
-    linkPanels();
     loadPlan();
     localPlanLoaded.value = true;
 
@@ -303,6 +304,7 @@ const handleLoad = async () => {
     // A load replaces the plan in the editor: with waypoints there, it asks first.
     if (waypoints.value.length > 0) {
         loadAsked.value = true;
+        askedCount.value = waypoints.value.length;
         showLoadPromptDialog.value = true;
         return;
     }
@@ -313,7 +315,7 @@ const confirmClear = async () => {
     showClearDialog.value = false;
     if (canUseFC.value) {
         const confirmedUids = new Set(waypoints.value.map((wp) => wp.uid));
-        if (!(await writeToFC(clearOnFC))) {
+        if (!(await writeToFC(clearOnFC, isClearing))) {
             return;
         }
         clearPlan(confirmedUids);
@@ -324,13 +326,11 @@ const confirmClear = async () => {
 
 const confirmLoadFromFC = async () => {
     showLoadPromptDialog.value = false;
-    loadAsked.value = false;
     await load();
 };
 
 const declineLoadFromFC = () => {
     showLoadPromptDialog.value = false;
-    loadAsked.value = false;
 };
 </script>
 

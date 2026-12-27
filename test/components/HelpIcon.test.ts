@@ -26,7 +26,14 @@ import { mount } from "@vue/test-utils";
 vi.mock("@nuxt/ui/composables", () => ({ useLocale: () => ({ dir: { value: "ltr" } }) }));
 vi.mock("@/js/localization", () => ({
     i18n: {
-        getMessage: (key: string, params?: { subject?: string }) => (params ? `${key}:${params.subject}` : key),
+        // As i18next: a value is escaped for HTML unless the caller says it is not going into markup.
+        getMessage: (key: string, params?: { subject?: string; interpolation?: { escapeValue?: boolean } }) => {
+            if (!params) {
+                return key;
+            }
+            const subject = params.subject ?? "";
+            return `${key}:${params.interpolation?.escapeValue === false ? subject : subject.replaceAll("&", "&amp;")}`;
+        },
     },
 }));
 
@@ -59,9 +66,20 @@ describe("HelpIcon", () => {
         expect(icon.attributes("aria-label")).toBe("helpIconLabelFor:Altitude ft AMSL");
     });
 
+    it("is named in plain text: a character reference in the label is read as its character", () => {
+        // An attribute holds text, not markup: "&amp;" there would be read out as written.
+        const icon = helpIcon("GPS &amp; Compass").find('[data-testid="help-icon"]');
+        expect(icon.attributes("aria-label")).toBe("helpIconLabelFor:GPS & Compass");
+        expect(helpIcon("Yaw <b>P</b> &lt; 50").find('[data-testid="help-icon"]').attributes("aria-label")).toBe(
+            "helpIconLabelFor:Yaw P < 50",
+        );
+    });
+
     it("shows where the keyboard focus is", () => {
-        // main.less removes every outline, so the ring has to be a box shadow.
-        expect(helpIcon().find('[data-testid="help-icon"]').classes()).toContain("focus-visible:ring-2");
+        // A ring in place of the outline, so that it follows the round shape.
+        const classes = helpIcon().find('[data-testid="help-icon"]').classes();
+        expect(classes).toContain("focus-visible:ring-2");
+        expect(classes).toContain("outline-hidden");
     });
 
     it("shows its text on a tap, and keeps the tap from what it sits in", async () => {

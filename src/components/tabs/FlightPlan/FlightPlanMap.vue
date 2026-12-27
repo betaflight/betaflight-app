@@ -1,7 +1,8 @@
 <template>
     <UiBox :title="$t('flightPlanMap')" type="neutral" collapsible class="flight-plan-map">
         <div ref="mapContainerRef" class="map-container">
-            <div ref="mapRef" class="map" role="region" :aria-label="$t('flightPlanMap')"></div>
+            <!-- Focusable: with the focus on it, the arrow keys move the map and + and - zoom it. -->
+            <div ref="mapRef" class="map" role="region" tabindex="0" :aria-label="$t('flightPlanMap')"></div>
             <div v-if="isLoading" class="map-loading" role="status">
                 <div class="loading-message">
                     {{ $t("flightPlanLoading") }}
@@ -9,7 +10,8 @@
             </div>
         </div>
         <div class="map-instructions">
-            <p v-html="$t('flightPlanMapInstructions')"></p>
+            <p>{{ $t("flightPlanMapInstructions") }}</p>
+            <p>{{ $t("flightPlanMapKeyboard") }}</p>
         </div>
     </UiBox>
 </template>
@@ -241,9 +243,14 @@ const fitToWaypoints = () => {
     mapInstance.value.mapView.fit(extent, {
         padding: [50, 50, 50, 50],
         maxZoom: 15,
-        duration: 500,
+        duration: moveDuration(),
     });
 };
+
+/** How long the map takes to move to a place: at once for a user who asked for reduced motion. */
+function moveDuration(): number {
+    return globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? 0 : 500;
+}
 
 // Update path lines during drag in real-time
 const updatePathDuringDrag = (draggingUid: string, newCoordinates: Coordinate) => {
@@ -419,7 +426,7 @@ watch(
             // Smoothly animate to the selected waypoint
             mapInstance.value.mapView.animate({
                 center: coord,
-                duration: 500,
+                duration: moveDuration(),
             });
 
             console.log("Map centered on selected waypoint:", selectedWaypoint.order + 1);
@@ -437,6 +444,16 @@ watch(
     & > div:last-child {
         flex: 1;
         min-height: 0;
+    }
+
+    /* The map's own outline is hidden under its tiles: the ring is drawn around its container. */
+    .map-container:focus-within:has(.map:focus-visible) {
+        box-shadow: 0 0 0 2px var(--ui-border-inverted);
+    }
+
+    .map .ol-viewport,
+    .map:focus-visible {
+        outline: none;
     }
 
     .map-container {

@@ -24,6 +24,7 @@ import { computed, ref, watch } from "vue";
 import type { MavlinkFrame } from "../js/protocols/mavlink/codec";
 import {
     MavlinkCommandClient,
+    UNANSWERED,
     type CommandClientOptions,
     type CommandResult,
     type CommandSendOptions,
@@ -234,7 +235,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         params: Parameters<MavlinkCommandClient["send"]>[1] = [],
         options: CommandSendOptions = {},
     ): Promise<CommandResult> {
-        return client ? client.send(id, params, options) : Promise.resolve({ result: null, resultParam2: 0 });
+        return client ? client.send(id, params, options) : Promise.resolve(UNANSWERED);
     }
 
     /** Switches to a mode from the vehicle's list. */
@@ -269,7 +270,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
                   { frame: GUIDED_FRAME, lat: target.lat, lon: target.lon, alt: target.alt },
                   options,
               )
-            : Promise.resolve({ result: null, resultParam2: 0 });
+            : Promise.resolve(UNANSWERED);
     }
 
     /** Takes off and holds at an altitude above home. Betaflight needs remote arming built in for this. */

@@ -627,6 +627,16 @@ describe("planToMissionItems losses", () => {
         expect(items.map((it) => it.command)).toEqual(Array(3).fill(MAV_CMD.NAV_WAYPOINT));
     });
 
+    it("lists no climb rate or yaw behaviour for a waypoint that flies no leg, where neither applies", () => {
+        const stray = { vertRate: 150, yawBehaviour: "HOLD" };
+        const { losses } = planToMissionItems([
+            wp({ speed: 0 }),
+            wp({ type: "alt_change", ...stray }),
+            wp({ type: "delay", duration: 1, ...stray }),
+        ]);
+        expect(losses).toEqual([]);
+    });
+
     it("lists nothing for the firmware's defaults", () => {
         const { losses } = planToMissionItems([
             wp({}),
@@ -774,6 +784,14 @@ describe("compareMissions", () => {
         ]);
     });
 
+    it("numbers an item the vehicle has that wasn't sent by its place in the mission, speed items included", () => {
+        const sent = planToMissionItems([wp({ speed: 10 }), wp({ latitude: -33.86, speed: 20 })]).items;
+        // Two speed items and two waypoints were sent: the extra one is the mission's fifth item.
+        expect(sent).toHaveLength(4);
+        const kept = [...sent, ...navItems([wp({ type: "land" })])];
+        expect(compareMissions(sent, kept)).toEqual([{ waypoint: 4, kind: "extra" }]);
+    });
+
     it("reports items the vehicle has that weren't sent", () => {
         const plan = navItems([wp({})]);
         const extra = [...plan, ...navItems([wp({ type: "land" })])];
@@ -831,6 +849,28 @@ describe("MavlinkMissionClient", () => {
         const pending = client.upload(plan);
         await vi.advanceTimersByTimeAsync(1500);
         expect((await pending).result).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
+    });
+
+    it("sends the last item again when the acknowledgement that ends an upload is lost", async () => {
+        vehicle.loseUploadAcks = 1;
+        const pending = client.upload(plan);
+        await vi.advanceTimersByTimeAsync(1500);
+        const upload = await pending;
+        // The vehicle had stored the mission and was waiting for nothing: only the repeat gets its answer.
+        expect(upload.result).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
+        expect(upload.missionId).toBe(vehicle.missionId());
+        const lastItems = vehicle.received.filter(
+            (frame) => frame.name === "MISSION_ITEM_INT" && frame.fields.seq === plan.length - 1,
+        );
+        expect(lastItems).toHaveLength(2);
+        expect(vehicle.received.filter((frame) => frame.name === "MISSION_COUNT")).toHaveLength(1);
+    });
+
+    it("gives up on an upload whose last item is never acknowledged", async () => {
+        vehicle.loseUploadAcks = 99;
+        const pending = client.upload(plan);
+        await vi.advanceTimersByTimeAsync(60000);
+        expect((await pending).result).toBeNull();
     });
 
     it("reports the vehicle's refusal while it flies the mission", async () => {
@@ -1144,6 +1184,23 @@ describe("useMavlinkMissionStore", () => {
         expect(mission.lastClear).toEqual({ result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED });
         await mission.uploadPlan(plan);
         expect(mission.lastClear).toBeNull();
+    });
+
+    it("withdraws the answers to an earlier clear and upload when the next read or upload starts", async () => {
+        await mission.uploadPlan(plan);
+        await mission.clear();
+        expect(mission.lastClear).not.toBeNull();
+        // The read is of the mission as it is now: "cleared" no longer says anything about it.
+        const reading = mission.download();
+        expect(mission.lastClear).toBeNull();
+        await reading;
+
+        await mission.uploadPlan(plan);
+        expect(mission.lastUpload).not.toBeNull();
+        const uploading = mission.uploadPlan(plan);
+        expect(mission.lastUpload).toBeNull();
+        await uploading;
+        expect(mission.lastUpload).not.toBeNull();
     });
 
     it("says an orbit's turns are a guess until the vehicle's settings were read", async () => {

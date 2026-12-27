@@ -235,6 +235,8 @@ export class FakeVehicle {
     flyingMission = false;
     /** MISSION_ITEM_INT seqs lost the first time they are sent. */
     dropMissionItems = new Set<number>();
+    /** How many of the acknowledgements that end an upload are lost on the way to the ground station. */
+    loseUploadAcks = 0;
     private incoming: MissionItemFields[] = [];
     private incomingCount = 0;
 
@@ -309,6 +311,11 @@ export class FakeVehicle {
 
     private onMissionItemInt(frame: MavlinkFrame<"MISSION_ITEM_INT">): void {
         const { seq, command, frame: itemFrame, param1, param2, param3, param4, x, y, z } = frame.fields;
+        // The last item of the mission just stored, sent again: the firmware repeats its acknowledgement.
+        if (this.incomingCount > 0 && seq === this.incomingCount - 1 && this.incoming.length === this.incomingCount) {
+            this.uploadAck();
+            return;
+        }
         if (seq !== this.incoming.length) {
             return;
         }
@@ -321,8 +328,16 @@ export class FakeVehicle {
             this.requestItem(this.incoming.length);
         } else {
             this.mission = this.incoming;
-            this.missionAck(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, this.missionId());
+            this.uploadAck();
         }
+    }
+
+    private uploadAck(): void {
+        if (this.loseUploadAcks > 0) {
+            this.loseUploadAcks--;
+            return;
+        }
+        this.missionAck(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, this.missionId());
     }
 
     private onMissionClearAll(): void {

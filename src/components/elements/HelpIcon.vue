@@ -3,12 +3,12 @@
         <!-- Reachable with the keyboard, where focus opens the help, and by touch, where a tap does. Not a
              button element: the icon also sits inside buttons. A tap or click stays with the icon. Enter
              and Space only open: focus has opened the help already, and Escape or leaving closes it.
-             The focus ring is a box shadow, since main.less removes every outline. -->
+             The focus ring is a box shadow in place of the outline, so that it follows the round shape. -->
         <span
             role="button"
             tabindex="0"
             :aria-label="name"
-            class="inline-flex p-0.5 rounded-full hover:bg-neutral-100/30 focus-visible:ring-2 focus-visible:ring-inverted cursor-pointer duration-100 w-fit"
+            class="inline-flex p-0.5 rounded-full hover:bg-neutral-100/30 outline-hidden focus-visible:ring-2 focus-visible:ring-inverted cursor-pointer duration-100 w-fit"
             data-testid="help-icon"
             @click.stop="open = true"
             @keydown.enter.stop.prevent="open = true"
@@ -42,12 +42,16 @@ const props = defineProps({
 const open = ref(false);
 
 // Not $t: the icon is also used in windows that install no i18n plugin.
+// A label can carry markup and character references ("Speed <span>m/s</span>", "GPS &amp; Compass");
+// the name is its plain text, which is why it is not escaped again for the attribute it goes into.
 const name = computed(() => {
-    const subject = props.subject
-        .replace(/<[^>]*>/g, " ")
+    const markup = props.subject.replace(/<[^>]*>/g, " $& ");
+    const subject = (new DOMParser().parseFromString(markup, "text/html").body.textContent ?? "")
         .replace(/\s+/g, " ")
         .trim();
-    return subject ? i18n.getMessage("helpIconLabelFor", { subject }) : i18n.getMessage("helpIconLabel");
+    return subject
+        ? i18n.getMessage("helpIconLabelFor", { subject, interpolation: { escapeValue: false } })
+        : i18n.getMessage("helpIconLabel");
 });
 
 // Reka UI builds the popper placement from `side` verbatim and never mirrors it, so an

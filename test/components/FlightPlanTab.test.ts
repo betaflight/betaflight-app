@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { flushPromises, mount } from "@vue/test-utils";
+import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, nextTick, reactive } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import MSPCodes from "@/js/msp/MSPCodes";
@@ -31,11 +31,14 @@ const mspPromiseMock = vi.fn();
 const scheduleReconnectMock = vi.fn();
 
 vi.mock("@/js/gui_log", () => ({ gui_log: vi.fn() }));
-vi.mock("i18next-vue", () => ({
-    useTranslation: () => ({
-        t: (key: string, params?: { number?: number }) => (params?.number ? `${key}:${params.number}` : key),
-    }),
-}));
+/** A text as its key, with the numbers it names: a waypoint's, or the places of a move. */
+function translate(key: string, params?: { number?: number; from?: number; to?: number }): string {
+    if (params?.from) {
+        return `${key}:${params.from}>${params.to}`;
+    }
+    return params?.number ? `${key}:${params.number}` : key;
+}
+vi.mock("i18next-vue", () => ({ useTranslation: () => ({ t: translate }) }));
 vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 vi.mock("@/js/msp", () => ({
     default: { send_cli_command: sendCliCommandMock, promise: mspPromiseMock },
@@ -58,10 +61,10 @@ vi.mock("@/components/tabs/FlightPlan/ElevationProfile.vue", () => ({
 }));
 
 /** What the tab gives the automatic mission read; the read itself has its own tests. */
-const autoReadOptions: { planWriteBusy?: { value: boolean } } = {};
+const autoReadOptions: { mspBusy?: { value: boolean } } = {};
 vi.mock("@/composables/useMavlinkMissionAutoRead", () => ({
-    useMavlinkMissionAutoRead: (options: { planWriteBusy: { value: boolean } }) => {
-        autoReadOptions.planWriteBusy = options.planWriteBusy;
+    useMavlinkMissionAutoRead: (options: { mspBusy: { value: boolean } }) => {
+        autoReadOptions.mspBusy = options.mspBusy;
     },
 }));
 
@@ -95,7 +98,7 @@ const GuidedStub = defineComponent({
 const TooltipStub = defineComponent({ template: "<span><slot /></span>" });
 /** The waypoint list's own parts stand in for the Nuxt UI ones. */
 const listGlobal = {
-    mocks: { $t: (key: string, params?: { number?: number }) => (params?.number ? `${key}:${params.number}` : key) },
+    mocks: { $t: translate },
     stubs: {
         UiBox: defineComponent({ template: "<div><slot /></div>" }),
         Dialog: DialogStub,
@@ -219,11 +222,11 @@ describe("FlightPlanTab clear flow", () => {
         const { useMavlinkMissionStore } = await import("@/stores/mavlinkMission");
         const { watch } = await import("vue");
         const mission = useMavlinkMissionStore();
-        const planWriteBusy = autoReadOptions.planWriteBusy;
-        expect(planWriteBusy?.value).toBe(false);
+        const mspBusy = autoReadOptions.mspBusy;
+        expect(mspBusy?.value).toBe(false);
         const markedWhenOver: boolean[] = [];
         watch(
-            () => planWriteBusy?.value,
+            () => mspBusy?.value,
             (busy) => {
                 if (!busy) {
                     markedWhenOver.push(mission.possiblyOutdated);
@@ -346,8 +349,8 @@ describe("FlightPlanTab clear flow", () => {
         wrapper.unmount();
     });
 
-    /** The waypoint list with three waypoints at latitudes 1, 2 and 3. */
-    async function mountList() {
+    /** The waypoint list with three waypoints at latitudes 1, 2 and 3. In the page when focus is looked at. */
+    async function mountList(attachTo?: HTMLElement) {
         vi.resetModules();
         setActivePinia(createPinia());
         const { useFlightPlan } = await import("@/composables/useFlightPlan");
@@ -356,10 +359,88 @@ describe("FlightPlanTab clear flow", () => {
         for (const latitude of [1, 2, 3]) {
             plan.addWaypoint({ latitude, longitude: 5, altitude: 100, speed: 10, type: "flyover" });
         }
-        const wrapper = mount(WaypointList, { global: listGlobal });
+        const wrapper = mount(WaypointList, { global: listGlobal, attachTo });
         await flushPromises();
         return { wrapper, plan };
     }
+
+    it("keeps the keyboard on the waypoint that was moved, and says where it went", async () => {
+        const { wrapper } = await mountList(document.body);
+        const rows = () => wrapper.findAll('[data-testid="waypoint-item"]');
+        const control = (row: number, name: string) => rows()[row]!.find(`[data-testid="waypoint-${name}"]`).element;
+        const said = () => wrapper.find('[data-testid="waypoint-announcement"]');
+        expect(said().attributes("aria-live")).toBe("polite");
+        expect(said().text()).toBe("");
+
+        // Down from the first row: the same waypoint's Down button, now in the second row.
+        await rows()[0]!.find('[data-testid="waypoint-down"]').trigger("click");
+        await flushPromises();
+        expect(document.activeElement).toBe(control(1, "down"));
+        expect(said().text()).toBe("flightPlanWaypointMoved:1>2");
+
+        // Down again reaches the end, where Down is off: the focus goes to Up, not to nothing.
+        await rows()[1]!.find('[data-testid="waypoint-down"]').trigger("click");
+        await flushPromises();
+        expect((control(2, "down") as HTMLButtonElement).disabled).toBe(true);
+        expect(document.activeElement).toBe(control(2, "up"));
+        expect(said().text()).toBe("flightPlanWaypointMoved:2>3");
+        wrapper.unmount();
+    });
+
+    it("puts the keyboard on the row that took a deleted waypoint's place, and on Add when none is left", async () => {
+        vi.useFakeTimers();
+        try {
+            const { wrapper, plan } = await mountList(document.body);
+            const rows = () => wrapper.findAll('[data-testid="waypoint-item"]');
+            const remove = async (row: number) => {
+                await rows()[row]!.find('[data-testid="waypoint-delete"]').trigger("click");
+                await wrapper
+                    .findAll(".dialog button")
+                    .find((b) => b.text().trim() === "delete")!
+                    .trigger("click");
+                await vi.runAllTimersAsync();
+            };
+
+            await rows()[1]!.find('[data-testid="waypoint-delete"]').trigger("click");
+            // Plain text, with the waypoint's number.
+            expect(wrapper.find(".dialog p").text()).toBe("flightPlanDeleteWaypointConfirm:2");
+            await wrapper
+                .findAll(".dialog button")
+                .find((b) => b.text().trim() === "delete")!
+                .trigger("click");
+            await vi.runAllTimersAsync();
+            expect(plan.sortedWaypoints.value.map((wp) => wp.latitude)).toEqual([1, 3]);
+            expect(document.activeElement).toBe(rows()[1]!.find('[data-testid="waypoint-select"]').element);
+            expect(wrapper.find('[data-testid="waypoint-announcement"]').text()).toBe("flightPlanWaypointDeleted:2");
+
+            // The last row has none after it: the row before.
+            await remove(1);
+            expect(document.activeElement).toBe(rows()[0]!.find('[data-testid="waypoint-select"]').element);
+            await remove(0);
+            expect(rows()).toHaveLength(0);
+            expect(document.activeElement).toBe(wrapper.find('[data-testid="waypoint-add"]').element);
+            wrapper.unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("draws a selected row's buttons solid neutral, where soft ones would not stand out", async () => {
+        const { wrapper, plan } = await mountList();
+        const look = (row: number) => {
+            const button = wrapper
+                .findAll('[data-testid="waypoint-item"]')
+                [row]!.findComponent('[data-testid="waypoint-delete"]') as VueWrapper;
+            const props = button.props() as { variant?: string; color?: string };
+            return [props.variant, props.color];
+        };
+        expect(look(0)).toEqual(["soft", "error"]);
+        plan.selectWaypoint(plan.sortedWaypoints.value[0]!.uid);
+        await flushPromises();
+        expect(look(0)).toEqual(["solid", "neutral"]);
+        expect(look(1)).toEqual(["soft", "error"]);
+        wrapper.unmount();
+    });
 
     it("selects and reorders waypoints with buttons, for the keyboard and a screen reader", async () => {
         const { wrapper, plan } = await mountList();
@@ -370,10 +451,10 @@ describe("FlightPlanTab clear flow", () => {
 
         const select = rows()[1]!.find('[data-testid="waypoint-select"]');
         expect(select.element.tagName).toBe("BUTTON");
-        expect(select.attributes("aria-pressed")).toBe("false");
+        expect(select.attributes("aria-current")).toBeUndefined();
         await select.trigger("click");
         expect(plan.selectedWaypointUid.value).toBe(plan.sortedWaypoints.value[1]!.uid);
-        expect(rows()[1]!.find('[data-testid="waypoint-select"]').attributes("aria-pressed")).toBe("true");
+        expect(rows()[1]!.find('[data-testid="waypoint-select"]').attributes("aria-current")).toBe("true");
 
         await rows()[0]!.find('[data-testid="waypoint-down"]').trigger("click");
         expect(order()).toEqual([2, 1, 3]);
@@ -425,16 +506,19 @@ describe("FlightPlanTab clear flow", () => {
 
         await button(".content_toolbar", "flightPlanLoadFromFC").trigger("click");
         await flushPromises();
-        expect(wrapper.find('.dialog[data-title="flightPlanLoadReplaceTitle"]').exists()).toBe(true);
+        // Asked as Read mission (MAVLink) asks: the same title and buttons, with the plan's size.
+        const asked = wrapper.find('.dialog[data-title="mavlinkPlanReplaceTitle"]');
+        expect(asked.exists()).toBe(true);
+        expect(asked.text()).toContain("flightPlanLoadReplaceBody");
         expect(sendCliCommandMock).not.toHaveBeenCalled();
         expect(plan.waypoints.value).toHaveLength(2);
 
-        await button(".dialog", "flightPlanKeepLocal").trigger("click");
+        await button(".dialog", "mavlinkPlanKeep").trigger("click");
         expect(sendCliCommandMock).not.toHaveBeenCalled();
         expect(plan.waypoints.value).toHaveLength(2);
 
         await button(".content_toolbar", "flightPlanLoadFromFC").trigger("click");
-        await button(".dialog", "flightPlanLoadFromFC").trigger("click");
+        await button(".dialog", "mavlinkPlanReplace").trigger("click");
         await flushPromises();
         expect(sendCliCommandMock).toHaveBeenCalledWith("waypoint list", expect.any(Function), expect.anything());
         expect(plan.waypoints.value).toHaveLength(1);
@@ -471,13 +555,48 @@ describe("FlightPlanTab clear flow", () => {
         wrapper.unmount();
     });
 
-    it("offers no clear of an empty plan", async () => {
+    it("offers no clear of an empty plan that is only in the app", async () => {
+        connectionState.connectionValid = false;
         const { wrapper, plan } = await mountTab();
         const clear = () => wrapper.find('[data-testid="flight-plan-clear"]');
         expect(clear().attributes("disabled")).toBeUndefined();
         plan.clearPlan();
         await flushPromises();
         expect(clear().attributes("disabled")).toBeDefined();
+        // Why Load and Save are off.
+        expect(wrapper.find('[data-testid="flight-plan-not-connected"]').exists()).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("offers a clear of an empty plan with a flight controller connected, which may still store one", async () => {
+        const { wrapper, plan } = await mountTab();
+        await wrapper
+            .findAll(".dialog button")
+            .find((b) => b.text().trim() === "flightPlanKeepLocal")!
+            .trigger("click");
+        plan.clearPlan();
+        await flushPromises();
+        expect(wrapper.find('[data-testid="flight-plan-clear"]').attributes("disabled")).toBeUndefined();
+        expect(wrapper.find('[data-testid="flight-plan-not-connected"]').exists()).toBe(false);
+        wrapper.unmount();
+    });
+
+    it("shows the progress of a clear on the Clear button, not on Save", async () => {
+        let answer: ((lines: string[], err?: Error | null) => void) | undefined;
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            answer = cb;
+        });
+        const { wrapper } = await mountTab();
+        const spins = (id: string) => wrapper.find(`[data-testid="${id}"]`).find(".animate-spin").exists();
+        await wrapper
+            .findAll(".dialog button")
+            .find((b) => b.text().trim() === "flightPlanKeepLocal")!
+            .trigger("click");
+        await triggerClearConfirm(wrapper);
+        expect(spins("flight-plan-clear")).toBe(true);
+        expect(spins("flight-plan-save")).toBe(false);
+        answer?.(["###ERROR IN waypoint: FAILED"], null);
+        await flushPromises();
         wrapper.unmount();
     });
 });
@@ -567,10 +686,11 @@ describe("FlightPlanTab views", () => {
 
     it("offers the MSP transfer in Plan only", async () => {
         const { wrapper } = await mountTab();
+        // The toolbar is part of the Plan view, and hidden with it.
+        expect(planView(wrapper).find(".content_toolbar").exists()).toBe(true);
         await show(wrapper, "fly");
-        expect(wrapper.find(".content_toolbar").exists()).toBe(false);
-        await show(wrapper, "plan");
-        expect(wrapper.find(".content_toolbar").exists()).toBe(true);
+        expect(planView(wrapper).attributes("style")).toContain("display: none");
+        expect(flyView(wrapper).find(".content_toolbar").exists()).toBe(false);
         wrapper.unmount();
     });
 

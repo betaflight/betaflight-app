@@ -40,9 +40,17 @@ export function useMavlinkConfirmation<Action extends string>() {
 
     /** The action awaiting confirmation, or null. */
     const confirming = computed(() => pending.value?.action ?? null);
+    /**
+     * The action last asked about. A dialog words itself from this one: it stays on screen for a moment
+     * after the answer, and must not change or lose its text while it closes.
+     */
+    const shown = shallowRef<Action | null>(null);
 
     function ask(action: Action): void {
         pending.value = vehicleKey.value ? { action, vehicle: vehicleKey.value } : null;
+        if (pending.value) {
+            shown.value = action;
+        }
     }
 
     function cancel(): void {
@@ -56,5 +64,5 @@ export function useMavlinkConfirmation<Action extends string>() {
         return asked && asked.vehicle === vehicleKey.value ? asked.action : null;
     }
 
-    return { confirming, ask, cancel, take };
+    return { confirming, shown, ask, cancel, take };
 }

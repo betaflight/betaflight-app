@@ -44,7 +44,10 @@ If not, see <http://www.gnu.org/licenses/>.
                 {{ clearText(mission.lastClear.result) }}
             </output>
 
-            <!-- Not while the plan is written over USB/MSP: both write the same stored plan. -->
+            <p v-if="unavailableNote" class="text-sm text-muted" data-testid="mavlink-mission-unavailable">
+                {{ $t(unavailableNote) }}
+            </p>
+            <!-- Not during an exchange over USB/MSP: both work on the same stored plan. -->
             <div class="flex flex-wrap gap-2 justify-end">
                 <UButton
                     variant="soft"
@@ -83,14 +86,10 @@ If not, see <http://www.gnu.org/licenses/>.
             </p>
             <template v-else>
                 <p>
-                    {{
-                        confirming === "upload"
-                            ? $t("mavlinkMissionUploadPlanConfirm")
-                            : $t("mavlinkMissionClearConfirm")
-                    }}
+                    {{ shown === "upload" ? $t("mavlinkMissionUploadPlanConfirm") : $t("mavlinkMissionClearConfirm") }}
                 </p>
                 <div
-                    v-if="confirming === 'upload' && pendingLosses.length"
+                    v-if="shown === 'upload' && pendingLosses.length"
                     class="mt-2"
                     data-testid="mavlink-mission-losses"
                 >
@@ -105,18 +104,19 @@ If not, see <http://www.gnu.org/licenses/>.
                     data-testid="mavlink-mission-paused-note"
                 >
                     {{
-                        confirming === "upload"
-                            ? $t("mavlinkMissionUploadPausedNote")
-                            : $t("mavlinkMissionClearPausedNote")
+                        shown === "upload" ? $t("mavlinkMissionUploadPausedNote") : $t("mavlinkMissionClearPausedNote")
                     }}
                 </p>
             </template>
             <template #footer>
                 <div class="flex gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="cancel()">{{ $t("cancel") }}</UButton>
+                    <!-- With nothing to confirm, the one button closes. -->
+                    <UButton variant="soft" color="neutral" data-testid="mavlink-mission-cancel" @click="cancel()">
+                        {{ $t(control.missionActive ? "close" : "cancel") }}
+                    </UButton>
                     <UButton
                         v-if="!control.missionActive"
-                        color="warning"
+                        :color="shown === 'clear' ? 'error' : 'warning'"
                         data-testid="mavlink-mission-confirm"
                         @click="confirm"
                     >
@@ -185,25 +185,36 @@ const { sortedWaypoints } = useFlightPlan();
 
 const ACCEPTED = MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
 // A confirmation belongs to the vehicle it was asked about; another vehicle taking over withdraws it.
-const { confirming, ask, cancel, take } = useMavlinkConfirmation<"upload" | "clear">();
+const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<"upload" | "clear">();
 const plan = computed(() => sortedWaypoints.value);
 
 const props = defineProps<{
-    /** The plan is being written to the flight controller over USB/MSP. */
-    planWriteBusy?: boolean;
+    /** The plan is being loaded from, saved to or cleared on the flight controller over USB/MSP. */
+    mspBusy?: boolean;
 }>();
 
 /** No transfer can start: one runs, the vehicle is silent or has no mission protocol, or MSP writes the plan. */
 const unavailable = computed(
-    () => mission.busy || mavlink.missionUnsupported || !mavlink.vehicleAlive || props.planWriteBusy === true,
+    () => mission.busy || mavlink.missionUnsupported || !mavlink.vehicleAlive || props.mspBusy === true,
 );
+/** Why, where the buttons do not show it themselves (a running transfer shows its progress). */
+const unavailableNote = computed(() => {
+    if (mavlink.missionUnsupported) {
+        return null;
+    }
+    if (!mavlink.vehicleAlive) {
+        return "mavlinkVehicleSilentNote";
+    }
+    return props.mspBusy === true ? "mavlinkMissionMspBusy" : null;
+});
 const report = computed(() => mission.lastUpload);
 
+// From the action last asked about, so the dialog keeps its text while it closes.
 const confirmTitle = computed(() =>
-    confirming.value === "upload" ? t("mavlinkMissionUploadTitle") : t("mavlinkMissionClear"),
+    shown.value === "upload" ? t("mavlinkMissionUploadTitle") : t("mavlinkMissionClearTitle"),
 );
 const confirmLabel = computed(() =>
-    confirming.value === "upload" ? t("mavlinkMissionUpload", { count: plan.value.length }) : t("mavlinkMissionClear"),
+    shown.value === "upload" ? t("mavlinkMissionUpload", { count: plan.value.length }) : t("mavlinkMissionClear"),
 );
 
 function clearText(result: number | null): string {

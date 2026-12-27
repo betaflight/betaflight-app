@@ -43,7 +43,8 @@ If not, see <http://www.gnu.org/licenses/>.
                         })
                     }}
                     <span v-if="telemetry.gps.fixType >= 2" class="text-muted">
-                        {{ telemetry.gps.lat.toFixed(6) }}, {{ telemetry.gps.lon.toFixed(6) }}
+                        · {{ telemetry.gps.lat.toFixed(COORDINATE_DECIMALS) }}°,
+                        {{ telemetry.gps.lon.toFixed(COORDINATE_DECIMALS) }}°
                     </span>
                 </template>
                 <template v-else>{{ $t("mavlinkNoData") }}</template>
@@ -100,6 +101,7 @@ import UiBox from "@/components/elements/UiBox.vue";
 import { GPS_FIX_TYPE, MAV_SEVERITY } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
 import { useMavlinkTelemetryStore } from "@/stores/mavlinkTelemetry";
+import { COORDINATE_DECIMALS } from "@/js/flight_plan_limits";
 
 const { t } = useTranslation();
 const telemetry = useMavlinkTelemetryStore();

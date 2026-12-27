@@ -265,6 +265,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      * before the transfer is over, so that nothing waiting for `busy` sees the state of before the read.
      */
     async function download(): Promise<boolean> {
+        // What an earlier clear or upload reported is about the mission before this read.
+        lastClear.value = null;
         reads.value++;
         const read = await run(async (c) => {
             const start = readStart();
@@ -303,6 +305,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     async function uploadPlan(plan: readonly PlanWaypoint[]): Promise<MissionUploadReport | null> {
         const intended = planAsItems(plan);
         lastClear.value = null;
+        // The report of the upload before this one goes while this one runs.
+        lastUpload.value = null;
         // A count of 0 clears the vehicle's mission: a plan MAVLink can carry none of is not sent.
         if (client && intended.items.length === 0) {
             lastUpload.value = { result: null, empty: true, losses: intended.losses, differences: [], verified: false };

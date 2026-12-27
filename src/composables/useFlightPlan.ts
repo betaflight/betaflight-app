@@ -29,10 +29,11 @@ import { readArmed } from "../js/msp/armedState";
 import { isMspCancelled } from "../js/msp/mspErrors";
 import { exitAndReconnect, findCliError, isConnectionClosedError, send } from "./useMspCliSession";
 import { FEET_TO_CM, KNOTS_TO_CMS, MINUTES_TO_DECISECONDS, MIN_ALTITUDE_FT } from "../js/flight_plan_limits";
-import { altitudeToUnit, useFlightPlanUnits } from "./useFlightPlanUnits";
+import { useFlightPlanUnits } from "./useFlightPlanUnits";
 import { withSaveFailureMessage } from "./useSaving";
 
-const { unitSystem, altitudeUnit } = useFlightPlanUnits();
+const { altitudeUnit, altitudeToDisplay } = useFlightPlanUnits();
+const UINT16_MAX = 0xffff;
 
 const STORAGE_KEY = "flightPlans";
 const DEFAULT_ALTITUDE = 400;
@@ -147,7 +148,7 @@ function refuse(message: string): false {
 /** The lowest altitude in the unit the user works in. */
 function altitudeTooLowMessage(): string {
     return i18n.getMessage("flightPlanAltitudeTooLow", {
-        limit: Math.round(altitudeToUnit(MIN_ALTITUDE_FT, unitSystem.value)),
+        limit: Math.round(altitudeToDisplay(MIN_ALTITUDE_FT)),
         unit: altitudeUnit.value,
     });
 }
@@ -353,46 +354,15 @@ export function useFlightPlan() {
         return true;
     };
 
-    // Reorder waypoints (for drag-and-drop)
-    const reorderWaypoints = (fromUid: string, toUid: string) => {
-        const fromIndex = state.waypoints.findIndex((wp) => wp.uid === fromUid);
-        let toIndex = state.waypoints.findIndex((wp) => wp.uid === toUid);
-
-        if (fromIndex === -1 || toIndex === -1) {
-            console.error("Waypoint not found for reordering");
-            return false;
-        }
-
-        // Remove the waypoint from its current position
-        const [movedWaypoint] = state.waypoints.splice(fromIndex, 1);
-
-        // When moving downward, adjust toIndex to account for the removed item
-        if (fromIndex < toIndex) {
-            toIndex--;
-        }
-
-        // Insert it at the new position
-        state.waypoints.splice(toIndex, 0, movedWaypoint);
-
-        // Update order properties for all waypoints
-        state.waypoints.forEach((wp, idx) => {
-            wp.order = idx;
-        });
-
-        savePlan();
-        console.log("Reordered waypoint:", fromUid, "to position:", toIndex);
-        return true;
-    };
-
-    // Move a waypoint one place up (-1) or down (1) in the plan: the list's way to reorder without dragging.
-    const moveWaypoint = (uid: string, delta: -1 | 1) => {
-        const ordered = [...state.waypoints].sort((a, b) => a.order - b.order);
+    // Puts a waypoint at a position in the plan; the ones in between move one place towards where it was.
+    const moveWaypointTo = (uid: string, toIndex: number) => {
+        const ordered = [...sortedWaypoints.value];
         const from = ordered.findIndex((wp) => wp.uid === uid);
-        const to = from + delta;
-        if (from === -1 || to < 0 || to >= ordered.length) {
+        if (from === -1 || toIndex < 0 || toIndex >= ordered.length || toIndex === from) {
             return false;
         }
-        [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+        const [moved] = ordered.splice(from, 1);
+        ordered.splice(toIndex, 0, moved);
         ordered.forEach((wp, idx) => {
             wp.order = idx;
         });
@@ -400,6 +370,17 @@ export function useFlightPlan() {
         savePlan();
         return true;
     };
+
+    // Reorder waypoints (for drag-and-drop): the dragged waypoint takes the place of the one it is dropped on.
+    const reorderWaypoints = (fromUid: string, toUid: string) =>
+        moveWaypointTo(
+            fromUid,
+            sortedWaypoints.value.findIndex((wp) => wp.uid === toUid),
+        );
+
+    // Move a waypoint one place up (-1) or down (1) in the plan: the list's way to reorder without dragging.
+    const moveWaypoint = (uid: string, delta: -1 | 1) =>
+        moveWaypointTo(uid, sortedWaypoints.value.findIndex((wp) => wp.uid === uid) + delta);
 
     // Clear all waypoints, or only the confirmed subset when provided
     const clearPlan = (uidsToClear?: ReadonlySet<string>) => {
@@ -533,9 +514,11 @@ export function useFlightPlan() {
         const lat = wp.latitude.toFixed(7);
         const lon = wp.longitude.toFixed(7);
         const altCm = Math.round(wp.altitude * FEET_TO_CM);
-        const speedRaw = wp.type === "yaw_rate" ? Math.round(wp.speed) : Math.round(wp.speed * KNOTS_TO_CMS);
+        // The firmware stores both as uint16_t, as it does the duration.
+        const stored = (value: number) => Math.min(UINT16_MAX, Math.max(0, Math.round(value)));
+        const speedRaw = stored(wp.type === "yaw_rate" ? wp.speed : wp.speed * KNOTS_TO_CMS);
         const typeCli = TYPE_TO_CLI[wp.type] ?? "FLYOVER";
-        const durationDs = Math.round(wp.duration * MINUTES_TO_DECISECONDS);
+        const durationDs = stored(wp.duration * MINUTES_TO_DECISECONDS);
         const patternCli = PATTERN_TO_CLI[wp.pattern] ?? PATTERN_TO_CLI[defaultPatternFor(wp.type)] ?? "NONE";
 
         const base = `waypoint insert ${index} ${lat} ${lon} ${altCm} ${speedRaw} ${typeCli} ${durationDs} ${patternCli}`;
@@ -670,6 +653,9 @@ export function useFlightPlan() {
         selectedWaypointUid: computed(() => state.selectedWaypointUid),
         editingWaypointUid: computed(() => state.editingWaypointUid),
         validationError: computed(() => state.validationError),
+        clearValidationError: () => {
+            state.validationError = null;
+        },
         showEditorDialog: computed({
             get: () => state.showEditorDialog,
             set: (value: boolean) => {

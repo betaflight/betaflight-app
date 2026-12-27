@@ -104,7 +104,8 @@ export const useMavlinkPlanReadStore = defineStore("mavlinkPlanRead", () => {
         }
         if (plan.waypoints.value.length > 0) {
             question.value = read;
-        } else {
+        } else if (read.waypoints.length > 0 || read.unreadable.length > 0) {
+            // An empty mission into an empty plan loads nothing: the mission list says that it is empty.
             apply(read);
         }
     }

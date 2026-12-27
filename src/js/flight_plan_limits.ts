@@ -21,10 +21,13 @@
 
 /*
  * A flight plan's units and limits. The Flight Plan tab keeps feet, knots and minutes; the firmware
- * stores centimetres, cm/s and deciseconds.
+ * stores centimetres, cm/s and deciseconds; the user sees feet or metres, and mph or km/h.
  */
 
 export const FEET_TO_CM = 30.48;
+export const FEET_TO_METERS = 0.3048;
+export const KNOTS_TO_KMH = 1.852;
+export const KNOTS_TO_MPH = 1.150779448;
 export const KNOTS_TO_CMS = 51.4444;
 export const MINUTES_TO_DECISECONDS = 600;
 
@@ -37,3 +40,8 @@ export const MAX_ALTITUDE_FT = 50000;
 export const MAX_SPEED_KTS = 500;
 /** The firmware stores a duration in deciseconds as uint16_t: about 109 minutes. */
 export const MAX_DURATION_MIN = 0xffff / MINUTES_TO_DECISECONDS;
+
+/** A position is stored and sent with 7 decimals of a degree, and shown with as many. */
+export const COORDINATE_DECIMALS = 7;
+/** For a number field that holds a latitude or longitude: without it the field keeps 3 decimals. */
+export const COORDINATE_FORMAT = { maximumFractionDigits: COORDINATE_DECIMALS, useGrouping: false };

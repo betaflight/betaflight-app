@@ -1,6 +1,12 @@
 <template>
     <Dialog v-model="showEditorDialog" :title="editMode ? $t('flightPlanEditWaypoint') : $t('flightPlanAddWaypoint')">
-        <form ref="formElement" class="editor-form flex flex-col gap-3" @submit.prevent="handleSave">
+        <form
+            :id="formId"
+            ref="formElement"
+            class="editor-form flex flex-col gap-3"
+            @submit.prevent="handleSave"
+            @input="clearValidationError"
+        >
             <SettingRow :label="$t('flightPlanType')" fullWidth>
                 <!-- content z must clear the Dialog overlay/content (z-3000/3001) or the
                      teleported option list renders behind the modal and can't be clicked. -->
@@ -23,7 +29,7 @@
                     :min="-90"
                     :max="90"
                     required
-                    :aria-label="$t('flightPlanLatitude')"
+                    :aria-label="$t('flightPlanLatitudeAria')"
                     class="w-48"
                 />
             </SettingRow>
@@ -37,7 +43,7 @@
                     :min="-180"
                     :max="180"
                     required
-                    :aria-label="$t('flightPlanLongitude')"
+                    :aria-label="$t('flightPlanLongitudeAria')"
                     class="w-48"
                 />
             </SettingRow>
@@ -112,7 +118,8 @@
                 <UButton variant="soft" color="neutral" @click="handleCancel">
                     {{ $t("cancel") }}
                 </UButton>
-                <UButton color="primary" @click="handleSave">
+                <!-- A submit button of the form above, so Enter in a field saves as a click here does. -->
+                <UButton color="primary" type="submit" :form="formId" data-testid="waypoint-editor-save">
                     {{ editMode ? $t("update") : $t("add") }}
                 </UButton>
             </div>
@@ -121,12 +128,19 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, computed, watch, ref } from "vue";
+import { reactive, computed, watch, ref, useId } from "vue";
 import { useTranslation } from "i18next-vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
-import { MAX_ALTITUDE_FT, MAX_DURATION_MIN, MAX_SPEED_KTS, MIN_ALTITUDE_FT } from "@/js/flight_plan_limits";
+import {
+    COORDINATE_DECIMALS,
+    COORDINATE_FORMAT,
+    MAX_ALTITUDE_FT,
+    MAX_DURATION_MIN,
+    MAX_SPEED_KTS,
+    MIN_ALTITUDE_FT,
+} from "@/js/flight_plan_limits";
 import {
     roundMinutes,
     useFlightPlanUnits,
@@ -147,6 +161,7 @@ const {
     defaultPatternFor,
     hasWaypointPosition,
     validationError,
+    clearValidationError,
 } = useFlightPlan();
 const {
     unitSystem,
@@ -162,15 +177,13 @@ const {
 const DEFAULT_ALTITUDE_FT = 400;
 const DEFAULT_SPEED_KTS = 10;
 const DEFAULT_HOLD_MIN = 1;
-/** A position is stored and sent with 7 decimals of a degree. */
-const COORDINATE_DECIMALS = 7;
-const COORDINATE_FORMAT = { maximumFractionDigits: COORDINATE_DECIMALS, useGrouping: false };
 const DURATION_FORMAT = { maximumFractionDigits: 2, useGrouping: false };
 const roundCoordinate = (degrees: number) => Number(degrees.toFixed(COORDINATE_DECIMALS));
 const maxDuration = roundMinutes(MAX_DURATION_MIN);
 
 // Form element ref for validation
 const formElement = ref<HTMLFormElement | null>(null);
+const formId = useId();
 
 // Timeout ID for delayed reset to prevent race conditions on quick reopen
 let closeResetTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -181,8 +194,9 @@ const roundSpeed = (knots: number) => Number(speedToDisplay(knots).toFixed(1));
 
 // Form state
 const form = reactive({
-    latitude: 0,
-    longitude: 0,
+    // Empty for a new waypoint: a position has to be given, 0°, 0° is not a default.
+    latitude: null as number | null,
+    longitude: null as number | null,
     altitude: roundAltitude(DEFAULT_ALTITUDE_FT),
     speed: roundSpeed(DEFAULT_SPEED_KTS),
     type: "flyover",
@@ -226,6 +240,12 @@ watch(
             const fresh = lastsItsDuration(type) ? DEFAULT_HOLD_MIN : 0;
             form.duration = loadedKind ? roundMinutes(loadedWaypoint!.duration) : fresh;
         }
+        // A waypoint made a hold starts from a hold's pattern, as a new hold does; the stored pattern
+        // comes back when the type returns to the hold that was loaded.
+        if (type === "hold" && previous !== "hold") {
+            form.pattern = loadedWaypoint?.type === "hold" ? loadedWaypoint.pattern : defaultPatternFor("hold");
+        }
+        clearValidationError();
     },
     { flush: "sync" },
 );
@@ -277,10 +297,15 @@ const durationKey = computed(() => {
 });
 const durationLabel = computed(() => t(durationKey.value));
 // Aria labels avoid the `<span class="units">` markup that the visual labels carry.
-const durationAriaLabel = computed(() => t(`${durationKey.value}Aria`));
+const DURATION_ARIA_KEYS: Record<string, string> = {
+    flightPlanDelayDuration: "flightPlanDelayDurationAria",
+    flightPlanDuration: "flightPlanDurationAria",
+    flightPlanStayDuration: "flightPlanStayDurationAria",
+};
+const durationAriaLabel = computed(() => t(DURATION_ARIA_KEYS[durationKey.value]));
 
-// Watch for editing waypoint changes and populate form
-watch(editingWaypoint, (waypoint) => {
+// Fills the form from the waypoint being edited: when it is chosen, and each time the dialog opens for it.
+const fillForm = (waypoint: Waypoint | null | undefined) => {
     if (waypoint) {
         form.latitude = roundCoordinate(waypoint.latitude);
         form.longitude = roundCoordinate(waypoint.longitude);
@@ -293,7 +318,8 @@ watch(editingWaypoint, (waypoint) => {
         form.duration = roundMinutes(waypoint.duration);
         form.pattern = waypoint.pattern;
     }
-});
+};
+watch(editingWaypoint, fillForm);
 
 // A unit change can come from the global options while the editor is open.
 watch(
@@ -338,8 +364,11 @@ watch(
                 clearTimeout(closeResetTimeoutId);
                 closeResetTimeoutId = null;
             }
-            // Reset form to defaults if opening in add mode
-            if (!editingWaypointUid.value) {
+            // Defaults for a new waypoint; the stored values for an edit, also of the waypoint that was
+            // open a moment ago and whose form may hold what was typed and cancelled.
+            if (editingWaypointUid.value) {
+                fillForm(editingWaypoint.value);
+            } else {
                 resetForm();
             }
         } else if (!isOpen && wasOpen) {
@@ -366,8 +395,8 @@ const durationForSave = () =>
         : Math.min(MAX_DURATION_MIN, form.duration ?? 0);
 
 // A position that was not changed keeps the value it was stored with.
-const coordinateForSave = (shown: number, stored: number | undefined) =>
-    stored !== undefined && shown === roundCoordinate(stored) ? stored : shown;
+const coordinateForSave = (shown: number | null, stored: number | undefined) =>
+    stored !== undefined && shown === roundCoordinate(stored) ? stored : (shown ?? Number.NaN);
 const positionForSave = () => ({
     latitude: coordinateForSave(form.latitude, loadedWaypoint?.latitude),
     longitude: coordinateForSave(form.longitude, loadedWaypoint?.longitude),
@@ -433,8 +462,8 @@ const buildPayload = () => {
 
 // Reset form to defaults
 const resetForm = () => {
-    form.latitude = 0;
-    form.longitude = 0;
+    form.latitude = null;
+    form.longitude = null;
     loadedWaypoint = null;
     convertedAltitude = null;
     convertedSpeed = null;
@@ -447,6 +476,10 @@ const resetForm = () => {
 
 // Handle save
 const handleSave = () => {
+    // The dialog stays clickable while it closes: a second click then is not another save.
+    if (!showEditorDialog.value) {
+        return;
+    }
     // Perform HTML5 validation before saving
     if (!formElement.value?.reportValidity()) {
         // Validation failed, browser will show validation messages
@@ -459,8 +492,8 @@ const handleSave = () => {
 
     const success = editMode.value ? updateWaypoint(editingWaypointUid.value, payload) : addWaypoint(payload);
 
+    // The form keeps its values while the dialog closes; it is reset once closed, and filled on opening.
     if (success) {
-        resetForm();
         showEditorDialog.value = false;
     }
 };

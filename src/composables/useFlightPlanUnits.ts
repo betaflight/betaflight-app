@@ -20,13 +20,11 @@
  */
 
 import { computed } from "vue";
+import { FEET_TO_METERS, KNOTS_TO_KMH, KNOTS_TO_MPH } from "../js/flight_plan_limits";
 import { useDisplayUnits, type DisplayUnitSystem } from "./useDisplayUnits";
 
 export type FlightPlanUnitSystem = DisplayUnitSystem;
 const { unitSystem, usesMetricLength, isMetric } = useDisplayUnits();
-const FEET_TO_METERS = 0.3048;
-const KNOTS_TO_KMH = 1.852;
-const KNOTS_TO_MPH = 1.150779448;
 
 const altitudeUnit = computed(() => (usesMetricLength.value ? "m" : "ft"));
 const speedUnit = computed(() => (isMetric.value ? "km/h" : "mph"));

@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { computed, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useTranslation } from "i18next-vue";
 import type { CommandResult } from "../js/protocols/mavlink/commands";
 import { MAV_RESULT } from "../js/protocols/mavlink/definitions";
@@ -41,6 +41,9 @@ export function useMavlinkCommandOutcome() {
     /** The commands waiting for their answer: Pause or Land can be sent while another one waits. */
     const pending = ref(0);
     const busy = computed(() => pending.value > 0);
+    /** How many of each command wait, by the command's name: its button shows progress meanwhile. */
+    const waiting = reactive(new Map<string, number>());
+    const isRunning = (command: string) => (waiting.get(command) ?? 0) > 0;
     let newest = 0;
     const outcome = ref<CommandOutcome | null>(null);
 
@@ -50,26 +53,33 @@ export function useMavlinkCommandOutcome() {
         () => (outcome.value = null),
     );
 
-    function describe(result: CommandResult, unsupportedKey: string): CommandOutcome {
+    function resultKey(result: CommandResult, unsupportedKey: string): string {
         switch (result.result) {
             case MAV_RESULT.ACCEPTED:
-                return { ok: true, text: t("mavlinkResultAccepted") };
+                return "mavlinkResultAccepted";
             case MAV_RESULT.TEMPORARILY_REJECTED:
-                return { ok: false, text: t("mavlinkResultTemporarilyRejected") };
+                return "mavlinkResultTemporarilyRejected";
             case MAV_RESULT.UNSUPPORTED:
-                return { ok: false, text: t(unsupportedKey) };
+                return unsupportedKey;
             case null:
-                return { ok: false, text: t(result.superseded ? "mavlinkResultSuperseded" : "mavlinkResultNoAnswer") };
+                return result.superseded ? "mavlinkResultSuperseded" : "mavlinkResultNoAnswer";
             default:
-                return { ok: false, text: t("mavlinkResultRefused") };
+                return "mavlinkResultRefused";
         }
     }
 
     /**
+     * @param command - the message key of the command's name, as on its button: the outcome names it,
+     * since a command sent from the other panel, or an urgent one, can end this one
      * @param unsupportedKey - the message for MAV_RESULT_UNSUPPORTED, when a command has a known reason for it
      */
-    async function run(task: () => Promise<CommandResult>, unsupportedKey = "mavlinkResultUnsupported"): Promise<void> {
+    async function run(
+        command: string,
+        task: () => Promise<CommandResult>,
+        unsupportedKey = "mavlinkResultUnsupported",
+    ): Promise<void> {
         pending.value++;
+        waiting.set(command, (waiting.get(command) ?? 0) + 1);
         outcome.value = null;
         const vehicleId = mavlink.vehicleId;
         const call = ++newest;
@@ -77,12 +87,21 @@ export function useMavlinkCommandOutcome() {
             const result = await task();
             // A command cancelled by a vehicle change says nothing about the vehicle now shown.
             if (mavlink.vehicleId === vehicleId && call === newest) {
-                outcome.value = describe(result, unsupportedKey);
+                outcome.value = {
+                    ok: result.result === MAV_RESULT.ACCEPTED,
+                    // Both parts are the app's own texts: escaping would show "m&#x2F;s" for "m/s".
+                    text: t("mavlinkResultFor", {
+                        command: t(command),
+                        result: t(resultKey(result, unsupportedKey)),
+                        interpolation: { escapeValue: false },
+                    }),
+                };
             }
         } finally {
             pending.value--;
+            waiting.set(command, (waiting.get(command) ?? 1) - 1);
         }
     }
 
-    return { busy, outcome, run };
+    return { busy, outcome, run, isRunning };
 }

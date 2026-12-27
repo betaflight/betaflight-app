@@ -37,6 +37,9 @@ export interface MissionItem {
 }
 
 /** A Flight Plan tab waypoint, in that tab's units (see useFlightPlan). */
+/** Waypoint types that change how the next leg is flown and fly none themselves (flight_plan_nav.c). */
+const MODIFIER_TYPES = new Set(["alt_change", "delay", "yaw_rate"]);
+
 export interface PlanWaypoint {
     latitude: number;
     longitude: number;
@@ -144,10 +147,13 @@ export function planToMissionItems(
         }
         waypoints.push(index);
         // The mission protocol has no field for either: the firmware stores its defaults (mavlink_mission.c).
-        if (Number.isFinite(wp.vertRate) && Math.round(wp.vertRate!) > 0) {
+        // Both belong to the leg to a waypoint: a modifier (a delay, say) flies none, and may still carry
+        // the values of the type it was changed from.
+        const fliesLeg = !MODIFIER_TYPES.has(wp.type);
+        if (fliesLeg && Number.isFinite(wp.vertRate) && Math.round(wp.vertRate!) > 0) {
             losses.push({ waypoint: index, kind: "vertRate" });
         }
-        if (wp.yawBehaviour !== undefined && wp.yawBehaviour.toUpperCase() !== "DEFAULT") {
+        if (fliesLeg && wp.yawBehaviour !== undefined && wp.yawBehaviour.toUpperCase() !== "DEFAULT") {
             losses.push({ waypoint: index, kind: "yawBehaviour" });
         }
         const durationDs = Math.round(wp.duration * MINUTES_TO_DECISECONDS);
@@ -457,8 +463,9 @@ export function compareMissions(
             differences.push({ waypoint, kind: "duration" });
         }
     });
+    // An item that was not sent has no waypoint in the plan: it is numbered as the mission list numbers it.
     for (let index = sentWaypoints.length; index < keptWaypoints.length; index++) {
-        differences.push({ waypoint: index, kind: "extra" });
+        differences.push({ waypoint: keptWaypoints[index].seq, kind: "extra" });
     }
     return differences;
 }
@@ -491,15 +498,15 @@ function speedAfterChange(param2: number, speed: number): number {
 }
 
 /** The waypoint items of a mission, each with the ground speed in effect for it (0 for the default). */
-function withSpeeds(items: readonly MissionItem[]): { item: MissionItem; speed: number }[] {
+function withSpeeds(items: readonly MissionItem[]): { item: MissionItem; speed: number; seq: number }[] {
     let speed = 0;
-    const result: { item: MissionItem; speed: number }[] = [];
-    for (const it of items) {
+    const result: { item: MissionItem; speed: number; seq: number }[] = [];
+    items.forEach((it, seq) => {
         if (it.command === MAV_CMD.DO_CHANGE_SPEED) {
             speed = speedAfterChange(it.param2, speed);
-            continue;
+            return;
         }
-        result.push({ item: it, speed });
-    }
+        result.push({ item: it, speed, seq });
+    });
     return result;
 }

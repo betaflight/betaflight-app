@@ -57,7 +57,8 @@ export interface CommandSendOptions {
     urgent?: boolean;
 }
 
-const UNANSWERED: CommandResult = { result: null, resultParam2: 0 };
+/** The result of a command that got no answer. */
+export const UNANSWERED: CommandResult = { result: null, resultParam2: 0 };
 const SUPERSEDED: CommandResult = { result: null, resultParam2: 0, superseded: true };
 
 export interface CommandClientOptions {
@@ -94,6 +95,11 @@ export class MavlinkCommandClient {
     private readonly cancellers = new Set<(result: CommandResult) => void>();
     /** Raised by each urgent command; a call queued under an older value is superseded. */
     private epoch = 0;
+    /**
+     * The urgent command still waiting for its answer. Other commands wait for it: sent in between, they
+     * would be undone when it is sent again.
+     */
+    private urgent: Promise<CommandResult> | null = null;
     private readonly self: ParamTarget | null;
     private disposed = false;
 
@@ -184,21 +190,25 @@ export class MavlinkCommandClient {
                 cancel(SUPERSEDED);
             }
             // An answer to the command this one replaced can still be on its way, and names the same
-            // command when both are one MAVLink command (pause after continue). The vehicle answers in
-            // the order it received them, so the last answer within that time is this command's.
-            call = this.run(command, sendFrame, this.quietUntil.get(command) ?? 0);
+            // command when both are one MAVLink command (pause after continue, disarm after arm).
+            const urgent = this.run(command, sendFrame, this.quietUntil.get(command) ?? 0);
+            this.urgent = urgent;
+            call = urgent;
         } else {
             const epoch = this.epoch;
-            const previous = this.queues.get(command);
-            // With nothing queued, the command goes out now, before any acknowledgement can arrive.
-            call = previous
-                ? previous.then(() => this.sendAfterQuiet(command, sendFrame, epoch))
+            const before = [this.queues.get(command), this.urgent].filter((pending) => !!pending);
+            // With nothing to wait for, the command goes out now, before any acknowledgement can arrive.
+            call = before.length
+                ? Promise.all(before).then(() => this.sendAfterQuiet(command, sendFrame, epoch))
                 : this.sendAfterQuiet(command, sendFrame, epoch);
         }
         this.queues.set(command, call);
         const forget = () => {
             if (this.queues.get(command) === call) {
                 this.queues.delete(command);
+            }
+            if (this.urgent === call) {
+                this.urgent = null;
             }
         };
         void call.then(forget, forget);
@@ -239,13 +249,15 @@ export class MavlinkCommandClient {
     }
 
     /**
-     * @param settleUntil - until this time an acknowledgement may belong to an earlier send of the same
-     * command, so the result is the last one that arrived by then
+     * @param ambiguousUntil - until this time an acknowledgement may belong to an earlier send of the
+     * same command, which can be another request (continue, where this is pause). None is taken as the
+     * answer before then; the command is sent once more at that time, and what arrives afterwards
+     * answers one of this call's own sends.
      */
     private run(
         command: number,
         sendFrame: (confirmation: number) => Promise<boolean>,
-        settleUntil = 0,
+        ambiguousUntil = 0,
     ): Promise<CommandResult> {
         return new Promise((resolve) => {
             let attempt = 0;
@@ -254,6 +266,9 @@ export class MavlinkCommandClient {
             let answered = false;
 
             let lastSentAt = 0;
+            // The send that ends the ambiguous time comes on top of the usual number.
+            const ambiguous = () => Date.now() < ambiguousUntil;
+            const attempts = this.attempts + (ambiguous() ? 1 : 0);
             const finish = (result: CommandResult) => {
                 clearTimeout(timer);
                 this.waiters.delete(waiter);
@@ -268,11 +283,12 @@ export class MavlinkCommandClient {
                 lastSentAt = Date.now();
                 void sendFrame(attempt);
                 attempt++;
-                timer = setTimeout(onTimeout, this.timeoutMs);
+                const ambiguousFor = ambiguousUntil - lastSentAt;
+                timer = setTimeout(onTimeout, ambiguousFor > 0 ? ambiguousFor : this.timeoutMs);
             };
             const onTimeout = () => {
                 // A command in progress has been accepted; resending it would start it again.
-                if (!inProgress && attempt < this.attempts) {
+                if (!inProgress && attempt < attempts) {
                     sendOnce();
                 } else {
                     finish(UNANSWERED);
@@ -282,6 +298,9 @@ export class MavlinkCommandClient {
                 if (frame.name !== "COMMAND_ACK" || frame.fields.command !== command || !this.addressedToUs(frame)) {
                     return;
                 }
+                if (ambiguous()) {
+                    return;
+                }
                 if (frame.fields.result === MAV_RESULT.IN_PROGRESS) {
                     inProgress = true;
                     clearTimeout(timer);
@@ -289,14 +308,7 @@ export class MavlinkCommandClient {
                     return;
                 }
                 answered = true;
-                const result = { result: frame.fields.result, resultParam2: frame.fields.result_param2 };
-                const settle = settleUntil - Date.now();
-                if (settle > 0) {
-                    clearTimeout(timer);
-                    timer = setTimeout(() => finish(result), settle);
-                    return;
-                }
-                finish(result);
+                finish({ result: frame.fields.result, resultParam2: frame.fields.result_param2 });
             };
 
             this.waiters.add(waiter);

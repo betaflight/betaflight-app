@@ -42,7 +42,8 @@ If not, see <http://www.gnu.org/licenses/>.
         </p>
 
         <div v-for="group in groups" :key="group.key" class="flex flex-col gap-1">
-            <h3 class="text-sm font-semibold mt-2">{{ $t(group.label) }}</h3>
+            <!-- Level 2: under the tab's title, which is the page's only other heading. -->
+            <h2 class="text-sm font-semibold mt-2">{{ $t(group.label) }}</h2>
             <SettingRow
                 v-for="param in group.params"
                 :key="param.id"

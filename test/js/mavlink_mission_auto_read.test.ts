@@ -49,7 +49,7 @@ describe("the automatic mission read with the mission store", () => {
     let mavlink: ReturnType<typeof useMavlinkStore>;
     let mission: ReturnType<typeof useMavlinkMissionStore>;
     let host: VueWrapper;
-    const planWriteBusy = ref(false);
+    const mspBusy = ref(false);
 
     const settle = async () => {
         for (let i = 0; i < 20; i++) {
@@ -71,7 +71,7 @@ describe("the automatic mission read with the mission store", () => {
 
     beforeEach(async () => {
         setActivePinia(createPinia());
-        planWriteBusy.value = false;
+        mspBusy.value = false;
         transport = new FakeTransport();
         vehicle = new FakeVehicle([]);
         vehicle.deliver = (bytes) => transport.receive(bytes);
@@ -88,7 +88,7 @@ describe("the automatic mission read with the mission store", () => {
         host = mount(
             defineComponent({
                 setup() {
-                    useMavlinkMissionAutoRead({ settingsSettled: ref(true), planWriteBusy });
+                    useMavlinkMissionAutoRead({ settingsSettled: ref(true), mspBusy });
                     return () => null;
                 },
             }),
@@ -198,13 +198,13 @@ describe("the automatic mission read with the mission store", () => {
 
     it("clears the mark of a save over MSP with the read that follows it", async () => {
         // The tab marks the mission before its save is over, which the read waits for.
-        planWriteBusy.value = true;
+        mspBusy.value = true;
         vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
         reportMission();
         await settle();
         expect(reads()).toBe(1);
         mission.markPossiblyOutdated();
-        planWriteBusy.value = false;
+        mspBusy.value = false;
         await settle();
 
         expect(reads()).toBe(2);

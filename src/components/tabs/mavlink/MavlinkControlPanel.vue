@@ -38,8 +38,8 @@ If not, see <http://www.gnu.org/licenses/>.
                     :model-value="control.currentMode?.customMode"
                     :items="modeItems"
                     :placeholder="control.currentMode ? undefined : $t('mavlinkModeUnknown')"
-                    :disabled="busy || modeItems.length === 0"
-                    :loading="!control.modesComplete"
+                    :disabled="!ready || modeItems.length === 0"
+                    :loading="!control.modesComplete || isRunning('mavlinkFlightMode')"
                     size="xs"
                     class="min-w-40"
                     :aria-label="$t('mavlinkFlightMode')"
@@ -52,20 +52,28 @@ If not, see <http://www.gnu.org/licenses/>.
                 <UButton
                     v-if="!mavlink.armed"
                     variant="soft"
-                    :disabled="busy"
+                    :disabled="!ready"
+                    :loading="isRunning('mavlinkArm')"
                     data-testid="mavlink-arm"
                     @click="ask('arm')"
                 >
                     {{ $t("mavlinkArm") }}
                 </UButton>
-                <!-- Disarm and Return to launch stop a flight, so they do not wait for another answer. -->
-                <UButton v-else color="error" data-testid="mavlink-disarm" @click="ask('disarm')">
+                <UButton
+                    v-else
+                    color="error"
+                    :disabled="!mavlink.vehicleAlive"
+                    :loading="isRunning('mavlinkDisarm')"
+                    data-testid="mavlink-disarm"
+                    @click="ask('disarm')"
+                >
                     {{ $t("mavlinkDisarm") }}
                 </UButton>
                 <UButton
                     variant="soft"
                     color="warning"
-                    :disabled="!mavlink.armed"
+                    :disabled="!mavlink.armed || !mavlink.vehicleAlive"
+                    :loading="isRunning('mavlinkReturnToLaunch')"
                     data-testid="mavlink-rtl"
                     @click="ask('rtl')"
                 >
@@ -73,8 +81,11 @@ If not, see <http://www.gnu.org/licenses/>.
                 </UButton>
             </div>
 
+            <p v-if="!mavlink.vehicleAlive" class="text-sm text-muted" data-testid="mavlink-control-silent">
+                {{ $t("mavlinkVehicleSilentNote") }}
+            </p>
             <p
-                v-if="!mavlink.armed"
+                v-else-if="!mavlink.armed"
                 :class="['text-sm', mspConnected ? 'text-[var(--warning-700)]' : 'text-muted']"
                 data-testid="mavlink-arm-msp-note"
             >
@@ -90,8 +101,13 @@ If not, see <http://www.gnu.org/licenses/>.
             <p>{{ confirmBody }}</p>
             <template #footer>
                 <div class="flex gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="cancel()">{{ $t("cancel") }}</UButton>
-                    <UButton color="error" data-testid="mavlink-confirm" @click="confirm">{{ confirmTitle }}</UButton>
+                    <UButton variant="soft" color="neutral" data-testid="mavlink-cancel" @click="cancel()">
+                        {{ $t("cancel") }}
+                    </UButton>
+                    <!-- In the colour of the button that asked. -->
+                    <UButton :color="confirmColor" data-testid="mavlink-confirm" @click="confirm">
+                        {{ confirmTitle }}
+                    </UButton>
                 </div>
             </template>
         </Dialog>
@@ -118,34 +134,38 @@ const control = useMavlinkControlStore();
 /** An MSP connection sets the firmware's arming block, which also refuses an arm over MAVLink. */
 const mspConnected = computed(() => useConnectionStore().connectionValid);
 
-const { busy, outcome, run } = useMavlinkCommandOutcome();
-const { confirming, ask, cancel, take } = useMavlinkConfirmation<Action>();
+const { busy, outcome, run, isRunning } = useMavlinkCommandOutcome();
+const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<Action>();
+/** Nothing is sent to a vehicle that has gone silent, as in the Guided flight box. */
+const ready = computed(() => mavlink.vehicleAlive && !busy.value);
 
 const modeItems = computed(() => control.selectableModes.map((m) => ({ label: m.name, value: m.customMode })));
 
-const ACTION_KEYS: Record<Action, { title: string; body: string }> = {
-    arm: { title: "mavlinkArm", body: "mavlinkArmConfirm" },
-    disarm: { title: "mavlinkDisarm", body: "mavlinkDisarmConfirm" },
-    rtl: { title: "mavlinkReturnToLaunch", body: "mavlinkReturnToLaunchConfirm" },
+const ACTION_KEYS: Record<Action, { title: string; body: string; color: "primary" | "error" | "warning" }> = {
+    arm: { title: "mavlinkArm", body: "mavlinkArmConfirm", color: "primary" },
+    disarm: { title: "mavlinkDisarm", body: "mavlinkDisarmConfirm", color: "error" },
+    rtl: { title: "mavlinkReturnToLaunch", body: "mavlinkReturnToLaunchConfirm", color: "warning" },
 };
-const confirmTitle = computed(() => (confirming.value ? t(ACTION_KEYS[confirming.value].title) : ""));
-const confirmBody = computed(() => (confirming.value ? t(ACTION_KEYS[confirming.value].body) : ""));
+// From the action last asked about, so the dialog keeps its text while it closes.
+const confirmTitle = computed(() => (shown.value ? t(ACTION_KEYS[shown.value].title) : ""));
+const confirmBody = computed(() => (shown.value ? t(ACTION_KEYS[shown.value].body) : ""));
+const confirmColor = computed(() => (shown.value ? ACTION_KEYS[shown.value].color : "primary"));
 
 function selectMode(customMode: number): void {
     const mode = control.modes.find((m) => m.customMode === customMode);
     if (mode && mode.customMode !== control.currentMode?.customMode) {
-        void run(() => control.setMode(mode));
+        void run("mavlinkFlightMode", () => control.setMode(mode));
     }
 }
 
 function confirm(): void {
     const action = take();
     if (action === "arm") {
-        void run(control.arm, "mavlinkArmUnsupported");
+        void run("mavlinkArm", control.arm, "mavlinkArmUnsupported");
     } else if (action === "disarm") {
-        void run(control.disarm);
+        void run("mavlinkDisarm", control.disarm);
     } else if (action === "rtl") {
-        void run(control.returnToLaunch);
+        void run("mavlinkReturnToLaunch", control.returnToLaunch);
     }
 }
 </script>

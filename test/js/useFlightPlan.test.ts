@@ -234,6 +234,49 @@ describe("useFlightPlan", () => {
         expect(order()).toEqual([2, 3, 1]);
     });
 
+    it("puts a dragged waypoint in the place of the one it is dropped on, in either direction", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        for (const latitude of [1, 2, 3, 4]) {
+            plan.addWaypoint({ latitude, longitude: 0 });
+        }
+        const order = () => plan.sortedWaypoints.value.map((wp) => wp.latitude);
+        const uid = (latitude: number) => plan.waypoints.value.find((wp) => wp.latitude === latitude)!.uid;
+
+        // Down: 1 lands where 3 was, and 3 moves up, as the Down button does one place at a time.
+        plan.reorderWaypoints(uid(1), uid(3));
+        expect(order()).toEqual([2, 3, 1, 4]);
+        // Up: 4 lands where 2 was.
+        plan.reorderWaypoints(uid(4), uid(2));
+        expect(order()).toEqual([4, 2, 3, 1]);
+        expect(plan.sortedWaypoints.value.map((wp) => wp.order)).toEqual([0, 1, 2, 3]);
+        // Dropped on itself, or on a waypoint that is gone: nothing moves.
+        plan.reorderWaypoints(uid(2), uid(2));
+        plan.reorderWaypoints(uid(2), "gone");
+        expect(order()).toEqual([4, 2, 3, 1]);
+    });
+
+    it("saves no value larger than the flight controller's fields hold", async () => {
+        const { useFlightPlan, MSP } = await loadFlightPlan();
+        const sent: string[] = [];
+        MSP.send_cli_command.mockImplementation((command, callback) => {
+            sent.push(command);
+            callback?.(["ok"], null);
+        });
+        const plan = useFlightPlan();
+        // A plan from another source is taken as given: 2000 kn and 200 min are past 16 bits of cm/s and ds.
+        const read = { latitude: 52.1, longitude: 5.1, altitude: 100, pattern: "none" };
+        plan.replacePlan([
+            { ...read, type: "flyover", speed: 2000, duration: 0 },
+            { ...read, type: "hold", speed: 10, duration: 200 },
+        ]);
+        await plan.saveToFC();
+        const inserts = sent.filter((command) => command.startsWith("waypoint insert ")).map((c) => c.split(" "));
+        // waypoint insert <index> <lat> <lon> <alt> <speed> <type> <duration> ...
+        expect(inserts[0][6]).toBe("65535");
+        expect(inserts[1][8]).toBe("65535");
+    });
+
     it("gives the reason a waypoint was refused, and withdraws it with the next one that is accepted", async () => {
         const { useFlightPlan } = await loadFlightPlan();
         const plan = useFlightPlan();

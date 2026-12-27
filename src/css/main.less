@@ -7,8 +7,13 @@
     --bf-inset-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
 }
 
-* {
+/* No outline on a click. An element that has the keyboard's focus keeps the outline its component
+   or the browser gives it: without one, a keyboard user cannot see where they are. :where() adds no
+   specificity, so a component's own focus style still applies. */
+*:where(:not(:focus-visible)) {
     outline: none;
+}
+* {
     user-select: none;
     -webkit-user-drag: none;
     -webkit-app-region: no-drag;

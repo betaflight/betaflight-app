@@ -18,6 +18,8 @@
  *
  * If not, see <http://www.gnu.org/licenses/>.
  */
+import type { DefineComponent } from "vue";
+import USelect from "@nuxt/ui/components/Select.vue";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, nextTick, ref } from "vue";
@@ -42,6 +44,9 @@ vi.mock("@/composables/useFlightPlan", () => ({
         defaultPatternFor: (type: string | undefined) => (type === "hold" ? "circle" : "none"),
         hasWaypointPosition: (type: string) => !["yaw_rate", "alt_change", "delay", "rtl"].includes(type),
         validationError,
+        clearValidationError: () => {
+            validationError.value = null;
+        },
     }),
 }));
 vi.mock("i18next-vue", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -79,6 +84,8 @@ describe("waypoint editing when display units change", () => {
         showEditorDialog.value = true;
         await nextTick();
         const inputs = wrapper.findAll("input");
+        await inputs[0]!.setValue("52.1");
+        await inputs[1]!.setValue("5.1");
         await inputs[2]!.setValue("401");
         await inputs[3]!.setValue("10.3");
         await inputs[2]!.trigger("blur");
@@ -238,20 +245,103 @@ describe("waypoint editing when display units change", () => {
         wrapper.unmount();
     });
 
-    it("adds a waypoint that does not stay, and a hold that lasts a minute", async () => {
+    it("adds a waypoint that does not stay", async () => {
         const wrapper = editor();
         showEditorDialog.value = true;
         await nextTick();
+        // The number field takes a typed value when it is left.
+        const inputs = wrapper.findAll("input");
+        await inputs[0]!.setValue("52.1");
+        await inputs[0]!.trigger("blur");
+        await inputs[1]!.setValue("5.1");
+        await inputs[1]!.trigger("blur");
         await wrapper.find("form").trigger("submit");
-        expect(addWaypoint).toHaveBeenCalledWith(expect.objectContaining({ type: "flyover", duration: 0 }));
+        expect(addWaypoint).toHaveBeenCalledWith(
+            expect.objectContaining({ type: "flyover", duration: 0, latitude: 52.1, longitude: 5.1 }),
+        );
+        wrapper.unmount();
+    });
+
+    it("adds no waypoint without a position: 0°, 0° is not a default", async () => {
+        const wrapper = editor();
+        showEditorDialog.value = true;
+        await nextTick();
+        const inputs = wrapper.findAll("input");
+        expect((inputs[0]!.element as HTMLInputElement).value).toBe("");
+        expect((inputs[1]!.element as HTMLInputElement).value).toBe("");
+        await wrapper.find("form").trigger("submit");
+        expect(addWaypoint).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it("saves once when the button is clicked twice, the second time while the dialog closes", async () => {
+        // The mocked save closes nothing itself: the editor does, and stays mounted while it closes.
+        const wrapper = editor();
+        await open(stored({ latitude: 12.5, longitude: 7.25, altitude: 400 }));
+        await wrapper.find("form").trigger("submit");
+        expect(showEditorDialog.value).toBe(false);
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledTimes(1);
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ latitude: 12.5, longitude: 7.25 }));
+        wrapper.unmount();
+    });
+
+    it("shows the stored values again when the same waypoint is opened right after a cancel", async () => {
+        const wrapper = editor();
+        await open(stored({ latitude: 12.5, longitude: 7.25 }));
+        const latitude = () => wrapper.findAll("input")[0]!;
+        await latitude().setValue("40");
+        await latitude().trigger("blur");
+        expect((latitude().element as HTMLInputElement).value).toBe("40");
+        showEditorDialog.value = false;
+        await nextTick();
+        // Before the reset that follows a close.
+        showEditorDialog.value = true;
+        await nextTick();
+        expect((latitude().element as HTMLInputElement).value).toBe("12.5");
+        wrapper.unmount();
+    });
+
+    it("saves from the footer button as a submit of the form, so Enter in a field saves too", async () => {
+        const wrapper = editor();
+        showEditorDialog.value = true;
+        await nextTick();
+        const save = wrapper.find('[data-testid="waypoint-editor-save"]');
+        expect(save.attributes("type")).toBe("submit");
+        expect(save.attributes("form")).toBe(wrapper.find("form").attributes("id"));
+        expect(save.attributes("form")).toBeTruthy();
+        wrapper.unmount();
+    });
+
+    it("gives a waypoint made a hold the pattern of a new hold", async () => {
+        const wrapper = editor();
+        await open(stored({ type: "flyover", pattern: "none", duration: 0 }));
+        wrapper
+            .findComponent<DefineComponent>(USelect as unknown as DefineComponent)
+            .vm.$emit("update:modelValue", "hold");
+        await nextTick();
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "hold", pattern: "circle" }));
+        wrapper.unmount();
+    });
+
+    it("takes the reason for a refusal away once the form is changed", async () => {
+        const wrapper = editor();
+        showEditorDialog.value = true;
+        await nextTick();
+        validationError.value = "flightPlanAltitudeTooLow";
+        await nextTick();
+        await wrapper.findAll("input")[2]!.setValue("300");
+        await nextTick();
+        expect(wrapper.find('[data-testid="waypoint-editor-error"]').exists()).toBe(false);
         wrapper.unmount();
     });
 
     it("keeps a position's 7 decimals when its fields are only passed through", async () => {
         const wrapper = realEditor();
         await open(stored({ latitude: -33.8512345, longitude: 151.2098765 }));
-        const latitude = wrapper.find('input[aria-label="flightPlanLatitude"]');
-        const longitude = wrapper.find('input[aria-label="flightPlanLongitude"]');
+        const latitude = wrapper.find('input[aria-label="flightPlanLatitudeAria"]');
+        const longitude = wrapper.find('input[aria-label="flightPlanLongitudeAria"]');
         expect((latitude.element as HTMLInputElement).value).toBe("-33.8512345");
         await passThrough(latitude);
         await passThrough(longitude);
