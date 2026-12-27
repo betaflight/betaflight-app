@@ -223,8 +223,8 @@ watch(view, (next) => {
     }
 });
 const viewItems = computed(() => [
-    { label: t("flightPlanViewPlan"), value: "plan" },
-    { label: t("flightPlanViewFly"), value: "fly" },
+    { label: t("flightPlanViewPlan"), value: "plan", icon: "i-lucide-route" },
+    { label: t("flightPlanViewFly"), value: "fly", icon: "i-lucide-plane-takeoff" },
 ]);
 
 const { settled: settingsSettled } = useMavlinkSettingsRead();
