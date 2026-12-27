@@ -75,6 +75,16 @@ If not, see <http://www.gnu.org/licenses/>.
                 <p>
                     {{ confirming === "upload" ? $t("mavlinkMissionUploadConfirm") : $t("mavlinkMissionClearConfirm") }}
                 </p>
+                <div
+                    v-if="confirming === 'upload' && pendingLosses.length"
+                    class="mt-2"
+                    data-testid="mavlink-mission-losses"
+                >
+                    <p>{{ $t("mavlinkMissionUploadLosses") }}</p>
+                    <ul class="text-sm list-disc ps-5">
+                        <li v-for="loss in pendingLosses" :key="loss">{{ loss }}</li>
+                    </ul>
+                </div>
                 <p v-if="control.missionPaused" class="mt-2 text-warning" data-testid="mavlink-mission-paused-note">
                     {{
                         confirming === "upload"
@@ -111,6 +121,7 @@ import { useMavlinkConfirmation } from "@/composables/useMavlinkConfirmation";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { MAV_MISSION_RESULT } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
+import { planToMissionItems } from "@/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore } from "@/stores/mavlinkControl";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
@@ -150,6 +161,8 @@ const NOTE_KEYS: Record<string, string> = {
     figure8: "mavlinkMissionLossFigure8",
     flyover: "mavlinkMissionDiffFlyover",
     yaw_rate: "mavlinkMissionLossYawRate",
+    vertRate: "mavlinkMissionLossVertRate",
+    yawBehaviour: "mavlinkMissionLossYawBehaviour",
     speed: "mavlinkMissionDiffSpeed",
     duration: "mavlinkMissionDiffDuration",
     missing: "mavlinkMissionDiffMissing",
@@ -168,6 +181,11 @@ const notes = computed(() => {
         t(NOTE_KEYS[entry.kind], { waypoint: entry.waypoint + 1 }),
     );
 });
+
+/** What MAVLink cannot carry of the plan as it is now, for the upload confirmation. */
+const pendingLosses = computed(() =>
+    planToMissionItems(plan.value).losses.map((loss) => t(NOTE_KEYS[loss.kind], { waypoint: loss.waypoint + 1 })),
+);
 
 function confirm(): void {
     const action = take();

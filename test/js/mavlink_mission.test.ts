@@ -223,6 +223,38 @@ describe("planToMissionItems", () => {
     });
 });
 
+describe("planToMissionItems losses", () => {
+    it("lists a climb rate and a yaw behaviour that the mission protocol cannot carry", () => {
+        const { items, losses } = planToMissionItems([
+            wp({ speed: 0, vertRate: 150 }),
+            wp({ speed: 0, yawBehaviour: "FACE_NEXT" }),
+            wp({ speed: 0, vertRate: 80, yawBehaviour: "hold" }),
+        ]);
+        expect(losses).toEqual([
+            { waypoint: 0, kind: "vertRate" },
+            { waypoint: 1, kind: "yawBehaviour" },
+            { waypoint: 2, kind: "vertRate" },
+            { waypoint: 2, kind: "yawBehaviour" },
+        ]);
+        // The waypoints themselves are sent.
+        expect(items.map((it) => it.command)).toEqual(Array(3).fill(MAV_CMD.NAV_WAYPOINT));
+    });
+
+    it("lists nothing for the firmware's defaults", () => {
+        const { losses } = planToMissionItems([
+            wp({}),
+            wp({ vertRate: 0, yawBehaviour: "DEFAULT" }),
+            wp({ vertRate: 0.2, yawBehaviour: "default" }),
+        ]);
+        expect(losses).toEqual([]);
+    });
+
+    it("lists a yaw rate waypoint once, as not sent", () => {
+        const { losses } = planToMissionItems([wp({ type: "yaw_rate", vertRate: 150, yawBehaviour: "HOLD" })]);
+        expect(losses).toEqual([{ waypoint: 0, kind: "yaw_rate" }]);
+    });
+});
+
 describe("compareMissions", () => {
     const sent = planToMissionItems([wp({ type: "flyover", speed: 10 }), wp({ type: "flyby", speed: 10 })]).items;
     const withoutSpeeds = sent.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);

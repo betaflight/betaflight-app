@@ -1032,6 +1032,34 @@ describe("MavlinkMissionPanel", () => {
         expect(uploadPlan).toHaveBeenCalledWith(flightPlan.waypoints.value);
     });
 
+    it("lists before the upload what MAVLink cannot carry, per waypoint", async () => {
+        flightPlan.waypoints.value = [planWaypoint, { ...planWaypoint, uid: "b", order: 1 }];
+        mission.uploadPlan = vi.fn().mockResolvedValue(null);
+        const whole = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        await click(whole, "mavlink-mission-upload");
+        expect(whole.find('[data-testid="mavlink-mission-confirm"]').exists()).toBe(true);
+        expect(whole.find('[data-testid="mavlink-mission-losses"]').exists()).toBe(false);
+        whole.unmount();
+
+        flightPlan.waypoints.value = [
+            { ...planWaypoint, pattern: "figure8", type: "hold", vertRate: 150 },
+            { ...planWaypoint, uid: "b", order: 1, yawBehaviour: "FACE_NEXT" },
+            { ...planWaypoint, uid: "c", order: 2, type: "yaw_rate" },
+        ];
+        const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        await click(wrapper, "mavlink-mission-upload");
+        const losses = wrapper.findAll('[data-testid="mavlink-mission-losses"] li').map((li) => li.text());
+        expect(losses).toEqual([
+            "mavlinkMissionLossVertRate",
+            "mavlinkMissionLossFigure8",
+            "mavlinkMissionLossYawBehaviour",
+            "mavlinkMissionLossYawRate",
+        ]);
+        // Clear changes nothing of the plan, so it lists nothing.
+        await click(wrapper, "mavlink-mission-clear");
+        expect(wrapper.find('[data-testid="mavlink-mission-losses"]').exists()).toBe(false);
+    });
+
     it("disables the mission actions, with a reason, for a vehicle that reports no mission support", async () => {
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         // Unknown until AUTOPILOT_VERSION arrives: a lossy radio can lose it, so nothing is disabled yet.

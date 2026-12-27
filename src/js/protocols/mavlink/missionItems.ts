@@ -47,6 +47,10 @@ export interface PlanWaypoint {
     /** Minutes. */
     duration: number;
     pattern: string;
+    /** Climb and descent rate in cm/s; 0 or absent is the firmware's default. */
+    vertRate?: number;
+    /** The firmware's yaw behaviour by its CLI name; DEFAULT or absent is its default. */
+    yawBehaviour?: string;
 }
 
 /** What the firmware's orbit timing depends on, from its settings (WP_HOLD_RADIUS, AP_MAX_VEL). */
@@ -61,7 +65,7 @@ export const DEFAULT_ORBIT_SETTINGS: OrbitSettings = { holdRadiusCm: 200, maxVel
 /** Something the conversion could not carry, by the plan's waypoint position (0-based). */
 export interface MissionLoss {
     waypoint: number;
-    kind: "figure8" | "yaw_rate";
+    kind: "figure8" | "yaw_rate" | "vertRate" | "yawBehaviour";
 }
 
 // The firmware's units: the Flight Plan tab rounds to these when it writes the CLI.
@@ -103,8 +107,8 @@ function item(command: number, fields: Partial<MissionItem> = {}): MissionItem {
  * Converts the Flight Plan tab's waypoints to mission items as the firmware's mission protocol reads
  * them (telemetry/mavlink_mission.c). Altitudes stay AMSL. A positional waypoint whose speed differs
  * from the one before it is preceded by a DO_CHANGE_SPEED item, which the firmware stores since
- * betaflight/betaflight#16142. `waypoints`
- * gives the plan position of each item that is not a speed item.
+ * betaflight/betaflight#16142. `losses` lists what the items do not carry, known before anything is sent.
+ * `waypoints` gives the plan position of each item that is not a speed item.
  */
 export function planToMissionItems(
     plan: readonly PlanWaypoint[],
@@ -123,6 +127,13 @@ export function planToMissionItems(
             return;
         }
         waypoints.push(index);
+        // The mission protocol has no field for either: the firmware stores its defaults (mavlink_mission.c).
+        if (Number.isFinite(wp.vertRate) && Math.round(wp.vertRate!) > 0) {
+            losses.push({ waypoint: index, kind: "vertRate" });
+        }
+        if (wp.yawBehaviour !== undefined && wp.yawBehaviour.toUpperCase() !== "DEFAULT") {
+            losses.push({ waypoint: index, kind: "yawBehaviour" });
+        }
         const durationDs = Math.round(wp.duration * MINUTES_TO_DECISECONDS);
         const speedCmS = Math.round(wp.speed * KNOTS_TO_CMS);
         const position = {

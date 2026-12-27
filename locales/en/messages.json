@@ -10290,6 +10290,15 @@
     "mavlinkMissionLossYawRate": {
         "message": "Waypoint {{waypoint}}: MAVLink has no yaw rate limit, so it is not sent."
     },
+    "mavlinkMissionLossVertRate": {
+        "message": "Waypoint {{waypoint}}: MAVLink has no climb and descent rate for a waypoint; the flight controller uses its default."
+    },
+    "mavlinkMissionLossYawBehaviour": {
+        "message": "Waypoint {{waypoint}}: MAVLink has no yaw behaviour for a waypoint; the flight controller uses its default."
+    },
+    "mavlinkMissionUploadLosses": {
+        "message": "MAVLink cannot carry these parts of the plan. Save to FC (USB/MSP) keeps them."
+    },
     "mavlinkMissionDiffFlyover": {
         "message": "Waypoint {{waypoint}}: fly-over or fly-by was not kept as sent."
     },
