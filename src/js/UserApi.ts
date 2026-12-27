@@ -22,6 +22,7 @@
 import LoginApi from "./LoginApi";
 
 const DELETE_ACCOUNT_TIMEOUT_MS = 30000;
+const LIST_LOGS_TIMEOUT_MS = 15000;
 
 /*
  * Response bodies of the user API, as far as the app reads them. They are parsed JSON, so these
@@ -407,10 +408,15 @@ export default class UserApi {
     /* User Blackbox Log Functionality */
     async _logRequest(path: string, init: RequestInit = {}): Promise<Response> {
         const authHeaders = await this._authHeaders();
-        const response = await fetch(`${this._url}/api/logs${path}`, {
-            ...init,
-            headers: { ...init.headers, ...authHeaders },
-        });
+        let response: Response;
+        try {
+            response = await fetch(`${this._url}/api/logs${path}`, {
+                ...init,
+                headers: { ...init.headers, ...authHeaders },
+            });
+        } catch {
+            throw new CloudLogError(0, "Network error");
+        }
         if (!response.ok) {
             throw new CloudLogError(
                 response.status,
@@ -422,8 +428,16 @@ export default class UserApi {
     }
 
     async getLogs(): Promise<CloudLogList> {
-        const response = await this._logRequest("", { method: "GET" });
-        return await response.json();
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), LIST_LOGS_TIMEOUT_MS);
+        try {
+            const response = await this._logRequest("", { method: "GET", signal: controller.signal });
+            return await response.json();
+        } catch (error) {
+            throw controller.signal.aborted ? new CloudLogError(0, "Request timed out") : error;
+        } finally {
+            clearTimeout(timer);
+        }
     }
 
     async downloadLogFile(logId: CloudLog["id"]): Promise<ArrayBuffer> {

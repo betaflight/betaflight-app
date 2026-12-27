@@ -229,19 +229,19 @@
                                 <div class="dataflash-buttons flex flex-wrap items-center gap-2">
                                     <UButton
                                         size="xs"
-                                        :disabled="dataflashUsedSize === 0"
+                                        :disabled="dataflashUsedSize === 0 || checkingCloudRoom"
                                         :label="$t('dataflashButtonErase')"
                                         @click="askToEraseFlash"
                                     />
                                     <UButton
                                         size="xs"
-                                        :disabled="dataflashUsedSize === 0"
+                                        :disabled="dataflashUsedSize === 0 || checkingCloudRoom"
                                         :label="$t('dataflashButtonSaveAndErase')"
                                         @click="flashSaveBegin(true)"
                                     />
                                     <UButton
                                         size="xs"
-                                        :disabled="dataflashUsedSize === 0"
+                                        :disabled="dataflashUsedSize === 0 || checkingCloudRoom"
                                         :label="$t('dataflashButtonSaveFile')"
                                         @click="flashSaveBegin(false)"
                                     >
@@ -585,6 +585,7 @@ export default defineComponent({
         const isLoggedIn = computed(() => authStore.isLoggedIn);
         const uploadToCloud = ref(getConfig<boolean>("cloudLogUpload", false).cloudLogUpload === true);
         const cloudUploadTooLarge = computed(() => dataflashUsedSize.value > MAX_CLOUD_LOG_BYTES);
+        const checkingCloudRoom = ref(false);
         let unmounted = false;
         let connectionNumber = 0;
 
@@ -835,11 +836,14 @@ export default defineComponent({
         }
 
         async function confirmCloudRoom() {
+            checkingCloudRoom.value = true;
             try {
-                return await cloudUpload.confirmRoom();
+                return await cloudUpload.confirmRoom(undefined, i18n.getMessage("dataflashSaveWithoutUpload"));
             } catch (error) {
                 gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${describeCloudLogError(error)}`);
                 return false;
+            } finally {
+                checkingCloudRoom.value = false;
             }
         }
 
@@ -856,13 +860,25 @@ export default defineComponent({
 
             if (uploadChunks && !saveCancelled.value && !unmounted) {
                 const log = new Blob(uploadChunks).slice(0, Math.min(nextAddress, maxBytes));
-                await cloudUpload.upload(log, name, { roomConfirmed: true });
+                const uploaded = await cloudUpload.upload(log, name, { roomConfirmed: true });
+                if (!uploaded && unmounted) {
+                    gui_log(i18n.getMessage("cloudLogUploadFailed"));
+                }
+            }
+            if (saveCancelled.value && save.eraseConnection !== null) {
+                gui_log(i18n.getMessage("dataflashEraseCancelled"));
             }
             completeSave(save);
         }
 
+        /** Cancel means the same in both phases of the dialog: the flash is kept. */
+        function cancelCloudUpload() {
+            saveCancelled.value = true;
+            cloudUpload.cancel();
+        }
+
         async function flashSaveBegin(alsoErase = false) {
-            if (!connectionStore.connectedTo || dataflashUsedSize.value === 0) {
+            if (!connectionStore.connectedTo || dataflashUsedSize.value === 0 || checkingCloudRoom.value) {
                 return;
             }
 
@@ -1165,7 +1181,8 @@ export default defineComponent({
             setUploadToCloud,
             cloudUploading: cloudUpload.uploading,
             cloudUploadProgress: cloudUpload.progress,
-            cancelCloudUpload: cloudUpload.cancel,
+            cancelCloudUpload,
+            checkingCloudRoom,
         };
     },
 });

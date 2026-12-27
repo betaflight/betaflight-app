@@ -105,6 +105,7 @@ vi.mock("@/composables/onboardLogging/useOnboardLoggingData", async (importOrigi
 });
 
 import { gui_log } from "../../src/js/gui_log";
+import { i18n } from "../../src/js/localization";
 import FileSystem from "../../src/js/FileSystem";
 import OnboardLoggingTab from "../../src/components/tabs/OnboardLoggingTab.vue";
 import { useFlightControllerStore } from "../../src/stores/fc";
@@ -115,6 +116,7 @@ import { MAX_CLOUD_LOG_BYTES } from "../../src/js/UserApi";
 interface TabVm {
     flashSaveBegin: (alsoErase?: boolean) => Promise<void>;
     flashSaveCancel: () => void;
+    cancelCloudUpload: () => void;
     setUploadToCloud: (value: boolean) => void;
     cloudUploadTooLarge: boolean;
     saveDone: boolean;
@@ -149,6 +151,7 @@ describe("Onboard Logging flash save with cloud upload", () => {
     beforeEach(() => {
         vi.clearAllMocks();
         localStorage.clear();
+        vi.spyOn(i18n, "getMessage").mockImplementation((key) => key);
         written.length = 0;
         order.length = 0;
         reads.held = false;
@@ -245,7 +248,7 @@ describe("Onboard Logging flash save with cloud upload", () => {
         expect(order).toEqual(["upload", "erase"]);
     });
 
-    it("still erases after a failed or cancelled upload, because the local file is saved", async () => {
+    it("still erases after a failed upload, because the local file is saved", async () => {
         cloud.upload.mockResolvedValue(null);
         const mounted = mountTab();
         wrapper = mounted.wrapper;
@@ -254,6 +257,54 @@ describe("Onboard Logging flash save with cloud upload", () => {
 
         expect(cloud.upload).toHaveBeenCalledOnce();
         expect(erase.start).toHaveBeenCalledOnce();
+    });
+
+    it("keeps the flash when the upload is cancelled during Save & Erase", async () => {
+        let stopUpload: () => void = () => {};
+        cloud.upload.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    stopUpload = () => resolve(null);
+                }),
+        );
+        const mounted = mountTab();
+        wrapper = mounted.wrapper;
+
+        await save(mounted.vm, true);
+        mounted.vm.cancelCloudUpload();
+        expect(cloud.cancel).toHaveBeenCalledOnce();
+        stopUpload();
+        await flushPromises();
+
+        expect(erase.start).not.toHaveBeenCalled();
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("dataflashEraseCancelled");
+        expect(mounted.vm.saveDone).toBe(true);
+    });
+
+    it("does not start a second save or an erase while the account is being checked", async () => {
+        let answer: (room: boolean) => void = () => {};
+        cloud.confirmRoom.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                }),
+        );
+        const mounted = mountTab();
+        wrapper = mounted.wrapper;
+        const disabledButtons = () =>
+            mounted.wrapper.findAll(".dataflash-buttons > *").map((button) => button.attributes("disabled"));
+
+        await save(mounted.vm);
+        expect(disabledButtons()).toEqual(["true", "true", "true"]);
+        await save(mounted.vm);
+        expect(FileSystem.pickSaveFile).toHaveBeenCalledOnce();
+
+        answer(false);
+        for (let i = 0; i < 20; i++) {
+            await flushPromises();
+        }
+        expect(mounted.vm.saveDone).toBe(true);
+        expect(disabledButtons()).toEqual(["false", "false", "false"]);
     });
 
     it("waits for the local file to close before erasing", async () => {
@@ -317,6 +368,23 @@ describe("Onboard Logging flash save with cloud upload", () => {
             expect(erase.start).not.toHaveBeenCalled();
             expect(gui_log).toHaveBeenCalledOnce();
             expect(mounted.vm.saveOpen).toBe(false);
+        });
+
+        it("says the log was not uploaded when closing the tab cancels the upload", async () => {
+            cloud.upload.mockImplementation(
+                () =>
+                    new Promise((resolve) => {
+                        finishUpload = () => resolve(null);
+                    }),
+            );
+            const mounted = mountTab();
+
+            await save(mounted.vm);
+            mounted.wrapper.unmount();
+            finishUpload();
+            await flushPromises();
+
+            expect(gui_log).toHaveBeenCalledExactlyOnceWith("cloudLogUploadFailed");
         });
 
         it("does not erase once the tab is closed", async () => {

@@ -48,6 +48,8 @@ function isAbort(error: unknown): boolean {
 export function describeCloudLogError(error: unknown): string {
     if (error instanceof CloudLogError) {
         switch (error.status) {
+            case 0:
+                return i18n.getMessage("cloudLogNetworkError");
             case 401:
                 return i18n.getMessage("notLoggedIn");
             case 413:
@@ -84,9 +86,10 @@ export function useCloudLogUpload() {
 
     /**
      * Ask before an upload that would delete the oldest log of a standard account.
+     * @param noText the label of the button that keeps the old log
      * @returns false when the user keeps the old log
      */
-    async function confirmRoom(list?: CloudLogList): Promise<boolean> {
+    async function confirmRoom(list?: CloudLogList, noText = i18n.getMessage("cancel")): Promise<boolean> {
         const evicted = logEvictedByUpload(list ?? (await loginManager.getUserApi().getLogs()));
         if (!evicted) {
             return true;
@@ -97,7 +100,7 @@ export function useCloudLogUpload() {
                 limit: STANDARD_CLOUD_LOG_LIMIT,
                 name: evicted.name,
             }),
-            { yesText: i18n.getMessage("cloudLogReplaceYes"), noText: i18n.getMessage("cancel") },
+            { yesText: i18n.getMessage("cloudLogReplaceYes"), noText, destructive: true },
         );
     }
 
@@ -226,6 +229,7 @@ async function pickCloudLogFile(): Promise<{ blob: Blob; name: string } | null> 
 /** The signed-in user's cloud logs, newest first, with the actions the Logs tab offers. */
 export function useCloudLogList() {
     const loading = ref(false);
+    const loadFailed = ref(false);
     const list = ref<CloudLogList>({});
 
     const logs = computed(() =>
@@ -243,9 +247,11 @@ export function useCloudLogList() {
             const latest = (await loginManager.isUserLoggedIn()) ? await loginManager.getUserApi().getLogs() : {};
             if (generation === loadGeneration) {
                 list.value = latest;
+                loadFailed.value = false;
             }
         } catch (error) {
             if (generation === loadGeneration) {
+                loadFailed.value = true;
                 gui_log(`${i18n.getMessage("cloudLogLoadFailed")}: ${describeCloudLogError(error)}`);
             }
         } finally {
@@ -282,6 +288,7 @@ export function useCloudLogList() {
 
     return {
         loading,
+        loadFailed,
         logs,
         used,
         message,

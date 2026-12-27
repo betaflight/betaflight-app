@@ -8654,9 +8654,6 @@
     "cloudLogEditTitle": {
         "message": "Edit Blackbox Log"
     },
-    "itemCloudLog": {
-        "message": "blackbox log"
-    },
     "cloudLogUploadFile": {
         "message": "Upload log file"
     },
@@ -8713,6 +8710,18 @@
     },
     "cloudLogDeleteFailed": {
         "message": "Failed to delete blackbox log"
+    },
+    "cloudLogDeleteConfirm": {
+        "message": "Delete \"{{name}}\" from your account? You cannot undo this."
+    },
+    "cloudLogNetworkError": {
+        "message": "No answer from the server. Check your internet connection"
+    },
+    "dataflashEraseCancelled": {
+        "message": "The flash was not erased, because you cancelled. The log is saved to your file."
+    },
+    "dataflashSaveWithoutUpload": {
+        "message": "Save without upload"
     },
     "dataflashUploadToCloud": {
         "message": "Also upload to my Blackbox Logs"

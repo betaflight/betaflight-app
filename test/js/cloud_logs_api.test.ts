@@ -88,10 +88,48 @@ describe("UserApi cloud log requests", () => {
     });
 
     afterEach(() => {
+        vi.useRealTimers();
         vi.unstubAllGlobals();
     });
 
+    it("rejects with a status 0 CloudLogError when the server cannot be reached", async () => {
+        fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
+
+        const error = await rejection(new UserApi(fakeLoginApi()).deleteLog("log-1"));
+
+        expect(error).toBeInstanceOf(CloudLogError);
+        expect(error).toMatchObject({ status: 0 });
+    });
+
     describe("getLogs", () => {
+        function stallUntilAborted(signal: AbortSignal | null | undefined): Promise<never> {
+            return new Promise((_resolve, reject) => {
+                signal?.addEventListener("abort", () => reject(signal.reason));
+            });
+        }
+
+        it.each([
+            ["the request", (init?: RequestInit) => stallUntilAborted(init?.signal)],
+            [
+                "the body",
+                async (init?: RequestInit) => {
+                    const response = new Response();
+                    response.json = () => stallUntilAborted(init?.signal);
+                    return response;
+                },
+            ],
+        ])("gives up with a status 0 CloudLogError when %s stalls", async (_stage, answer) => {
+            vi.useFakeTimers();
+            fetchMock.mockImplementation((_url, init) => answer(init));
+
+            const result = rejection(new UserApi(fakeLoginApi()).getLogs());
+            await vi.advanceTimersByTimeAsync(15000);
+
+            const error = await result;
+            expect(error).toBeInstanceOf(CloudLogError);
+            expect(error).toMatchObject({ status: 0 });
+        });
+
         it("GETs /api/logs with the bearer token and returns the list", async () => {
             const list = { logs: [sampleLog], used: 1234, message: "Standard accounts keep 5 logs" };
             fetchMock.mockResolvedValue(Response.json(list));

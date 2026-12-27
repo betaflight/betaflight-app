@@ -110,6 +110,7 @@ beforeEach(() => {
 
 describe("describeCloudLogError", () => {
     it.each([
+        [0, "cloudLogNetworkError"],
         [401, "notLoggedIn"],
         [413, "cloudLogTooLarge"],
         [507, "cloudLogStorageFull"],
@@ -500,6 +501,12 @@ describe("useCloudLogUpload", () => {
             expect(showYesNo).toHaveBeenCalledTimes(1);
         });
 
+        it("labels the button that keeps the old log as the caller asks", async () => {
+            await uploader.confirmRoom({ logs: fiveLogs(), message: FREE_MESSAGE }, "Save without upload");
+
+            expect(showYesNo.mock.calls[0][2]).toMatchObject({ noText: "Save without upload", destructive: true });
+        });
+
         it("fetches the list itself when none is given", async () => {
             userApi.getLogs.mockResolvedValue({ logs: fiveLogs(), used: 500, message: FREE_MESSAGE });
             showYesNo.mockResolvedValue(false);
@@ -570,6 +577,21 @@ describe("useCloudLogList", () => {
         await list.load().catch(() => {});
 
         expect(list.loading.value).toBe(false);
+    });
+
+    it("tells a failed load from an empty account, and recovers on the next load", async () => {
+        userApi.getLogs.mockRejectedValueOnce(new CloudLogError(500, "boom", null));
+        await list.load();
+        expect(list.loadFailed.value).toBe(true);
+
+        userApi.getLogs.mockResolvedValueOnce({ logs: [cloudLog("a", "2026-01-01T00:00:00Z")], used: 100 });
+        await list.load();
+        expect(list.loadFailed.value).toBe(false);
+
+        userApi.getLogs.mockRejectedValueOnce(new CloudLogError(500, "boom", null));
+        await list.load();
+        expect(list.loadFailed.value).toBe(true);
+        expect(list.logs.value.map((log) => log.id)).toEqual(["a"]);
     });
 
     it("leaves an empty list and does not call the API when signed out", async () => {

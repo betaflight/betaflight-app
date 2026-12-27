@@ -32,12 +32,15 @@ If not, see <http://www.gnu.org/licenses/>.
                 </UiBox>
 
                 <UiBox :title="$t('tabCloudLogs')" type="neutral" collapsible class="min-w-0">
-                    <p class="text-sm text-dimmed mb-3">
-                        {{ $t("cloudLogStorageUsed", { used: formatSize(used) }) }}
-                    </p>
-                    <div v-if="logs.length === 0" class="text-dimmed text-sm py-4">
-                        {{ $t("cloudLogNoLogs") }}
-                    </div>
+                    <p v-if="loadFailed && logs.length === 0" class="text-sm py-4">{{ $t("cloudLogLoadFailed") }}</p>
+                    <template v-else>
+                        <p class="text-sm text-dimmed mb-3">
+                            {{ $t("cloudLogStorageUsed", { used: formatSize(used) }) }}
+                        </p>
+                        <div v-if="logs.length === 0" class="text-dimmed text-sm py-4">
+                            {{ $t("cloudLogNoLogs") }}
+                        </div>
+                    </template>
 
                     <template v-for="(craftLogs, craft) in groupedLogs" :key="craft">
                         <div class="mb-4">
@@ -71,6 +74,7 @@ If not, see <http://www.gnu.org/licenses/>.
                                                     variant="soft"
                                                     icon="i-lucide-download"
                                                     :aria-label="$t('actionDownload')"
+                                                    loading-auto
                                                     @click="download(row.original)"
                                                 />
                                             </UTooltip>
@@ -129,6 +133,7 @@ If not, see <http://www.gnu.org/licenses/>.
                                             size="xs"
                                             variant="soft"
                                             icon="i-lucide-download"
+                                            loading-auto
                                             @click="download(log)"
                                         >
                                             {{ $t("actionDownload") }}
@@ -181,7 +186,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </div>
                 </div>
                 <template #footer>
-                    <UButton size="xs" @click="saveEdit">
+                    <UButton size="xs" loading-auto @click="saveEdit">
                         {{ $t("actionSave") }}
                     </UButton>
                 </template>
@@ -216,11 +221,13 @@ import TabLoadingState from "../elements/TabLoadingState.vue";
 import loginManager from "@/js/LoginManager";
 import { bytesToSize } from "@/js/utils/common";
 import { useCloudLogList, useCloudLogUpload } from "@/composables/useCloudLogs";
+import { useDialog } from "@/composables/useDialog";
 import type { CloudLog } from "@/js/UserApi";
 
 const { t } = useTranslation();
-const { loading, logs, used, message, load, download, update, remove, pickLogFile } = useCloudLogList();
+const { loading, loadFailed, logs, used, message, load, download, update, remove, pickLogFile } = useCloudLogList();
 const { uploading, progress, upload, cancel: cancelUpload } = useCloudLogUpload();
+const dialog = useDialog();
 
 const isEditing = ref(false);
 const editing = ref<CloudLog | null>(null);
@@ -285,7 +292,12 @@ async function saveEdit() {
 }
 
 async function confirmRemove(log: CloudLog) {
-    if (globalThis.confirm(t("confirmDelete", { item: t("itemCloudLog") }))) {
+    const confirmed = await dialog.showYesNo(t("actionDelete"), t("cloudLogDeleteConfirm", { name: log.name }), {
+        yesText: t("actionDelete"),
+        noText: t("cancel"),
+        destructive: true,
+    });
+    if (confirmed) {
         await remove(log);
     }
 }
