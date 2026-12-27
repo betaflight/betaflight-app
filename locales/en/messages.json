@@ -10186,7 +10186,7 @@
         "message": "Mission"
     },
     "mavlinkMissionHelp": {
-        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission that Save to FC writes over USB/MSP. Upload sends the plan above over the MAVLink link."
+        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission that Save to FC writes over USB/MSP. Read loads it into the plan above, and asks first when that replaces waypoints. Upload sends the plan above over the MAVLink link."
     },
     "mavlinkMissionNotRead": {
         "message": "Not read yet."
@@ -10248,6 +10248,12 @@
     "mavlinkMissionAltitude": {
         "message": "{{altitude}} m AMSL"
     },
+    "mavlinkMissionAltitudeHome": {
+        "message": "{{altitude}} m above home"
+    },
+    "mavlinkMissionAltitudeFrame": {
+        "message": "{{altitude}} m ({{frame}})"
+    },
     "mavlinkMissionRead": {
         "message": "Read mission (MAVLink)"
     },
@@ -10298,6 +10304,42 @@
     },
     "mavlinkMissionUploadLosses": {
         "message": "MAVLink cannot carry these parts of the plan. Save to FC (USB/MSP) keeps them."
+    },
+    "mavlinkPlanReplaceTitle": {
+        "message": "Replace the plan?"
+    },
+    "mavlinkPlanReplaceConfirm": {
+        "message": "Replace the {{current}} waypoints of the plan with the {{count}} read from the vehicle's mission?"
+    },
+    "mavlinkPlanReplace": {
+        "message": "Replace plan"
+    },
+    "mavlinkPlanKeep": {
+        "message": "Keep plan"
+    },
+    "mavlinkPlanLoaded": {
+        "message": "The plan was loaded from the vehicle's mission: {{count}} waypoints."
+    },
+    "mavlinkPlanLoadedDismiss": {
+        "message": "Dismiss"
+    },
+    "mavlinkPlanReadLimits": {
+        "message": "MAVLink does not report a waypoint's climb and descent rate or its yaw behaviour, reads a figure 8 as a plain hold, and leaves out yaw rate waypoints. If the mission had any of these, saving this plan to the flight controller removes them."
+    },
+    "mavlinkPlanUnreadableCommand": {
+        "message": "Item {{item}} was left out: this editor has no waypoint for {{command}}."
+    },
+    "mavlinkPlanUnreadableFrame": {
+        "message": "Item {{item}} was left out: its altitude is not above mean sea level ({{frame}})."
+    },
+    "mavlinkPlanUnreadablePosition": {
+        "message": "Item {{item}} was left out: its position is out of range."
+    },
+    "mavlinkPlanUnreadableAltitude": {
+        "message": "Item {{item}} was left out: its altitude is out of range."
+    },
+    "mavlinkPlanUnreadableValue": {
+        "message": "Item {{item}} was left out: one of its values is out of range."
     },
     "mavlinkMissionDiffFlyover": {
         "message": "Waypoint {{waypoint}}: fly-over or fly-by was not kept as sent."

@@ -67,6 +67,53 @@ describe("useFlightPlan", () => {
         vi.spyOn(console, "log").mockImplementation(() => {});
     });
 
+    it("replaces the plan with waypoints from another source, as given, and saves it locally", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        plan.addWaypoint({ type: "flyover" });
+        plan.addWaypoint({ type: "flyover" });
+        plan.selectWaypoint(plan.waypoints.value[1].uid);
+        plan.editWaypoint(plan.waypoints.value[1].uid);
+
+        const read = {
+            latitude: 52.1,
+            longitude: 5.1,
+            altitude: 99.99999,
+            speed: 9.99137,
+            duration: 0.0416,
+            pattern: "none",
+        };
+        plan.replacePlan([
+            { ...read, type: "takeoff" },
+            { ...read, type: "flyby" },
+            { ...read, type: "land" },
+        ]);
+
+        // Not rounded, and numbered in the order given.
+        expect(plan.waypoints.value.map((wp) => [wp.type, wp.order, wp.altitude, wp.speed, wp.duration])).toEqual([
+            ["takeoff", 0, 99.99999, 9.99137, 0.0416],
+            ["flyby", 1, 99.99999, 9.99137, 0.0416],
+            ["land", 2, 99.99999, 9.99137, 0.0416],
+        ]);
+        expect(new Set(plan.waypoints.value.map((wp) => wp.uid)).size).toBe(3);
+        expect(plan.selectedWaypointUid.value).toBeNull();
+        expect(plan.editingWaypointUid.value).toBeNull();
+        const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
+        expect(stored.flightPlans.currentPlan.waypoints).toHaveLength(3);
+    });
+
+    it("signals a replaced plan, so that the map can show it, and not an edit", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        const loads = plan.planLoads.value;
+        plan.addWaypoint({ type: "flyover" });
+        plan.updateWaypoint(plan.waypoints.value[0].uid, { altitude: 200 });
+        expect(plan.planLoads.value).toBe(loads);
+
+        plan.replacePlan([]);
+        expect(plan.planLoads.value).toBe(loads + 1);
+    });
+
     it("fills the slots a positional waypoint leaves out with defaults", async () => {
         const { useFlightPlan } = await loadFlightPlan();
         const plan = useFlightPlan();
@@ -158,7 +205,9 @@ describe("useFlightPlan", () => {
         ]);
 
         replayed = inserts;
+        const loadsBefore = plan.planLoads.value;
         await plan.loadFromFC();
+        expect(plan.planLoads.value).toBe(loadsBefore + 1);
 
         expect(plan.waypoints.value.map(({ uid: _uid, ...wp }) => wp)).toEqual([
             {

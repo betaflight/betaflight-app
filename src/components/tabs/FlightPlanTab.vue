@@ -136,6 +136,7 @@ import MavlinkParamsPanel from "./mavlink/MavlinkParamsPanel.vue";
 import { useMavlinkSettingsRead } from "@/composables/useMavlinkSettingsRead";
 import { useMavlinkMissionAutoRead } from "@/composables/useMavlinkMissionAutoRead";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
+import { useMavlinkPlanReadStore } from "@/stores/mavlinkPlanRead";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useConnectionStore } from "@/stores/connection";
 import { useDialogStore } from "@/stores/dialog";
@@ -194,8 +195,22 @@ const isConnected = computed(() => connectionStore.connectionValid);
 const fcHasFlightPlan = computed(() => hasBuildOption("USE_FLIGHT_PLAN"));
 const canUseFC = computed(() => isConnected.value && fcHasFlightPlan.value);
 
+// A vehicle's first mission goes into an empty editor once. It is considered when a read completes, and
+// not before the local plan has loaded: until then the editor only looks empty.
+const planRead = useMavlinkPlanReadStore();
+const localPlanLoaded = ref(false);
+watch(
+    () => [mavlinkMission.readAt, localPlanLoaded.value] as const,
+    ([readAt, loaded]) => {
+        if (readAt !== null && loaded) {
+            planRead.considerFirstLoad(isConnected.value);
+        }
+    },
+);
+
 onMounted(async () => {
     loadPlan();
+    localPlanLoaded.value = true;
 
     if (canUseFC.value) {
         if (waypoints.value.length === 0) {

@@ -132,6 +132,8 @@ const state = reactive({
     selectedWaypointUid: null as string | null,
     editingWaypointUid: null as string | null,
     showEditorDialog: false,
+    /** Counts the times the whole plan was replaced by one from the FC or a vehicle. */
+    planLoads: 0,
 });
 
 // Shared computed properties
@@ -392,6 +394,17 @@ export function useFlightPlan() {
         console.log("Cleared all waypoints");
     };
 
+    // Replace the whole plan with waypoints from another source (a mission read over MAVLink). The values
+    // were checked by that source; the selection goes and the plan is saved locally, as loadFromFC does.
+    const replacePlan = (waypointData: readonly Omit<Waypoint, "uid" | "order">[]) => {
+        state.waypoints = waypointData.map((data, order) => ({ ...data, uid: crypto.randomUUID(), order }));
+        state.selectedWaypointUid = null;
+        state.editingWaypointUid = null;
+        state.planLoads++;
+        savePlan();
+        console.log(`Replaced the plan with ${state.waypoints.length} waypoints`);
+    };
+
     // Select waypoint (for UI highlighting)
     const selectWaypoint = (uid: string | null) => {
         state.selectedWaypointUid = uid;
@@ -522,6 +535,7 @@ export function useFlightPlan() {
             state.waypoints = waypoints;
             state.selectedWaypointUid = null;
             state.editingWaypointUid = null;
+            state.planLoads++;
 
             if (waypoints.length > 0) {
                 gui_log(i18n.getMessage("flightPlanLoadedFromFC"));
@@ -629,6 +643,8 @@ export function useFlightPlan() {
         }),
         selectedWaypoint, // Already a computed property
         editingWaypoint, // Already a computed property
+        /** Changes when a load replaced the whole plan, so a view can show the new one. Edits don't count. */
+        planLoads: computed(() => state.planLoads),
 
         // Methods
         loadPlan,
@@ -642,6 +658,7 @@ export function useFlightPlan() {
         removeWaypoint,
         reorderWaypoints,
         clearPlan,
+        replacePlan,
         selectWaypoint,
         editWaypoint,
         openAddWaypoint,

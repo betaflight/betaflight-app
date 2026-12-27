@@ -31,8 +31,15 @@ import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useLocatedMap } from "@/composables/useLocatedMap";
 import { getCssVar } from "@/js/utils/cssVar";
 
-const { waypoints, positionalWaypoints, selectedWaypointUid, selectWaypoint, addWaypointAtLocation, updateWaypoint } =
-    useFlightPlan();
+const {
+    waypoints,
+    positionalWaypoints,
+    selectedWaypointUid,
+    planLoads,
+    selectWaypoint,
+    addWaypointAtLocation,
+    updateWaypoint,
+} = useFlightPlan();
 
 // Map renders only positional waypoints (lat/lon meaningful); modifier types
 // have no horizontal position and would otherwise be plotted at (0, 0).
@@ -374,6 +381,9 @@ watch(
     () => updateMapFeatures(false),
     { deep: true },
 );
+
+// A plan loaded from the flight controller or a vehicle is another plan, possibly somewhere else: show it.
+watch(planLoads, () => updateMapFeatures(true));
 
 // Watch dragging state and update map to show green marker
 watch(

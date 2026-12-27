@@ -458,7 +458,8 @@ describe("guided commands", () => {
         const sent = lastInt();
         expect(sent).toMatchObject({
             command: MAV_CMD.NAV_TAKEOFF,
-            frame: MAV_FRAME.GLOBAL_RELATIVE_ALT_INT,
+            // Above home. MAV_FRAME_GLOBAL_RELATIVE_ALT supersedes the _INT frame.
+            frame: MAV_FRAME.GLOBAL_RELATIVE_ALT,
             x: 0x7fffffff,
             y: 0x7fffffff,
             z: 15,

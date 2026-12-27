@@ -87,10 +87,14 @@ export function orbitPeriodDs(speedCmS: number, settings: OrbitSettings): number
     return Math.min(Math.round((10 * 2 * Math.PI) / rateRads), 0xffff);
 }
 
+/** Commands whose item has no position and no altitude, so no coordinate frame: MAV_FRAME_MISSION. */
+const WITHOUT_FRAME = new Set<number>([MAV_CMD.DO_CHANGE_SPEED, MAV_CMD.NAV_DELAY, MAV_CMD.NAV_RETURN_TO_LAUNCH]);
+
 function item(command: number, fields: Partial<MissionItem> = {}): MissionItem {
     return {
         command,
-        frame: MAV_FRAME.GLOBAL_INT,
+        // AMSL. MAV_FRAME_GLOBAL supersedes MAV_FRAME_GLOBAL_INT; the firmware sends the same frames.
+        frame: WITHOUT_FRAME.has(command) ? MAV_FRAME.MISSION : MAV_FRAME.GLOBAL,
         param1: 0,
         param2: 0,
         param3: 0,
@@ -214,6 +218,159 @@ export function isPositionalItem(command: number): boolean {
         command === MAV_CMD.NAV_LAND ||
         command === MAV_CMD.NAV_TAKEOFF
     );
+}
+
+/** Why a mission item could not be read into the Flight Plan tab's editor. */
+export interface MissionUnreadable {
+    /** The item's position in the mission (0-based). */
+    item: number;
+    command: number;
+    /** The item's MAV_FRAME, for `frame`. */
+    frame: number;
+    kind: "command" | "frame" | "position" | "altitude" | "value";
+}
+
+/** The firmware's limit on an altitude (telemetry/mavlink_frame.c, MAVLINK_FRAME_ALT_LIMIT_M). */
+const ALTITUDE_LIMIT_M = 1_000_000;
+/** The firmware stores speeds in cm/s and durations in deciseconds, both as uint16_t. */
+const UINT16_MAX = 0xffff;
+
+const AMSL_FRAMES = new Set<number>([MAV_FRAME.GLOBAL, MAV_FRAME.GLOBAL_INT]);
+
+/** The altitude reference of a MAV_FRAME, for a label. */
+export function frameAltitudeReference(frame: number): "amsl" | "home" | "other" {
+    if (AMSL_FRAMES.has(frame)) {
+        return "amsl";
+    }
+    return frame === MAV_FRAME.GLOBAL_RELATIVE_ALT || frame === MAV_FRAME.GLOBAL_RELATIVE_ALT_INT ? "home" : "other";
+}
+
+/** A duration in seconds as deciseconds the firmware can store, or null. */
+function secondsToDs(seconds: number): number | null {
+    const ds = Math.round(seconds * 10);
+    return Number.isFinite(seconds) && seconds >= 0 && ds <= UINT16_MAX ? ds : null;
+}
+
+/**
+ * Converts mission items read from a vehicle to Flight Plan tab waypoints: the inverse of planToMissionItems,
+ * for the commands that function sends. A speed item sets the speed of the waypoints after it. Values keep
+ * the firmware's resolution (cm, cm/s, deciseconds) and are not rounded to the editor's display steps, so
+ * that a plan read and sent back is the same mission. An orbit's turns convert at the radius the item gives.
+ *
+ * Nothing is guessed: an item with another command, an altitude that is not AMSL, or a value out of range is
+ * listed in `unreadable` and left out. The mission protocol does not report a waypoint's climb rate or yaw
+ * behaviour, reads a figure 8 as a plain hold, and leaves yaw rate waypoints out; none of that can be known
+ * from the items.
+ */
+export function missionItemsToPlan(
+    items: readonly MissionItem[],
+    options: { orbit?: OrbitSettings } = {},
+): { waypoints: PlanWaypoint[]; unreadable: MissionUnreadable[] } {
+    const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
+    const waypoints: PlanWaypoint[] = [];
+    const unreadable: MissionUnreadable[] = [];
+    let speedCmS = 0;
+
+    items.forEach((it, index) => {
+        const reject = (kind: MissionUnreadable["kind"]) =>
+            unreadable.push({ item: index, command: it.command, frame: it.frame, kind });
+        const add = (type: string, fields: Partial<PlanWaypoint> = {}) =>
+            waypoints.push({
+                latitude: 0,
+                longitude: 0,
+                altitude: 0,
+                speed: 0,
+                type,
+                duration: 0,
+                pattern: "none",
+                ...fields,
+            });
+
+        if (it.command === MAV_CMD.DO_CHANGE_SPEED) {
+            // Ground speed or air speed, as the firmware takes both; -1 keeps the speed, -2 is the default.
+            const typed = it.param1 === SPEED_TYPE.GROUNDSPEED || it.param1 === SPEED_TYPE.AIRSPEED;
+            const next = Math.round(it.param2 * 100);
+            if (!typed || !Number.isFinite(it.param2)) {
+                reject("value");
+            } else if (it.param2 === -2) {
+                speedCmS = 0;
+            } else if (it.param2 === -1) {
+                // No change.
+            } else if (it.param2 <= 0 || next > UINT16_MAX) {
+                reject("value");
+            } else {
+                speedCmS = next;
+            }
+            return;
+        }
+
+        const positional =
+            it.command === MAV_CMD.NAV_WAYPOINT ||
+            it.command === MAV_CMD.NAV_LOITER_TIME ||
+            it.command === MAV_CMD.NAV_LOITER_TURNS ||
+            it.command === MAV_CMD.NAV_LAND ||
+            it.command === MAV_CMD.NAV_TAKEOFF;
+        const hasAltitude = positional || it.command === MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT;
+        if (!hasAltitude && it.command !== MAV_CMD.NAV_DELAY && it.command !== MAV_CMD.NAV_RETURN_TO_LAUNCH) {
+            return reject("command");
+        }
+        if (hasAltitude && !AMSL_FRAMES.has(it.frame)) {
+            return reject("frame");
+        }
+        if (hasAltitude && !(Number.isFinite(it.z) && Math.abs(it.z) <= ALTITUDE_LIMIT_M)) {
+            return reject("altitude");
+        }
+        if (positional && !(Math.abs(it.x) <= 90e7 && Math.abs(it.y) <= 180e7)) {
+            return reject("position");
+        }
+        const place = {
+            latitude: it.x / 1e7,
+            longitude: it.y / 1e7,
+            altitude: Math.round(it.z * 100) / FEET_TO_CM,
+            speed: speedCmS / KNOTS_TO_CMS,
+        };
+
+        switch (it.command) {
+            case MAV_CMD.NAV_WAYPOINT:
+            case MAV_CMD.NAV_LOITER_TIME: {
+                const ds = secondsToDs(it.param1);
+                if (ds === null) {
+                    return reject("value");
+                }
+                const type =
+                    it.command === MAV_CMD.NAV_LOITER_TIME
+                        ? "hold"
+                        : it.param3 > 0 || it.param3 < 0
+                          ? "flyby"
+                          : "flyover";
+                return add(type, { ...place, duration: ds / MINUTES_TO_DECISECONDS });
+            }
+            case MAV_CMD.NAV_LOITER_TURNS: {
+                // The period depends on the radius flown: the item's own when it gives one.
+                const radiusCm = it.param3 > 0 ? it.param3 * 100 : orbit.holdRadiusCm;
+                const ds = Math.round(it.param1 * orbitPeriodDs(speedCmS, { ...orbit, holdRadiusCm: radiusCm }));
+                if (!(it.param1 >= 0) || !(ds <= UINT16_MAX)) {
+                    return reject("value");
+                }
+                return add("hold", { ...place, duration: ds / MINUTES_TO_DECISECONDS, pattern: "orbit" });
+            }
+            case MAV_CMD.NAV_LAND:
+                return add("land", place);
+            case MAV_CMD.NAV_TAKEOFF:
+                return add("takeoff", place);
+            case MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT:
+                return add("alt_change", { altitude: place.altitude });
+            case MAV_CMD.NAV_DELAY: {
+                // A negative param1 is a time of day, which the firmware refuses.
+                const ds = secondsToDs(it.param1);
+                return ds === null ? reject("value") : add("delay", { duration: ds / MINUTES_TO_DECISECONDS });
+            }
+            default:
+                // NAV_RETURN_TO_LAUNCH keeps the speed in effect, as the firmware stores it.
+                return add("rtl", { speed: place.speed });
+        }
+    });
+    return { waypoints, unreadable };
 }
 
 /** What changed between the items sent and the items the vehicle kept, by the plan's waypoint position. */

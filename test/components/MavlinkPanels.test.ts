@@ -27,12 +27,14 @@ import { computed, defineComponent, h, ref } from "vue";
 const connection = vi.hoisted(() => ({ disconnect: vi.fn(), connect: vi.fn() }));
 const failsafe = vi.hoisted(() => ({ needsConfirm: false }));
 /** The Flight Plan tab's shared plan, as the mission panel sees it. */
-const flightPlan = vi.hoisted(() => ({ waypoints: { value: [] as unknown[] } }));
+const flightPlan = vi.hoisted(() => ({ waypoints: { value: [] as unknown[] }, replacePlan: vi.fn() }));
 vi.mock("../../src/composables/useFlightPlan", async () => {
     const { computed } = await import("vue");
     return {
         useFlightPlan: () => ({
             sortedWaypoints: computed(() => flightPlan.waypoints.value),
+            waypoints: computed(() => flightPlan.waypoints.value),
+            replacePlan: flightPlan.replacePlan,
         }),
     };
 });
@@ -91,11 +93,13 @@ import MavlinkVehicleMission from "../../src/components/tabs/mavlink/MavlinkVehi
 import { useMavlinkMissionAutoRead } from "../../src/composables/useMavlinkMissionAutoRead";
 import { useConnectionStore } from "../../src/stores/connection";
 import { useMavlinkMissionStore } from "../../src/stores/mavlinkMission";
+import { useMavlinkPlanReadStore } from "../../src/stores/mavlinkPlanRead";
 import { fromLonLat } from "ol/proj";
 import { useMavlinkControlStore } from "../../src/stores/mavlinkControl";
 import { useMavlinkSettingsRead } from "../../src/composables/useMavlinkSettingsRead";
 import {
     MAV_CMD,
+    MAV_FRAME,
     MAV_LANDED_STATE,
     MAV_MISSION_RESULT,
     MAV_MODE_FLAG,
@@ -1030,6 +1034,69 @@ describe("MavlinkMissionPanel", () => {
         expect(uploadPlan).not.toHaveBeenCalled();
         await click(wrapper, "mavlink-mission-confirm");
         expect(uploadPlan).toHaveBeenCalledWith(flightPlan.waypoints.value);
+    });
+
+    it("reads into the editor from the Read action, and asks before replacing waypoints", async () => {
+        flightPlan.waypoints.value = [planWaypoint];
+        const planRead = useMavlinkPlanReadStore();
+        const readIntoEditor = vi.fn().mockResolvedValue(undefined);
+        planRead.readIntoEditor = readIntoEditor;
+        const confirmRead = vi.fn();
+        planRead.confirm = confirmRead;
+        const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        await click(wrapper, "mavlink-mission-read");
+        expect(readIntoEditor).toHaveBeenCalledOnce();
+        expect(wrapper.find('[data-testid="mavlink-plan-replace"]').exists()).toBe(false);
+
+        planRead.question = {
+            waypoints: [],
+            unreadable: [
+                { item: 2, command: MAV_CMD.NAV_WAYPOINT, frame: MAV_FRAME.GLOBAL_RELATIVE_ALT, kind: "frame" },
+                { item: 4, command: MAV_CMD.NAV_SET_YAW_SPEED, frame: MAV_FRAME.GLOBAL, kind: "command" },
+            ],
+        };
+        await flushPromises();
+        const lines = wrapper.findAll('[data-testid="mavlink-plan-unreadable"] li').map((li) => li.text());
+        expect(lines).toEqual(["mavlinkPlanUnreadableFrame", "mavlinkPlanUnreadableCommand"]);
+        // What MAVLink never reports is always said.
+        expect(wrapper.text()).toContain("mavlinkPlanReadLimits");
+        await click(wrapper, "mavlink-plan-replace");
+        expect(confirmRead).toHaveBeenCalledOnce();
+    });
+
+    it("says what a load without a question brought in and left out, until dismissed", async () => {
+        const planRead = useMavlinkPlanReadStore();
+        const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        expect(wrapper.find('[data-testid="mavlink-plan-loaded"]').exists()).toBe(false);
+
+        planRead.loaded = {
+            waypoints: [],
+            unreadable: [{ item: 0, command: MAV_CMD.NAV_LOITER_UNLIM, frame: MAV_FRAME.GLOBAL, kind: "command" }],
+        };
+        await flushPromises();
+        const notice = wrapper.find('[data-testid="mavlink-plan-loaded"]');
+        expect(notice.text()).toContain("mavlinkPlanLoaded");
+        expect(notice.text()).toContain("mavlinkPlanUnreadableCommand");
+        expect(notice.text()).toContain("mavlinkPlanReadLimits");
+
+        await click(wrapper, "mavlink-plan-loaded-dismiss");
+        expect(wrapper.find('[data-testid="mavlink-plan-loaded"]').exists()).toBe(false);
+    });
+
+    it("labels an altitude by its frame: above sea level, above home, or the frame itself", async () => {
+        const waypoint = { command: MAV_CMD.NAV_WAYPOINT, param1: 0, param2: 0, param3: 0, param4: 0, x: 1, y: 2 };
+        mission.items = [
+            { ...waypoint, frame: MAV_FRAME.GLOBAL, z: 100 },
+            { ...waypoint, frame: MAV_FRAME.GLOBAL_RELATIVE_ALT, z: 30 },
+            { ...waypoint, frame: MAV_FRAME.GLOBAL_TERRAIN_ALT, z: 20 },
+        ];
+        const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        await flushPromises();
+        const rows = wrapper.findAll('[data-testid="mavlink-mission-items"] tbody tr').map((row) => row.text());
+        expect(rows[0]).toContain("mavlinkMissionAltitude");
+        expect(rows[0]).not.toContain("mavlinkMissionAltitudeHome");
+        expect(rows[1]).toContain("mavlinkMissionAltitudeHome");
+        expect(rows[2]).toContain("mavlinkMissionAltitudeFrame");
     });
 
     it("lists before the upload what MAVLink cannot carry, per waypoint", async () => {

@@ -52,8 +52,11 @@ const MODES_RETRY_MS = 1000;
 const MODES_ATTEMPTS = 3;
 /** COMPONENT_ARM_DISARM param2: force, which bypasses the arming checks. Never sent. */
 const ARM_NO_FORCE = 0;
-/** Guided targets are given relative to home; the firmware converts them to AMSL and refuses without a home fix. */
-const GUIDED_FRAME = MAV_FRAME.GLOBAL_RELATIVE_ALT_INT;
+/**
+ * Guided targets are given relative to home; the firmware converts them to AMSL and refuses without a home fix.
+ * MAV_FRAME_GLOBAL_RELATIVE_ALT supersedes the _INT frame of the same meaning.
+ */
+const GUIDED_FRAME = MAV_FRAME.GLOBAL_RELATIVE_ALT;
 /** DO_REPOSITION and DO_CHANGE_SPEED: use the vehicle's default speed. */
 const DEFAULT_SPEED = -1;
 const RESET_SPEED = -2;

@@ -35,6 +35,8 @@ import {
 import { MavlinkMissionClient } from "../../src/js/protocols/mavlink/mission";
 import {
     compareMissions,
+    frameAltitudeReference,
+    missionItemsToPlan,
     orbitPeriodDs,
     planToMissionItems,
     type MissionItem,
@@ -82,16 +84,39 @@ describe("planToMissionItems", () => {
         const { items } = planToMissionItems([wp({ altitude: 400, speed: 10, duration: 0.5 })], { orbit: ORBIT });
         // 10 kn = 514 cm/s, 400 ft = 12192 cm, 0.5 min = 300 ds.
         expect(items).toEqual([
-            expect.objectContaining({ command: MAV_CMD.DO_CHANGE_SPEED, param1: SPEED_TYPE.GROUNDSPEED, param2: 5.14 }),
+            expect.objectContaining({
+                command: MAV_CMD.DO_CHANGE_SPEED,
+                frame: MAV_FRAME.MISSION,
+                param1: SPEED_TYPE.GROUNDSPEED,
+                param2: 5.14,
+            }),
             expect.objectContaining({
                 command: MAV_CMD.NAV_WAYPOINT,
-                frame: MAV_FRAME.GLOBAL_INT,
+                // AMSL. MAV_FRAME_GLOBAL supersedes MAV_FRAME_GLOBAL_INT.
+                frame: MAV_FRAME.GLOBAL,
                 x: -338500000,
                 y: 1512100000,
                 z: 121.92,
                 param1: 30,
                 param3: 0,
             }),
+        ]);
+    });
+
+    it("names a coordinate frame only for items with a position or an altitude", () => {
+        const items = navItems([
+            wp({}),
+            wp({ type: "hold", duration: 1 }),
+            wp({ type: "takeoff" }),
+            wp({ type: "land" }),
+            wp({ type: "alt_change" }),
+            wp({ type: "delay", duration: 1 }),
+            wp({ type: "rtl" }),
+        ]);
+        expect(items.map((it) => it.frame)).toEqual([
+            ...Array(5).fill(MAV_FRAME.GLOBAL),
+            MAV_FRAME.MISSION,
+            MAV_FRAME.MISSION,
         ]);
     });
 
@@ -220,6 +245,311 @@ describe("planToMissionItems", () => {
             [MAV_CMD.NAV_TAKEOFF, -338500000],
             [MAV_CMD.NAV_LAND, -338500000],
         ]);
+    });
+});
+
+/** A waypoint as the firmware stores it (pg/flight_plan.h): degrees * 1e7, cm, cm/s, deciseconds. */
+interface StoredWaypoint {
+    type: "FLYOVER" | "FLYBY" | "HOLD" | "LAND" | "TAKEOFF" | "ALT_CHANGE" | "DELAY" | "RTL";
+    latitude?: number;
+    longitude?: number;
+    altitude?: number;
+    speed?: number;
+    duration?: number;
+    pattern?: "NONE" | "ORBIT" | "FIGURE8";
+}
+
+/**
+ * Mission items as the firmware encodes a stored plan for a download: a transcription of sendMissionItem and
+ * sendSpeedItem in telemetry/mavlink_mission.c (betaflight/betaflight#16142), with the float32 fields
+ * rounded as on the wire. `arrivalRadiusM` is ap_waypoint_arrival_radius, the pass radius of a fly-by.
+ */
+function firmwareItems(stored: readonly StoredWaypoint[], arrivalRadiusM = 2): MissionItem[] {
+    const nan = Number.NaN;
+    const items: MissionItem[] = [];
+    let speedInEffect = 0;
+    for (const wp of stored) {
+        const speed = wp.speed ?? 0;
+        const positional = wp.type !== "ALT_CHANGE" && wp.type !== "DELAY";
+        if (positional && speed !== speedInEffect) {
+            speedInEffect = speed;
+            items.push({
+                command: MAV_CMD.DO_CHANGE_SPEED,
+                frame: MAV_FRAME.MISSION,
+                param1: SPEED_TYPE.GROUNDSPEED,
+                param2: speed ? speed * 0.01 : -2,
+                param3: -1,
+                param4: 0,
+                x: 0,
+                y: 0,
+                z: 0,
+            });
+        }
+        const duration = wp.duration ?? 0;
+        const at = { x: wp.latitude ?? 0, y: wp.longitude ?? 0, z: (wp.altitude ?? 0) * 0.01 };
+        const item = (command: number, fields: Partial<MissionItem> = {}): MissionItem => ({
+            command,
+            frame: MAV_FRAME.GLOBAL,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            param4: nan,
+            ...at,
+            ...fields,
+        });
+        switch (wp.type) {
+            case "HOLD":
+                items.push(
+                    wp.pattern === "ORBIT"
+                        ? item(MAV_CMD.NAV_LOITER_TURNS, {
+                              param1: duration / orbitPeriodDs(speed, ORBIT),
+                              param3: ORBIT.holdRadiusCm * 0.01,
+                          })
+                        : item(MAV_CMD.NAV_LOITER_TIME, { param1: duration * 0.1 }),
+                );
+                break;
+            case "LAND":
+                items.push(item(MAV_CMD.NAV_LAND));
+                break;
+            case "TAKEOFF":
+                items.push(item(MAV_CMD.NAV_TAKEOFF));
+                break;
+            case "ALT_CHANGE":
+                items.push(item(MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT, { param4: 0, x: 0, y: 0 }));
+                break;
+            case "DELAY":
+                items.push(
+                    item(MAV_CMD.NAV_DELAY, {
+                        frame: MAV_FRAME.MISSION,
+                        param1: duration * 0.1,
+                        param2: -1,
+                        param3: -1,
+                        param4: -1,
+                        x: 0,
+                        y: 0,
+                        z: 0,
+                    }),
+                );
+                break;
+            case "RTL":
+                items.push(
+                    item(MAV_CMD.NAV_RETURN_TO_LAUNCH, { frame: MAV_FRAME.MISSION, param4: 0, x: 0, y: 0, z: 0 }),
+                );
+                break;
+            case "FLYBY":
+                items.push(item(MAV_CMD.NAV_WAYPOINT, { param1: duration * 0.1, param3: arrivalRadiusM }));
+                break;
+            default:
+                items.push(item(MAV_CMD.NAV_WAYPOINT, { param1: duration * 0.1 }));
+        }
+    }
+    return asWire(items);
+}
+
+describe("missionItemsToPlan", () => {
+    const FEET_TO_CM = 30.48;
+    const KNOTS_TO_CMS = 51.4444;
+
+    it("reads a mission as the firmware encodes it, in the editor's units", () => {
+        const { waypoints, unreadable } = missionItemsToPlan(
+            firmwareItems([
+                { type: "TAKEOFF", latitude: 521000000, longitude: 51000000, altitude: 3048, speed: 500 },
+                { type: "FLYOVER", latitude: 521010000, longitude: 51010000, altitude: 6096, speed: 500, duration: 25 },
+                { type: "FLYBY", latitude: 521020000, longitude: 51020000, altitude: 6096, speed: 823 },
+                { type: "ALT_CHANGE", altitude: 9144 },
+                { type: "DELAY", duration: 150 },
+                {
+                    type: "HOLD",
+                    latitude: 521030000,
+                    longitude: 51030000,
+                    altitude: 9144,
+                    duration: 600,
+                    pattern: "NONE",
+                },
+                {
+                    type: "HOLD",
+                    latitude: 521040000,
+                    longitude: 51040000,
+                    altitude: 9144,
+                    speed: 300,
+                    duration: 1200,
+                    pattern: "ORBIT",
+                },
+                { type: "RTL", speed: 300 },
+                { type: "LAND", latitude: 521000000, longitude: 51000000, altitude: 0, speed: 300 },
+            ]),
+            { orbit: ORBIT },
+        );
+        expect(unreadable).toEqual([]);
+        expect(waypoints.map((w) => `${w.type}/${w.pattern}`)).toEqual([
+            "takeoff/none",
+            "flyover/none",
+            "flyby/none",
+            "alt_change/none",
+            "delay/none",
+            "hold/none",
+            "hold/orbit",
+            "rtl/none",
+            "land/none",
+        ]);
+        expect(waypoints[0]).toMatchObject({ latitude: 52.1, longitude: 5.1 });
+        expect(waypoints.map((w) => Math.round(w.altitude * FEET_TO_CM))).toEqual([
+            3048, 6096, 6096, 9144, 0, 9144, 9144, 0, 0,
+        ]);
+        // Whole firmware units, not rounded to the editor's 0.1 kn and 0.1 min steps: 823 cm/s is 15.998 kn.
+        expect(waypoints.map((w) => Math.round(w.speed * KNOTS_TO_CMS))).toEqual([
+            500, 500, 823, 0, 0, 0, 300, 300, 300,
+        ]);
+        expect(waypoints[2].speed).toBeCloseTo(823 / KNOTS_TO_CMS, 9);
+        expect(waypoints.map((w) => Math.round(w.duration * 600))).toEqual([0, 25, 0, 0, 150, 600, 1200, 0, 0]);
+        expect(waypoints[1].duration).toBeCloseTo(25 / 600, 9);
+    });
+
+    it("gives back the plan it was made from: type, position, altitude, and the speed, duration and pattern each type uses", () => {
+        const plan = [
+            wp({ type: "takeoff", speed: 12, pattern: "none" }),
+            wp({ type: "flyover", latitude: -33.851, speed: 12, duration: 0.5, pattern: "none" }),
+            wp({ type: "flyby", latitude: -33.852, altitude: 250, speed: 20, pattern: "none" }),
+            wp({ type: "alt_change", altitude: 300, speed: 0, pattern: "none" }),
+            wp({ type: "delay", duration: 2, speed: 0, pattern: "none" }),
+            wp({ type: "hold", latitude: -33.853, speed: 0, duration: 3, pattern: "none" }),
+            wp({ type: "hold", latitude: -33.854, speed: 8, duration: 4, pattern: "circle" }),
+            wp({ type: "land", latitude: -33.855, altitude: 0, speed: 8, pattern: "none" }),
+        ];
+        const sent = planToMissionItems(plan, { orbit: ORBIT });
+        expect(sent.losses).toEqual([]);
+        const { waypoints, unreadable } = missionItemsToPlan(asWire(sent.items), { orbit: ORBIT });
+        expect(unreadable).toEqual([]);
+        expect(waypoints).toHaveLength(plan.length);
+        waypoints.forEach((read, index) => {
+            const wanted = plan[index];
+            expect(read.type).toBe(wanted.type);
+            // circle and orbit are one pattern.
+            expect(read.pattern).toBe(wanted.pattern === "circle" ? "orbit" : wanted.pattern);
+            const positional = !["alt_change", "delay"].includes(wanted.type);
+            if (positional) {
+                expect(read.latitude).toBeCloseTo(wanted.latitude, 7);
+                expect(read.longitude).toBeCloseTo(wanted.longitude, 7);
+                // Within the firmware's rounding to cm/s.
+                expect(Math.abs(read.speed - wanted.speed)).toBeLessThan(0.5 / KNOTS_TO_CMS + 1e-9);
+            }
+            if (wanted.type !== "delay") {
+                expect(Math.abs(read.altitude - wanted.altitude)).toBeLessThan(0.5 / FEET_TO_CM + 1e-9);
+            }
+            // Within a decisecond; an orbit's turns cross the wire as float32.
+            expect(Math.abs(read.duration - wanted.duration)).toBeLessThan(1.5 / 600);
+        });
+        // Sent again, it is the same mission.
+        const again = planToMissionItems(waypoints, { orbit: ORBIT });
+        expect(compareMissions(sent.items, asWire(again.items), { orbit: ORBIT })).toEqual([]);
+    });
+
+    it("applies a speed item to the waypoints after it, with -1 keeping the speed and -2 the default", () => {
+        const speed = (param2: number): MissionItem => ({
+            command: MAV_CMD.DO_CHANGE_SPEED,
+            frame: MAV_FRAME.MISSION,
+            param1: SPEED_TYPE.GROUNDSPEED,
+            param2,
+            param3: -1,
+            param4: 0,
+            x: 0,
+            y: 0,
+            z: 0,
+        });
+        const [waypoint] = navItems([wp({})]);
+        const { waypoints, unreadable } = missionItemsToPlan([
+            waypoint,
+            speed(5),
+            waypoint,
+            waypoint,
+            speed(-1),
+            waypoint,
+            speed(-2),
+            waypoint,
+        ]);
+        expect(unreadable).toEqual([]);
+        expect(waypoints.map((w) => Math.round(w.speed * KNOTS_TO_CMS))).toEqual([0, 500, 500, 500, 0]);
+    });
+
+    it("never takes a home-relative altitude as AMSL", () => {
+        const [amsl] = navItems([wp({})]);
+        for (const frame of [
+            MAV_FRAME.GLOBAL_RELATIVE_ALT,
+            MAV_FRAME.GLOBAL_RELATIVE_ALT_INT,
+            MAV_FRAME.GLOBAL_TERRAIN_ALT,
+            MAV_FRAME.MISSION,
+        ]) {
+            const { waypoints, unreadable } = missionItemsToPlan([{ ...amsl, frame }]);
+            expect(waypoints).toEqual([]);
+            expect(unreadable).toEqual([{ item: 0, command: MAV_CMD.NAV_WAYPOINT, frame, kind: "frame" }]);
+        }
+        expect(missionItemsToPlan([{ ...amsl, frame: MAV_FRAME.GLOBAL_INT }]).waypoints).toHaveLength(1);
+        const [altChange] = navItems([wp({ type: "alt_change" })]);
+        expect(missionItemsToPlan([{ ...altChange, frame: MAV_FRAME.GLOBAL_RELATIVE_ALT }]).unreadable[0].kind).toBe(
+            "frame",
+        );
+    });
+
+    it("lists what it cannot read, guesses nothing, and still reads the rest", () => {
+        const [waypoint] = navItems([wp({})]);
+        const [delay] = navItems([wp({ type: "delay", duration: 1 })]);
+        const speedItem = planToMissionItems([wp({ speed: 10 })]).items[0];
+        const { waypoints, unreadable } = missionItemsToPlan([
+            waypoint,
+            { ...waypoint, command: MAV_CMD.NAV_SET_YAW_SPEED },
+            { ...waypoint, command: MAV_CMD.NAV_LOITER_UNLIM },
+            { ...waypoint, x: 910000000 },
+            { ...waypoint, y: -1810000000 },
+            { ...waypoint, z: Number.NaN },
+            { ...waypoint, z: 2_000_000 },
+            { ...waypoint, param1: -5 },
+            { ...waypoint, param1: 7000 },
+            { ...delay, param1: -1 },
+            { ...speedItem, param1: 3 },
+            { ...speedItem, param2: 0 },
+            { ...speedItem, param2: Number.NaN },
+            waypoint,
+        ]);
+        expect(unreadable.map((u) => `${u.item}:${u.kind}`)).toEqual([
+            "1:command",
+            "2:command",
+            "3:position",
+            "4:position",
+            "5:altitude",
+            "6:altitude",
+            "7:value",
+            "8:value",
+            "9:value",
+            "10:value",
+            "11:value",
+            "12:value",
+        ]);
+        expect(waypoints).toHaveLength(2);
+        // An unreadable speed item changes no speed.
+        expect(waypoints[1].speed).toBe(0);
+    });
+
+    it("converts an orbit's turns at the radius the item gives", () => {
+        // At 2 kn (103 cm/s) a 20 m orbit takes far longer than a 2 m one, which turns at the rate cap.
+        const wide = { holdRadiusCm: 2000, maxVelocityCmS: 500 };
+        const [speedItem, orbit] = planToMissionItems([wp({ type: "hold", pattern: "orbit", duration: 2, speed: 2 })], {
+            orbit: wide,
+        }).items;
+        const read = (param3: number) =>
+            missionItemsToPlan([speedItem, { ...orbit, param3 }], { orbit: ORBIT }).waypoints[0].duration;
+        // The item's own radius of 20 m, not the 2 m of the settings.
+        expect(read(20)).toBeCloseTo(2, 2);
+        // No radius in the item: the settings' radius.
+        expect(read(0)).toBeCloseTo((orbit.param1 * orbitPeriodDs(103, ORBIT)) / 600, 2);
+        expect(read(0)).toBeLessThan(1);
+    });
+
+    it("names the altitude reference of a frame", () => {
+        expect(frameAltitudeReference(MAV_FRAME.GLOBAL)).toBe("amsl");
+        expect(frameAltitudeReference(MAV_FRAME.GLOBAL_INT)).toBe("amsl");
+        expect(frameAltitudeReference(MAV_FRAME.GLOBAL_RELATIVE_ALT)).toBe("home");
+        expect(frameAltitudeReference(MAV_FRAME.GLOBAL_RELATIVE_ALT_INT)).toBe("home");
+        expect(frameAltitudeReference(MAV_FRAME.GLOBAL_TERRAIN_ALT)).toBe("other");
     });
 });
 

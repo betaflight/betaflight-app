@@ -167,7 +167,7 @@ If not, see <http://www.gnu.org/licenses/>.
 
         <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
             <p>{{ confirmBody }}</p>
-            <ul v-if="confirmDetails.length" class="text-sm list-disc ps-5 mt-2" data-testid="mavlink-guided-details">
+            <ul v-if="confirmDetails.length" class="list-disc ps-5 mt-2" data-testid="mavlink-guided-details">
                 <li v-for="detail in confirmDetails" :key="detail.text" :class="{ 'text-warning': detail.warning }">
                     {{ detail.text }}
                 </li>

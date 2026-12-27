@@ -52,9 +52,9 @@ If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { useTranslation } from "i18next-vue";
-import { MAV_CMD } from "@/js/protocols/mavlink/definitions";
+import { MAV_CMD, MAV_FRAME } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
-import type { MissionItem } from "@/js/protocols/mavlink/missionItems";
+import { frameAltitudeReference, type MissionItem } from "@/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
@@ -82,6 +82,19 @@ function itemLabel(item: MissionItem): string {
     return key ? t(key) : mavlinkEnumName(MAV_CMD, item.command);
 }
 
+/** The altitude with its reference: an item's frame says whether it is AMSL or above home. */
+function altitudeText(item: MissionItem): string {
+    const altitude = item.z.toFixed(1);
+    switch (frameAltitudeReference(item.frame)) {
+        case "amsl":
+            return t("mavlinkMissionAltitude", { altitude });
+        case "home":
+            return t("mavlinkMissionAltitudeHome", { altitude });
+        default:
+            return t("mavlinkMissionAltitudeFrame", { altitude, frame: mavlinkEnumName(MAV_FRAME, item.frame) });
+    }
+}
+
 function itemValue(item: MissionItem): string {
     switch (item.command) {
         // NAV_SET_YAW_SPEED's param2 is a vehicle speed too.
@@ -90,8 +103,11 @@ function itemValue(item: MissionItem): string {
             return t("mavlinkMissionSpeedValue", { speed: item.param2.toFixed(1) });
         case MAV_CMD.NAV_DELAY:
             return t("mavlinkMissionSeconds", { seconds: item.param1.toFixed(0) });
+        // No position and no altitude.
+        case MAV_CMD.NAV_RETURN_TO_LAUNCH:
+            return "";
         default:
-            return t("mavlinkMissionAltitude", { altitude: item.z.toFixed(1) });
+            return altitudeText(item);
     }
 }
 </script>

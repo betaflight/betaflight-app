@@ -183,6 +183,20 @@ describe("FlightPlanTab clear flow", () => {
         wrapper.unmount();
     });
 
+    it("considers a vehicle's first mission for the editor when a read completes, telling whether MSP is connected", async () => {
+        const { wrapper } = await mountTab();
+        const { useMavlinkMissionStore } = await import("@/stores/mavlinkMission");
+        const { useMavlinkPlanReadStore } = await import("@/stores/mavlinkPlanRead");
+        const consider = vi.fn();
+        useMavlinkPlanReadStore().considerFirstLoad = consider;
+        expect(consider).not.toHaveBeenCalled();
+
+        useMavlinkMissionStore().readAt = Date.now();
+        await flushPromises();
+        expect(consider).toHaveBeenCalledExactlyOnceWith(true);
+        wrapper.unmount();
+    });
+
     it("clears local plan after FC clear succeeds", async () => {
         sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
             cb?.(["ok"], null);

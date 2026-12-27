@@ -26,6 +26,7 @@ import { MavlinkMissionClient, type MissionClientOptions } from "../js/protocols
 import {
     compareMissions,
     DEFAULT_ORBIT_SETTINGS,
+    missionItemsToPlan,
     planToMissionItems,
     type MissionDifference,
     type MissionItem,
@@ -202,6 +203,11 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         return true;
     }
 
+    /** The mission as last read, as Flight Plan tab waypoints; null when none was read. */
+    function itemsAsPlan(): ReturnType<typeof missionItemsToPlan> | null {
+        return items.value ? missionItemsToPlan(items.value, { orbit: orbitSettings() }) : null;
+    }
+
     /** Call after the stored plan was written, or may have been, outside this link. */
     function markPossiblyOutdated(): void {
         outdatedMarks++;
@@ -279,6 +285,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         vehicleMissionId,
         stale,
         download,
+        itemsAsPlan,
         markPossiblyOutdated,
         uploadPlan,
         clear,
