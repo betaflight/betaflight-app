@@ -137,6 +137,9 @@ describe("PreflightTab", () => {
             const lookup = deferLocation(action);
             wrapper = mountTab();
             await flushPromises();
+            const airspace = () =>
+                preflight.launchStatus.value.checks.find((check) => check.nameKey === "preflightCheckAirspace");
+            expect(airspace()?.label).toBe("preflightAirspaceClear");
             const stop = watch(
                 () => preflight.location.latitude,
                 () => {
@@ -150,6 +153,9 @@ describe("PreflightTab", () => {
                 lookup.finish(51.5, -0.1);
                 await pending;
                 expect(wrapper).toBeUndefined();
+                expect(preflight.location.latitude).toBe(51.5);
+                expect(preflight.notams.lastFetched).toBeNull();
+                expect(airspace()?.level).toBe("unknown");
                 expect(mocks.refreshAll).not.toHaveBeenCalled();
             } finally {
                 stop();
