@@ -72,6 +72,8 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     const vehicleId = ref(0);
     const lastHeartbeatAt = ref(0);
     const autopilotVersion = shallowRef<MavlinkAutopilotVersion | null>(null);
+    /** The requests for AUTOPILOT_VERSION ended without an answer; what the vehicle supports stays unknown. */
+    const versionGaveUp = ref(false);
     // Ticks while connected so heartbeat freshness is reactive.
     const now = ref(Date.now());
 
@@ -111,6 +113,9 @@ export const useMavlinkStore = defineStore("mavlink", () => {
             (autopilotVersion.value.capabilities & BigInt(MAV_PROTOCOL_CAPABILITY.MISSION_INT)) === 0n,
     );
 
+    /** What the vehicle supports is known, or will not be: nothing waits for AUTOPILOT_VERSION any more. */
+    const versionSettled = computed(() => autopilotVersion.value !== null || versionGaveUp.value);
+
     function clearTimers(): void {
         if (clock) {
             clearInterval(clock);
@@ -131,6 +136,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
         vehicle.value = null;
         lastHeartbeatAt.value = 0;
         autopilotVersion.value = null;
+        versionGaveUp.value = false;
     }
 
     function requestAutopilotVersion(attempt = 1): void {
@@ -151,9 +157,14 @@ export const useMavlinkStore = defineStore("mavlink", () => {
             param6: 0,
             param7: 0,
         });
-        if (attempt < AUTOPILOT_VERSION_ATTEMPTS) {
-            versionTimer = setTimeout(() => requestAutopilotVersion(attempt + 1), AUTOPILOT_VERSION_RETRY_MS);
-        }
+        versionTimer = setTimeout(() => {
+            if (attempt < AUTOPILOT_VERSION_ATTEMPTS) {
+                requestAutopilotVersion(attempt + 1);
+            } else {
+                versionTimer = null;
+                versionGaveUp.value = true;
+            }
+        }, AUTOPILOT_VERSION_RETRY_MS);
     }
 
     function onHeartbeat(frame: MavlinkFrame<"HEARTBEAT">): void {
@@ -344,6 +355,9 @@ export const useMavlinkStore = defineStore("mavlink", () => {
         vehicleId,
         lastHeartbeatAt,
         autopilotVersion,
+        versionSettled,
+        /** The time, ticking while connected, for ages shown to the user. */
+        now,
         vehicleAlive,
         isBetaflight,
         armed,

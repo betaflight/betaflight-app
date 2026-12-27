@@ -75,6 +75,8 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     const missionState = ref<number | null>(null);
     /** A mission is paused, so "continue" has something to resume. */
     const missionPaused = computed(() => missionState.value === MISSION_STATE.PAUSED);
+    /** The vehicle flies its mission now; it refuses an upload or a clear until the mission is paused. */
+    const missionActive = computed(() => missionState.value === MISSION_STATE.ACTIVE);
     /** The number of modes the vehicle reports; null before the first AVAILABLE_MODES. */
     const modeCount = ref<number | null>(null);
     const modesSeq = ref<number | null>(null);
@@ -303,6 +305,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         selectableModes,
         currentMode,
         missionPaused,
+        missionActive,
         fetchModes,
         setMode,
         arm,

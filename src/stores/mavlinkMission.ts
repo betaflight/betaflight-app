@@ -74,6 +74,17 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     /** The vehicle's id for the mission read; 0 when the firmware has none. */
     const loadedMissionId = ref(0);
     const busy = ref(false);
+    /** When `items` was read (ms since the epoch); null before a read. */
+    const readAt = ref<number | null>(null);
+    /** The last read did not finish, so `items` is not what the vehicle has now, or is missing. */
+    const readFailed = ref(false);
+    /**
+     * The stored plan was written, or may have been, by another way than this link (a save or clear over
+     * MSP), so `items` may no longer be the vehicle's mission. Set by markPossiblyOutdated().
+     */
+    const possiblyOutdated = ref(false);
+    /** Counts the marks: a read answers for the plan as it was when the read started. */
+    let outdatedMarks = 0;
     const lastUpload = shallowRef<MissionUploadReport | null>(null);
     /** MISSION_CURRENT: the item being flown or next, and the vehicle's count and id. */
     const currentSeq = ref<number | null>(null);
@@ -116,6 +127,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             client = null;
             items.value = null;
             loadedMissionId.value = 0;
+            readAt.value = null;
+            readFailed.value = false;
+            possiblyOutdated.value = false;
             lastUpload.value = null;
             currentSeq.value = null;
             vehicleTotal.value = null;
@@ -160,15 +174,38 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         }
     }
 
+    /** Publishes a mission read from the vehicle. `marks` is the count of marks when its read started. */
+    function publish(read: MissionItem[], missionId: number, marks: number): void {
+        items.value = read;
+        loadedMissionId.value = missionId;
+        readAt.value = Date.now();
+        readFailed.value = false;
+        // A plan written after the read started is not in what was read.
+        if (marks === outdatedMarks) {
+            possiblyOutdated.value = false;
+        }
+    }
+
     /** Reads the stored mission. Resolves false when the vehicle stopped answering. */
     async function download(): Promise<boolean> {
+        const marks = outdatedMarks;
+        const used = client;
         const result = await run((c) => c.download());
         if (!result?.items) {
+            // A read the vehicle change cancelled says nothing about the vehicle now selected.
+            if (used !== null && used === client) {
+                readFailed.value = true;
+            }
             return false;
         }
-        items.value = result.items;
-        loadedMissionId.value = result.missionId;
+        publish(result.items, result.missionId, marks);
         return true;
+    }
+
+    /** Call after the stored plan was written, or may have been, outside this link. */
+    function markPossiblyOutdated(): void {
+        outdatedMarks++;
+        possiblyOutdated.value = true;
     }
 
     /**
@@ -189,10 +226,15 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
                 return { result: upload.result, losses: intended.losses, differences: [], verified: false };
             }
 
+            const marks = outdatedMarks;
             const kept = await c.download();
-            if (kept.items && c === client) {
-                items.value = kept.items;
-                loadedMissionId.value = kept.missionId;
+            if (c === client) {
+                if (kept.items) {
+                    publish(kept.items, kept.missionId, marks);
+                } else {
+                    // The vehicle has the new mission, and what is listed here is the old one.
+                    readFailed.value = true;
+                }
             }
             return {
                 result: upload.result,
@@ -212,10 +254,10 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
 
     /** Clears the stored mission. Resolves with the MAV_MISSION_RESULT, or null with no answer. */
     async function clear(): Promise<number | null> {
+        const marks = outdatedMarks;
         const result = await run((c) => c.clear());
         if (result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
-            items.value = [];
-            loadedMissionId.value = 0;
+            publish([], 0, marks);
         }
         return result;
     }
@@ -228,12 +270,16 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         items,
         loadedMissionId,
         busy,
+        readAt,
+        readFailed,
+        possiblyOutdated,
         lastUpload,
         currentSeq,
         vehicleTotal,
         vehicleMissionId,
         stale,
         download,
+        markPossiblyOutdated,
         uploadPlan,
         clear,
         setClientOptions,

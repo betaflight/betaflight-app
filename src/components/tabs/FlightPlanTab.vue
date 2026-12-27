@@ -51,9 +51,7 @@
                 <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                     <div class="flex flex-col gap-4">
                         <MavlinkControlPanel />
-                        <UiBox type="neutral" :title="$t('mavlinkMissionTitle')">
-                            <MavlinkMissionList />
-                        </UiBox>
+                        <MavlinkVehicleMission />
                     </div>
                     <div class="flex flex-col gap-4">
                         <MavlinkTelemetryPanel />
@@ -127,16 +125,17 @@ import WaypointEditor from "./FlightPlan/WaypointEditor.vue";
 import FlightPlanMap from "./FlightPlan/FlightPlanMap.vue";
 import ElevationProfile from "./FlightPlan/ElevationProfile.vue";
 import SubtabNav from "@/components/elements/SubtabNav.vue";
-import UiBox from "@/components/elements/UiBox.vue";
 import MavlinkLinkPanel from "./mavlink/MavlinkLinkPanel.vue";
 import MavlinkMissionPanel from "./mavlink/MavlinkMissionPanel.vue";
-import MavlinkMissionList from "./mavlink/MavlinkMissionList.vue";
+import MavlinkVehicleMission from "./mavlink/MavlinkVehicleMission.vue";
 import MavlinkGuidedPanel from "./mavlink/MavlinkGuidedPanel.vue";
 import MavlinkControlPanel from "./mavlink/MavlinkControlPanel.vue";
 import MavlinkTelemetryPanel from "./mavlink/MavlinkTelemetryPanel.vue";
 import MavlinkStatusPanel from "./mavlink/MavlinkStatusPanel.vue";
 import MavlinkParamsPanel from "./mavlink/MavlinkParamsPanel.vue";
 import { useMavlinkSettingsRead } from "@/composables/useMavlinkSettingsRead";
+import { useMavlinkMissionAutoRead } from "@/composables/useMavlinkMissionAutoRead";
+import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useConnectionStore } from "@/stores/connection";
 import { useDialogStore } from "@/stores/dialog";
@@ -161,7 +160,21 @@ const viewItems = computed(() => [
     { label: t("flightPlanViewFly"), value: "fly" },
 ]);
 
-useMavlinkSettingsRead();
+const { settled: settingsSettled } = useMavlinkSettingsRead();
+useMavlinkMissionAutoRead({ settingsSettled, planWriteBusy: isSaving });
+const mavlinkMission = useMavlinkMissionStore();
+
+/**
+ * Runs a save or clear over MSP. Afterwards the mission read over MAVLink may no longer be the stored plan,
+ * also when the attempt failed part-way.
+ */
+async function writeToFC(write: () => Promise<void>): Promise<boolean> {
+    try {
+        return await runSave(write);
+    } finally {
+        mavlinkMission.markPossiblyOutdated();
+    }
+}
 
 const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();
 const connectionStore = useConnectionStore();
@@ -197,7 +210,7 @@ const handleSave = async () => {
     if (!canUseFC.value) {
         return;
     }
-    await runSave(saveToFC);
+    await writeToFC(saveToFC);
 };
 
 const handleLoad = async () => {
@@ -220,7 +233,7 @@ const confirmClear = async () => {
     showClearDialog.value = false;
     if (canUseFC.value) {
         const confirmedUids = new Set(waypoints.value.map((wp) => wp.uid));
-        if (!(await runSave(clearOnFC))) {
+        if (!(await writeToFC(clearOnFC))) {
             return;
         }
         clearPlan(confirmedUids);

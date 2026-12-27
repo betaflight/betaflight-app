@@ -71,6 +71,14 @@ If not, see <http://www.gnu.org/licenses/>.
                 </UButton>
             </div>
 
+            <p
+                v-if="!mavlink.armed"
+                :class="['text-sm', mspConnected ? 'text-warning' : 'text-muted']"
+                data-testid="mavlink-arm-msp-note"
+            >
+                {{ $t(mspConnected ? "mavlinkArmMspConnected" : "mavlinkArmMspHelp") }}
+            </p>
+
             <output v-if="outcome" :class="['block text-sm', outcome.ok ? 'text-muted' : 'text-error']">
                 {{ outcome.text }}
             </output>
@@ -96,6 +104,7 @@ import SettingRow from "@/components/elements/SettingRow.vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import { useMavlinkCommandOutcome } from "@/composables/useMavlinkCommandOutcome";
 import { useMavlinkConfirmation } from "@/composables/useMavlinkConfirmation";
+import { useConnectionStore } from "@/stores/connection";
 import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore } from "@/stores/mavlinkControl";
 
@@ -104,6 +113,8 @@ type Action = "arm" | "disarm" | "rtl";
 const { t } = useTranslation();
 const mavlink = useMavlinkStore();
 const control = useMavlinkControlStore();
+/** An MSP connection sets the firmware's arming block, which also refuses an arm over MAVLink. */
+const mspConnected = computed(() => useConnectionStore().connectionValid);
 
 const { busy, outcome, run } = useMavlinkCommandOutcome();
 const { confirming, ask, cancel, take } = useMavlinkConfirmation<Action>();

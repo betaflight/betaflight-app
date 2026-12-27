@@ -20,11 +20,7 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkMissionTitle')" :help="$t('mavlinkMissionHelp')">
-        <UiBox v-if="mission.stale" role="alert" data-testid="mavlink-mission-stale" highlight>
-            <p class="text-sm">
-                {{ $t("mavlinkMissionStale") }}
-            </p>
-        </UiBox>
+        <MavlinkMissionNotice />
 
         <MavlinkMissionList />
 
@@ -54,7 +50,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <UButton
                     :disabled="mission.busy || mavlink.missionUnsupported || plan.length === 0"
                     data-testid="mavlink-mission-upload"
-                    @click="confirming = 'upload'"
+                    @click="ask('upload')"
                 >
                     {{ $t("mavlinkMissionUpload", { count: plan.length }) }}
                 </UButton>
@@ -63,19 +59,39 @@ If not, see <http://www.gnu.org/licenses/>.
                     variant="soft"
                     :disabled="mission.busy || mavlink.missionUnsupported"
                     data-testid="mavlink-mission-clear"
-                    @click="confirming = 'clear'"
+                    @click="ask('clear')"
                 >
                     {{ $t("mavlinkMissionClear") }}
                 </UButton>
             </div>
         </template>
 
-        <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="confirming = null">
-            <p>{{ confirming === "upload" ? $t("mavlinkMissionUploadConfirm") : $t("mavlinkMissionClearConfirm") }}</p>
+        <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
+            <!-- The firmware refuses a change to the mission it flies, and accepts it while paused. -->
+            <p v-if="control.missionActive" data-testid="mavlink-mission-pause-first">
+                {{ $t("mavlinkMissionPauseFirst") }}
+            </p>
+            <template v-else>
+                <p>
+                    {{ confirming === "upload" ? $t("mavlinkMissionUploadConfirm") : $t("mavlinkMissionClearConfirm") }}
+                </p>
+                <p v-if="control.missionPaused" class="mt-2 text-warning" data-testid="mavlink-mission-paused-note">
+                    {{
+                        confirming === "upload"
+                            ? $t("mavlinkMissionUploadPausedNote")
+                            : $t("mavlinkMissionClearPausedNote")
+                    }}
+                </p>
+            </template>
             <template #footer>
                 <div class="flex gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="confirming = null">{{ $t("cancel") }}</UButton>
-                    <UButton color="warning" data-testid="mavlink-mission-confirm" @click="confirm">
+                    <UButton variant="soft" color="neutral" @click="cancel()">{{ $t("cancel") }}</UButton>
+                    <UButton
+                        v-if="!control.missionActive"
+                        color="warning"
+                        data-testid="mavlink-mission-confirm"
+                        @click="confirm"
+                    >
                         {{ confirmTitle }}
                     </UButton>
                 </div>
@@ -85,24 +101,29 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed } from "vue";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import MavlinkMissionList from "./MavlinkMissionList.vue";
+import MavlinkMissionNotice from "./MavlinkMissionNotice.vue";
+import { useMavlinkConfirmation } from "@/composables/useMavlinkConfirmation";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { MAV_MISSION_RESULT } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
 import { useMavlinkStore } from "@/stores/mavlink";
+import { useMavlinkControlStore } from "@/stores/mavlinkControl";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
 const { t } = useTranslation();
 const mavlink = useMavlinkStore();
 const mission = useMavlinkMissionStore();
+const control = useMavlinkControlStore();
 const { sortedWaypoints } = useFlightPlan();
 
 const ACCEPTED = MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
-const confirming = ref<"upload" | "clear" | null>(null);
+// A confirmation belongs to the vehicle it was asked about; another vehicle taking over withdraws it.
+const { confirming, ask, cancel, take } = useMavlinkConfirmation<"upload" | "clear">();
 const plan = computed(() => sortedWaypoints.value);
 const report = computed(() => mission.lastUpload);
 
@@ -149,8 +170,7 @@ const notes = computed(() => {
 });
 
 function confirm(): void {
-    const action = confirming.value;
-    confirming.value = null;
+    const action = take();
     if (action === "upload") {
         void mission.uploadPlan(plan.value);
     } else if (action === "clear") {

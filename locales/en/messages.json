@@ -9843,7 +9843,7 @@
         "message": "Altitude / speed / heading / throttle"
     },
     "mavlinkHudValues": {
-        "message": "{{alt}} m, {{speed}} m/s, {{heading}}°, {{throttle}} %"
+        "message": "{{alt}} m AMSL, {{speed}} m/s, {{heading}}°, {{throttle}} %"
     },
     "mavlinkRatesTitle": {
         "message": "Message rates"
@@ -10037,6 +10037,12 @@
     "mavlinkArmUnsupported": {
         "message": "This firmware was built without remote arming."
     },
+    "mavlinkArmMspHelp": {
+        "message": "The flight controller refuses to arm while this app is connected to it over USB/MSP, and after USB was unplugged without Disconnect."
+    },
+    "mavlinkArmMspConnected": {
+        "message": "This app is connected over USB/MSP. If that is this flight controller, it refuses to arm until you disconnect there."
+    },
     "mavlinkResultNoAnswer": {
         "message": "No answer from the flight controller."
     },
@@ -10062,6 +10068,57 @@
         "message": "H",
         "description": "One letter drawn on the map marker of the home point"
     },
+    "mavlinkCraftNoFix": {
+        "message": "Craft: no position with a GPS fix yet, so it is not on the map."
+    },
+    "mavlinkCraftCurrent": {
+        "message": "Craft: position is current."
+    },
+    "mavlinkCraftLastKnown": {
+        "message": "Craft: last known position, {{age}} s old."
+    },
+    "mavlinkGuidedClearedLinkClosed": {
+        "message": "The link closed, so the craft, the mission and the target were cleared."
+    },
+    "mavlinkGuidedClearedOtherVehicle": {
+        "message": "Another vehicle answers on the link, or this one came back after a silence and may be another aircraft. The craft, the mission and the target were cleared."
+    },
+    "mavlinkGuidedOnGround": {
+        "message": "Go to and Orbit are off: the vehicle reports that it is on the ground."
+    },
+    "mavlinkGuidedInAir": {
+        "message": "Take off is off: the vehicle reports that it is in the air."
+    },
+    "mavlinkGuidedConfirmDistance": {
+        "message": "Distance from the craft: {{distance}} m."
+    },
+    "mavlinkGuidedConfirmDistanceUnknown": {
+        "message": "Distance from the craft: unknown, because the vehicle reported no position with a GPS fix."
+    },
+    "mavlinkGuidedConfirmAltitude": {
+        "message": "Altitude: {{altitude}} m above home."
+    },
+    "mavlinkGuidedConfirmAltitudeKept": {
+        "message": "Altitude: the current altitude is kept."
+    },
+    "mavlinkGuidedConfirmStalePosition": {
+        "message": "The craft position is {{age}} s old, so the craft may be somewhere else now."
+    },
+    "mavlinkGuidedMissionUnread": {
+        "message": "The vehicle's mission was not read, so what it will fly is not shown here."
+    },
+    "mavlinkGuidedMissionMayDiffer": {
+        "message": "The mission shown here may not be the one on the vehicle."
+    },
+    "mavlinkGuidedFirstWaypointDistance": {
+        "message": "The first waypoint is {{distance}} m from the craft."
+    },
+    "mavlinkGuidedFirstWaypointUnknown": {
+        "message": "The distance from the craft to the first waypoint is unknown."
+    },
+    "mavlinkGuidedReadFirst": {
+        "message": "Read mission first"
+    },
     "mavlinkGuidedAltitude": {
         "message": "Altitude (m above home)"
     },
@@ -10076,9 +10133,6 @@
     },
     "mavlinkGuidedOrbitRadius": {
         "message": "Orbit radius (m)"
-    },
-    "mavlinkGuidedCurrentAltitude": {
-        "message": "the current altitude"
     },
     "mavlinkGuidedTakeoff": {
         "message": "Take off"
@@ -10114,10 +10168,10 @@
         "message": "Land where the vehicle is now?"
     },
     "mavlinkGuidedGoToConfirm": {
-        "message": "Fly to the target at {{altitude}} m above home and hold there?"
+        "message": "Fly to the target and hold there?"
     },
     "mavlinkGuidedOrbitConfirm": {
-        "message": "Fly to the target and circle it at {{altitude}} m above home?"
+        "message": "Fly to the target and circle it?"
     },
     "mavlinkGuidedResumeConfirm": {
         "message": "Continue the mission from where it was interrupted?"
@@ -10145,6 +10199,33 @@
     },
     "mavlinkMissionStale": {
         "message": "The mission on the flight controller changed since it was read here. Read it again."
+    },
+    "mavlinkMissionReadFailed": {
+        "message": "The mission could not be read from the vehicle."
+    },
+    "mavlinkMissionPossiblyOutdated": {
+        "message": "The plan was saved or cleared over USB/MSP since this mission was read, so it may be outdated."
+    },
+    "mavlinkMissionNoId": {
+        "message": "This vehicle reports no mission id, so a change may go undetected."
+    },
+    "mavlinkMissionAsLastRead": {
+        "message": "As last read from the vehicle at {{time}}."
+    },
+    "mavlinkMissionCurrentItem": {
+        "message": "Current item: {{seq}} of {{total}}."
+    },
+    "mavlinkVehicleMissionHelp": {
+        "message": "The mission stored on the vehicle, as last read over MAVLink. It is read when a vehicle connects and when the vehicle reports that its mission changed. Change it in the Plan view."
+    },
+    "mavlinkMissionPauseFirst": {
+        "message": "The vehicle is flying its mission, and the flight controller does not change a mission while it flies it. Pause the mission first."
+    },
+    "mavlinkMissionUploadPausedNote": {
+        "message": "The mission is paused. The new mission starts at its first item, and Continue mission will no longer work."
+    },
+    "mavlinkMissionClearPausedNote": {
+        "message": "The mission is paused. After a clear, Continue mission will no longer work."
     },
     "mavlinkMissionItem": {
         "message": "Item"

@@ -19,36 +19,59 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { watch } from "vue";
+import { computed, ref, watch, type ComputedRef } from "vue";
 import { useMavlinkStore } from "../stores/mavlink";
 import { useMavlinkParamsStore } from "../stores/mavlinkParams";
 
 /**
  * Reads the MAVLink settings of each vehicle once it says it serves them; another vehicle has its own.
  * Call it once, where the MAVLink panels are hosted.
+ *
+ * @returns `settled`: nothing more comes from this read for the present vehicle. Its settings were read,
+ * the read failed, or the vehicle does not offer them (or never said what it offers).
  */
-export function useMavlinkSettingsRead(): void {
+export function useMavlinkSettingsRead(): { settled: ComputedRef<boolean> } {
     const mavlink = useMavlinkStore();
     const params = useMavlinkParamsStore();
     /** The vehicle a read was started for. A read that failed is not repeated until the user asks. */
     let startedFor: number | null = null;
+    const finishedFor = ref<number | null>(null);
+    const vehicleKey = computed(() => (mavlink.vehicle ? mavlink.vehicleId : null));
 
     watch(
         () => ({
-            vehicle: mavlink.vehicle ? mavlink.vehicleId : null,
+            vehicle: vehicleKey.value,
             ready: mavlink.supportsParams && mavlink.vehicleAlive,
             // Another load (the CLI list, a reload) blocks this read; it starts when that load ends.
             loading: params.loading,
         }),
         ({ vehicle, ready, loading }) => {
-            if (vehicle === null || !ready || loading || startedFor === vehicle || params.loadedFrom === "mavlink") {
+            if (vehicle === null || !ready || loading || startedFor === vehicle) {
+                return;
+            }
+            if (params.loadedFrom === "mavlink") {
+                finishedFor.value = vehicle;
                 return;
             }
             startedFor = vehicle;
-            params.load().catch((error: unknown) => {
-                console.warn("MAVLink settings: the read failed", error);
-            });
+            params
+                .load()
+                .catch((error: unknown) => {
+                    console.warn("MAVLink settings: the read failed", error);
+                })
+                .finally(() => {
+                    finishedFor.value = vehicle;
+                });
         },
         { immediate: true },
     );
+
+    const settled = computed(() => {
+        if (vehicleKey.value === null || !mavlink.versionSettled) {
+            return false;
+        }
+        return !mavlink.supportsParams || finishedFor.value === vehicleKey.value;
+    });
+
+    return { settled };
 }

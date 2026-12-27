@@ -120,6 +120,63 @@ export function vehicleHeartbeat(
     );
 }
 
+type FrameHeader = { sysid?: number; compid?: number; seq?: number };
+
+/** GPS_RAW_INT with a fix type (GPS_FIX_TYPE: 3 is a 3D fix, 1 is no fix). */
+export function gpsFixFrame(fixType = 3, header: FrameHeader = {}): Uint8Array {
+    return vehicleFrame(
+        "GPS_RAW_INT",
+        {
+            time_usec: 0n,
+            fix_type: fixType,
+            lat: 0,
+            lon: 0,
+            alt: 0,
+            eph: 0,
+            epv: 0,
+            vel: 0,
+            cog: 0,
+            satellites_visible: 12,
+        },
+        header,
+    );
+}
+
+/** GLOBAL_POSITION_INT at a position in degrees. */
+export function positionFrame(lat: number, lon: number, header: FrameHeader = {}): Uint8Array {
+    return vehicleFrame(
+        "GLOBAL_POSITION_INT",
+        {
+            time_boot_ms: 0,
+            lat: Math.round(lat * 1e7),
+            lon: Math.round(lon * 1e7),
+            alt: 0,
+            relative_alt: 0,
+            vx: 0,
+            vy: 0,
+            vz: 0,
+            hdg: 0,
+        },
+        header,
+    );
+}
+
+/** EXTENDED_SYS_STATE with a MAV_LANDED_STATE. */
+export function landedFrame(landedState: number, header: FrameHeader = {}): Uint8Array {
+    return vehicleFrame("EXTENDED_SYS_STATE", { vtol_state: 0, landed_state: landedState }, header);
+}
+
+/** Several frames as one chunk off the wire. */
+export function chunk(...frames: Uint8Array[]): Uint8Array {
+    const out = new Uint8Array(frames.reduce((total, frame) => total + frame.length, 0));
+    let offset = 0;
+    for (const frame of frames) {
+        out.set(frame, offset);
+        offset += frame.length;
+    }
+    return out;
+}
+
 export interface VehicleParam {
     id: string;
     type: number;

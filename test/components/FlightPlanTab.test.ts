@@ -110,7 +110,7 @@ async function mountTab({ withGlobalDialog = false } = {}) {
                 UiBox: true,
                 MavlinkLinkPanel: true,
                 MavlinkMissionPanel: true,
-                MavlinkMissionList: true,
+                MavlinkVehicleMission: true,
                 MavlinkGuidedPanel: GuidedStub,
                 MavlinkControlPanel: true,
                 MavlinkTelemetryPanel: true,
@@ -166,6 +166,20 @@ describe("FlightPlanTab clear flow", () => {
         expect(plan.waypoints.value).toHaveLength(1);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
+        wrapper.unmount();
+    });
+
+    it("marks the mission read over MAVLink as possibly outdated after a clear on the FC, also a failed one", async () => {
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            cb?.(["###ERROR IN waypoint: FAILED"], null);
+        });
+        const { wrapper } = await mountTab();
+        const { useMavlinkMissionStore } = await import("@/stores/mavlinkMission");
+        const mission = useMavlinkMissionStore();
+        expect(mission.possiblyOutdated).toBe(false);
+
+        await triggerClearConfirm(wrapper);
+        expect(mission.possiblyOutdated).toBe(true);
         wrapper.unmount();
     });
 

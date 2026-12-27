@@ -20,6 +20,9 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkGuidedTitle')" :help="$t('mavlinkGuidedHelp')" class="mavlink-guided">
+        <UiBox v-if="clearedReason" role="status" data-testid="mavlink-guided-cleared" highlight>
+            <p class="text-sm">{{ $t(clearedReason) }}</p>
+        </UiBox>
         <div class="grid grid-cols-1 xl:grid-cols-[2fr_1fr] gap-4">
             <div ref="mapContainerRef" class="map-container">
                 <div ref="mapRef" class="map" data-testid="mavlink-guided-map"></div>
@@ -37,6 +40,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                 </div>
 
+                <output class="block text-sm text-muted" data-testid="mavlink-craft-state">{{ craftText }}</output>
                 <p class="text-sm text-muted">
                     {{
                         target
@@ -109,16 +113,20 @@ If not, see <http://www.gnu.org/licenses/>.
 
                 <div class="grid grid-cols-2 gap-2">
                     <UButton
-                        :disabled="!ready || altitude === null"
+                        :disabled="!ready || altitude === null || inAir"
                         data-testid="mavlink-takeoff"
                         @click="ask('takeoff')"
                     >
                         {{ $t("mavlinkGuidedTakeoff") }}
                     </UButton>
-                    <UButton :disabled="!ready || !target" data-testid="mavlink-goto" @click="ask('goTo')">
+                    <UButton :disabled="!ready || !target || onGround" data-testid="mavlink-goto" @click="ask('goTo')">
                         {{ $t("mavlinkGuidedGoTo") }}
                     </UButton>
-                    <UButton :disabled="!ready || !target" data-testid="mavlink-orbit" @click="ask('orbit')">
+                    <UButton
+                        :disabled="!ready || !target || onGround"
+                        data-testid="mavlink-orbit"
+                        @click="ask('orbit')"
+                    >
                         {{ $t("mavlinkGuidedOrbit") }}
                     </UButton>
                     <UButton
@@ -147,6 +155,10 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                 </div>
 
+                <p v-if="flightStateNote" class="text-sm text-muted" data-testid="mavlink-flight-state-note">
+                    {{ $t(flightStateNote) }}
+                </p>
+
                 <output v-if="outcome" :class="['block text-sm', outcome.ok ? 'text-muted' : 'text-error']">
                     {{ outcome.text }}
                 </output>
@@ -155,9 +167,24 @@ If not, see <http://www.gnu.org/licenses/>.
 
         <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
             <p>{{ confirmBody }}</p>
+            <ul v-if="confirmDetails.length" class="text-sm list-disc ps-5 mt-2" data-testid="mavlink-guided-details">
+                <li v-for="detail in confirmDetails" :key="detail.text" :class="{ 'text-warning': detail.warning }">
+                    {{ detail.text }}
+                </li>
+            </ul>
             <template #footer>
                 <div class="flex gap-2 justify-end">
                     <UButton variant="soft" color="neutral" @click="cancel()">{{ $t("cancel") }}</UButton>
+                    <UButton
+                        v-if="offerRead"
+                        variant="soft"
+                        :loading="mission.busy"
+                        :disabled="mission.busy"
+                        data-testid="mavlink-guided-read-first"
+                        @click="mission.download()"
+                    >
+                        {{ $t("mavlinkGuidedReadFirst") }}
+                    </UButton>
                     <UButton color="warning" data-testid="mavlink-guided-confirm" @click="confirm">
                         {{ confirmTitle }}
                     </UButton>
@@ -175,6 +202,7 @@ import type MapBrowserEvent from "ol/MapBrowserEvent";
 import { LineString, Point } from "ol/geom";
 import { Vector as LayerVector } from "ol/layer";
 import { fromLonLat, toLonLat } from "ol/proj";
+import { getDistance } from "ol/sphere";
 import { Vector as SourceVector } from "ol/source";
 import { Circle, Fill, RegularShape, Stroke, Style, Text } from "ol/style";
 import UiBox from "@/components/elements/UiBox.vue";
@@ -188,6 +216,7 @@ import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore, type GuidedTarget } from "@/stores/mavlinkControl";
 import { useMavlinkTelemetryStore } from "@/stores/mavlinkTelemetry";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
+import { MAV_LANDED_STATE } from "@/js/protocols/mavlink/definitions";
 import { isPositionalItem } from "@/js/protocols/mavlink/missionItems";
 
 type Action = "takeoff" | "land" | "goTo" | "orbit" | "resume" | "startMission";
@@ -228,14 +257,45 @@ const { confirming, ask, cancel, take } = useMavlinkConfirmation<Action>();
 
 const ready = computed(() => mavlink.vehicleAlive && !busy.value);
 
+// Actions by flight state, as the vehicle reports it. An unknown state disables nothing, and Pause and Land
+// are never disabled by it: the report could be wrong.
+/** The firmware refuses Go to and Orbit on the ground. */
+const onGround = computed(() => telemetry.landedState === MAV_LANDED_STATE.ON_GROUND);
+const inAir = computed(() => telemetry.landedState === MAV_LANDED_STATE.IN_AIR);
+const flightStateNote = computed(() => {
+    if (onGround.value) {
+        return "mavlinkGuidedOnGround";
+    }
+    return inAir.value ? "mavlinkGuidedInAir" : null;
+});
+
+/** Whole seconds since the craft's last position with a fix. */
+const craftAgeS = computed(() =>
+    telemetry.lastFix ? Math.max(0, Math.floor((mavlink.now - telemetry.lastFix.at) / 1000)) : 0,
+);
+const craftText = computed(() => {
+    if (!mavlink.vehicle) {
+        return "";
+    }
+    if (!telemetry.lastFix) {
+        return t("mavlinkCraftNoFix");
+    }
+    return telemetry.fixCurrent ? t("mavlinkCraftCurrent") : t("mavlinkCraftLastKnown", { age: craftAgeS.value });
+});
+
+/** Why the panel was emptied, until the user picks a target again or a vehicle answers on a new link. */
+const clearedReason = ref<string | null>(null);
+
 // A target and its values were chosen for one vehicle: they go when the link closes or the link adopts
 // another vehicle. A target picked before any vehicle answered stays.
 watch(
     () => (mavlink.vehicle ? mavlink.vehicleId : null),
-    (_vehicle, previous) => {
+    (vehicle, previous) => {
         if (previous === null) {
+            clearedReason.value = null;
             return;
         }
+        clearedReason.value = vehicle === null ? "mavlinkGuidedClearedLinkClosed" : "mavlinkGuidedClearedOtherVehicle";
         targetLat.value = null;
         targetLon.value = null;
         altitude.value = DEFAULT_ALTITUDE_M;
@@ -281,8 +341,91 @@ const ACTIONS: Record<Action, { title: string; body: string; send: () => Promise
 const confirmTitle = computed(() => (confirming.value ? t(ACTIONS[confirming.value].title) : ""));
 const confirmBody = computed(() =>
     confirming.value
-        ? t(ACTIONS[confirming.value].body, { altitude: altitude.value ?? t("mavlinkGuidedCurrentAltitude") })
+        ? // Only Take off names the altitude here; Go to and Orbit list it with the target.
+          t(ACTIONS[confirming.value].body, { altitude: altitude.value })
         : "",
+);
+
+interface ConfirmDetail {
+    text: string;
+    warning?: boolean;
+}
+
+/** Metres between the craft's last position with a fix and a point, or null with no such position. */
+function distanceFromCraft(point: { lat: number; lon: number }): number | null {
+    const craft = telemetry.lastFix;
+    return craft ? getDistance([craft.lon, craft.lat], [point.lon, point.lat]) : null;
+}
+
+/** An old craft position makes every distance from it doubtful. */
+function stalePositionDetail(): ConfirmDetail[] {
+    return telemetry.lastFix && !telemetry.fixCurrent
+        ? [{ text: t("mavlinkGuidedConfirmStalePosition", { age: craftAgeS.value }), warning: true }]
+        : [];
+}
+
+function targetDetails(): ConfirmDetail[] {
+    const point = target.value;
+    if (!point) {
+        return [];
+    }
+    const distance = distanceFromCraft(point);
+    return [
+        { text: t("mavlinkGuidedTarget", { lat: point.lat.toFixed(6), lon: point.lon.toFixed(6) }) },
+        {
+            text:
+                distance === null
+                    ? t("mavlinkGuidedConfirmDistanceUnknown")
+                    : t("mavlinkGuidedConfirmDistance", { distance: distance.toFixed(0) }),
+            warning: distance === null,
+        },
+        {
+            text:
+                altitude.value === null
+                    ? t("mavlinkGuidedConfirmAltitudeKept")
+                    : t("mavlinkGuidedConfirmAltitude", { altitude: altitude.value }),
+        },
+        ...stalePositionDetail(),
+    ];
+}
+
+/** The mission shown here is not known to be the one the vehicle would start. */
+const missionDoubtful = computed(
+    () => mission.items === null || mission.stale || mission.readFailed || mission.possiblyOutdated,
+);
+
+function startMissionDetails(): ConfirmDetail[] {
+    const details: ConfirmDetail[] = [];
+    if (mission.items === null) {
+        details.push({ text: t("mavlinkGuidedMissionUnread"), warning: true });
+    } else if (missionDoubtful.value) {
+        details.push({ text: t("mavlinkGuidedMissionMayDiffer"), warning: true });
+    }
+    const first = mission.items?.find((item) => isPositionalItem(item.command) && (item.x !== 0 || item.y !== 0));
+    const distance = first ? distanceFromCraft({ lat: first.x / 1e7, lon: first.y / 1e7 }) : null;
+    details.push({
+        text:
+            distance === null
+                ? t("mavlinkGuidedFirstWaypointUnknown")
+                : t("mavlinkGuidedFirstWaypointDistance", { distance: distance.toFixed(0) }),
+    });
+    return [...details, ...(distance === null ? [] : stalePositionDetail())];
+}
+
+const confirmDetails = computed<ConfirmDetail[]>(() => {
+    switch (confirming.value) {
+        case "goTo":
+        case "orbit":
+            return targetDetails();
+        case "startMission":
+            return startMissionDetails();
+        default:
+            return [];
+    }
+});
+/** Start mission offers to read the mission first when what is shown may not be what the vehicle has. */
+const offerRead = computed(
+    () => confirming.value === "startMission" && missionDoubtful.value && !mavlink.missionUnsupported,
 );
 
 function guidedTarget(): GuidedTarget {
@@ -391,18 +534,19 @@ function place(feature: Feature<Point>, point: { lat: number; lon: number } | nu
 
 function updateVehicle(): void {
     const map = instance.value;
-    const position = telemetry.position;
+    const fix = telemetry.lastFix;
     if (!map) {
         return;
     }
-    // No position (the link dropped, or another vehicle has yet to report one): hide the craft, and
-    // centre on the next position reported.
-    if (!position) {
+    // No position with a fix (the link dropped, another vehicle has yet to report one, or this one never
+    // had a fix): hide the craft, and centre on the next one reported. A last known position stays drawn;
+    // the text beside the map gives its age.
+    if (!fix) {
         map.iconFeature.setStyle(new Style());
         centredOnVehicle = false;
         return;
     }
-    const coordinate = fromLonLat([position.lon, position.lat]);
+    const coordinate = fromLonLat([fix.lon, fix.lat]);
     map.iconGeometry.setCoordinates(coordinate);
     map.iconFeature.setStyle(map.iconStyleGPS);
     if (!centredOnVehicle) {
@@ -424,9 +568,14 @@ watch(
     () => (centredOnVehicle = false),
     { flush: "sync" },
 );
-watch(() => telemetry.position, updateVehicle);
+watch(() => telemetry.lastFix, updateVehicle);
 watch(() => telemetry.home, updateHome);
-watch(target, () => place(targetFeature, target.value));
+watch(target, () => {
+    place(targetFeature, target.value);
+    if (target.value) {
+        clearedReason.value = null;
+    }
+});
 watch(() => [mission.items, mission.currentSeq], updateMission);
 </script>
 

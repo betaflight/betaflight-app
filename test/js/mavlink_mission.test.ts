@@ -573,4 +573,62 @@ describe("useMavlinkMissionStore", () => {
         expect(await mission.clear()).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
         expect(mission.items).toEqual([]);
     });
+
+    it("records when the mission was read", async () => {
+        expect(mission.readAt).toBeNull();
+        vehicle.mission = navItems(plan);
+        const before = Date.now();
+        await mission.download();
+        expect(mission.readAt).toBeGreaterThanOrEqual(before);
+    });
+
+    it("marks the mission possibly outdated after a plan write elsewhere, until it is read again", async () => {
+        await mission.uploadPlan(plan);
+        expect(mission.possiblyOutdated).toBe(false);
+        mission.markPossiblyOutdated();
+        expect(mission.possiblyOutdated).toBe(true);
+        await mission.download();
+        expect(mission.possiblyOutdated).toBe(false);
+    });
+
+    it("keeps the mark for a plan written while the read was under way", async () => {
+        vehicle.mission = navItems(plan);
+        const read = mission.download();
+        mission.markPossiblyOutdated();
+        expect(await read).toBe(true);
+        expect(mission.possiblyOutdated).toBe(true);
+    });
+
+    it("drops the mark, the read time and a failed read with the vehicle they were about", async () => {
+        vi.useFakeTimers();
+        await mission.uploadPlan(plan);
+        mission.markPossiblyOutdated();
+        await vi.advanceTimersByTimeAsync(3000);
+        transport.receive(vehicleHeartbeat({ sysid: 2 }));
+        expect(mission.possiblyOutdated).toBe(false);
+        expect(mission.readAt).toBeNull();
+        expect(mission.readFailed).toBe(false);
+        vi.useRealTimers();
+    });
+
+    it("says the read failed when the vehicle stops answering, and keeps what was read before", async () => {
+        await mission.uploadPlan(plan);
+        const read = mission.items;
+        vi.useFakeTimers();
+        vehicle.ignore.MISSION_REQUEST_LIST = 100;
+        const download = mission.download();
+        // Heartbeats keep the vehicle the same one while the transfer times out.
+        for (let elapsed = 0; elapsed < 60_000; elapsed += 1000) {
+            await vi.advanceTimersByTimeAsync(1000);
+            transport.receive(vehicleHeartbeat());
+        }
+        expect(await download).toBe(false);
+        expect(mission.readFailed).toBe(true);
+        expect(mission.items).toBe(read);
+        vi.useRealTimers();
+
+        vehicle.ignore.MISSION_REQUEST_LIST = 0;
+        expect(await mission.download()).toBe(true);
+        expect(mission.readFailed).toBe(false);
+    });
 });
