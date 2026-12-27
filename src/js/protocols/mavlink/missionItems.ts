@@ -24,6 +24,7 @@ import {
     KNOTS_TO_CMS,
     MINUTES_TO_DECISECONDS,
     MIN_ALTITUDE_FT,
+    UINT16_MAX,
     isModifierWaypointType,
 } from "../../flight_plan_limits";
 import { MAV_CMD, MAV_FRAME, SPEED_TYPE } from "./definitions";
@@ -97,7 +98,7 @@ export function orbitPeriodDs(speedCmS: number, settings: OrbitSettings): number
     const cappedCmS = speedCmS > 0 ? Math.min(speedCmS, settings.maxVelocityCmS) : settings.maxVelocityCmS;
     const cruiseMps = Math.max(cappedCmS / 100, FP_MIN_CRUISE_MPS);
     const rateRads = Math.min(cruiseMps, radiusM * FP_PATTERN_MAX_RATE_RADS) / radiusM;
-    return Math.min(Math.round((10 * 2 * Math.PI) / rateRads), 0xffff);
+    return Math.min(Math.round((10 * 2 * Math.PI) / rateRads), UINT16_MAX);
 }
 
 /** A NAV_WAYPOINT with a pass radius is a fly-by; the firmware reads any radius but 0 as one. */
@@ -187,15 +188,16 @@ export function planToMissionItems(
                 }
                 // A fixed wing circles at its loiter radius and cruise speed (flight_plan_nav_wing.c), which
                 // are not known here, so the turns of its orbit cannot be given: it becomes a timed hold.
-                const wingOrbit = options.fixedWing === true && wp.pattern !== "none" && wp.pattern !== "figure8";
+                const orbits = wp.pattern !== "none" && wp.pattern !== "figure8";
+                const wingOrbit = options.fixedWing === true && orbits;
                 if (wingOrbit) {
                     losses.push({ waypoint: index, kind: "wingOrbit" });
                 }
                 // The turns are worked out with the vehicle's hold radius and maximum velocity.
-                if (!wingOrbit && wp.pattern !== "none" && wp.pattern !== "figure8" && options.orbitKnown === false) {
+                if (orbits && !wingOrbit && options.orbitKnown === false) {
                     losses.push({ waypoint: index, kind: "orbitSettings" });
                 }
-                if (wp.pattern === "none" || wp.pattern === "figure8" || wingOrbit) {
+                if (!orbits || wingOrbit) {
                     // The firmware reads LOITER_TIME as a hold with no pattern, LOITER_TURNS as an orbit.
                     items.push(item(MAV_CMD.NAV_LOITER_TIME, { ...position, param1: durationDs / 10 }));
                 } else {
@@ -268,8 +270,6 @@ export interface MissionUnreadable {
 const ALTITUDE_LIMIT_M = 1_000_000;
 /** The editor's lowest altitude: a waypoint below it could not be edited or moved. */
 const ALTITUDE_MIN_M = (MIN_ALTITUDE_FT * FEET_TO_CM) / 100;
-/** The firmware stores speeds in cm/s and durations in deciseconds, both as uint16_t. */
-const UINT16_MAX = 0xffff;
 
 const AMSL_FRAMES = new Set<number>([MAV_FRAME.GLOBAL, MAV_FRAME.GLOBAL_INT]);
 
@@ -416,6 +416,8 @@ export interface MissionDifference {
 
 /** Metres: altitudes cross the wire as float32. */
 const ALTITUDE_TOLERANCE_M = 0.01;
+/** Metres per second: speeds cross the wire as float32 and are stored in whole cm/s. */
+const SPEED_TOLERANCE_MS = 0.01;
 /** Deciseconds: the firmware stores durations in whole deciseconds. */
 const DURATION_TOLERANCE_DS = 1.5;
 
@@ -449,7 +451,7 @@ export function compareMissions(
         if (hasAltitude && Math.abs(got.item.z - wanted.item.z) > ALTITUDE_TOLERANCE_M) {
             differences.push({ waypoint, kind: "altitude" });
         }
-        if (positional && Math.abs(got.speed - wanted.speed) > 0.01) {
+        if (positional && Math.abs(got.speed - wanted.speed) > SPEED_TOLERANCE_MS) {
             differences.push({ waypoint, kind: "speed" });
         }
         if (wanted.item.command === MAV_CMD.NAV_WAYPOINT && isFlyBy(wanted.item) !== isFlyBy(got.item)) {

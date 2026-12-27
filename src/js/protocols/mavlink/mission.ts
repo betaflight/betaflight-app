@@ -22,7 +22,7 @@
 import type { AnyMavlinkFrame } from "./codec";
 import { MAV_MISSION_RESULT, MAV_MISSION_TYPE } from "./definitions";
 import type { MissionItem } from "./missionItems";
-import { addressedTo, type ParamSender, type ParamTarget } from "./params";
+import { addressedTo, type MavlinkSender, type MavlinkTarget } from "./addressing";
 
 export interface MissionClientOptions {
     /** How long to wait for the vehicle before asking again. */
@@ -36,7 +36,7 @@ export interface MissionClientOptions {
      */
     uploadIdleMs?: number;
     /** This ground station's ids. With them, a reply that names another recipient is not taken. */
-    self?: ParamTarget;
+    self?: MavlinkTarget;
 }
 
 export interface MissionDownload {
@@ -61,7 +61,7 @@ export class MavlinkMissionClient {
     private readonly timeoutMs: number;
     private readonly attempts: number;
     private readonly uploadIdleMs: number;
-    private readonly self: ParamTarget | null;
+    private readonly self: MavlinkTarget | null;
     private readonly waiters = new Set<Waiter>();
     private busy: Promise<unknown> = Promise.resolve();
     /** Ends the transfer in progress as unanswered; run by dispose(). */
@@ -69,8 +69,8 @@ export class MavlinkMissionClient {
     private disposed = false;
 
     constructor(
-        private readonly sender: ParamSender,
-        private readonly target: ParamTarget,
+        private readonly sender: MavlinkSender,
+        private readonly target: MavlinkTarget,
         options: MissionClientOptions = {},
     ) {
         this.timeoutMs = options.timeoutMs ?? 1500;

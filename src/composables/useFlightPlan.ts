@@ -33,20 +33,19 @@ import {
     KNOTS_TO_CMS,
     MINUTES_TO_DECISECONDS,
     COORDINATE_DECIMALS,
+    DEFAULT_ALTITUDE_FT,
+    DEFAULT_SPEED_KTS,
     MIN_ALTITUDE_FT,
+    UINT16_MAX,
     isModifierWaypointType,
 } from "../js/flight_plan_limits";
 import { useFlightPlanUnits } from "./useFlightPlanUnits";
-import { withSaveFailureMessage, type SaveFailureTagged } from "./useSaving";
+import { useSaving, withSaveFailureMessage, type SaveFailureTagged } from "./useSaving";
+import { useMavlinkMissionStore } from "../stores/mavlinkMission";
 
 const { altitudeUnit, altitudeToDisplay } = useFlightPlanUnits();
-const UINT16_MAX = 0xffff;
-
 const STORAGE_KEY = "flightPlans";
-const DEFAULT_ALTITUDE = 400;
 const DEFAULT_TYPE = "flyover";
-const DEFAULT_SPEED = 10; // knots
-const MAX_VERT_RATE_CMS = 0xffff; // firmware uint16_t vertRate
 
 // Type mapping (configurator → firmware)
 const TYPE_TO_CLI: Record<string, string | undefined> = {
@@ -74,7 +73,7 @@ const CLI_TO_TYPE: Record<string, string | undefined> = {
     RTL: "rtl",
 };
 
-export const defaultPatternFor = (type: string | undefined): string => (type === "hold" ? "circle" : "none");
+export const defaultPatternFor = (type: string | undefined): string => (type === "hold" ? "orbit" : "none");
 
 // RTL flies home, so it has no position of its own either.
 export const hasWaypointPosition = (type: string | undefined) => !isModifierWaypointType(type) && type !== "rtl";
@@ -82,7 +81,6 @@ export const hasWaypointPosition = (type: string | undefined) => !isModifierWayp
 // Pattern mapping (configurator → firmware)
 const PATTERN_TO_CLI: Record<string, string | undefined> = {
     none: "NONE",
-    circle: "ORBIT",
     orbit: "ORBIT",
     figure8: "FIGURE8",
 };
@@ -144,7 +142,58 @@ const state = reactive({
      * it says what the flight controller did, and "saved" is still true of what it stores.
      */
     fcOutcome: null as { ok: boolean; text: string } | null,
+    /**
+     * The exchange with the flight controller over USB/MSP that runs now. It is kept here and not in
+     * the tab, because an exchange goes on when the tab is left: its CLI commands stay queued. The tab
+     * that is opened again must find it, or a second exchange would be sent in between the first.
+     */
+    fcExchange: null as FcExchange | null,
+    /**
+     * Why the plan in the editor is not the one in the app's own storage: reading or storing it there
+     * failed. Null when the last of either worked. The tab shows it: what is not stored is lost when
+     * the app closes.
+     */
+    storageError: null as string | null,
 });
+
+/** The app's storage failed: said in the log, and kept for the tab. */
+function reportStorage(key: "flightPlanLoadError" | "flightPlanSaveError", error: unknown): void {
+    console.error("Flight plan storage:", error);
+    state.storageError = i18n.getMessage(key);
+    gui_log(state.storageError);
+}
+
+export type FcExchange = "load" | "save" | "clear";
+
+// Reports a failed exchange in the log and swallows a wait that a tab change cancelled, as for every save.
+const { runSave } = useSaving();
+
+/**
+ * Runs one exchange with the flight controller; a second one is refused while it runs.
+ * @returns true when it ran to the end, false when it failed, was cancelled or was refused
+ */
+async function runExchange(kind: FcExchange, run: () => Promise<void>): Promise<boolean> {
+    if (state.fcExchange !== null) {
+        return false;
+    }
+    state.fcExchange = kind;
+    try {
+        return await runSave(async () => {
+            try {
+                await run();
+            } finally {
+                if (kind !== "load") {
+                    // The mission read over MAVLink may no longer be the stored plan, also when the
+                    // write failed part-way. Marked before the exchange is over, which the automatic
+                    // read waits for: a read that starts after it answers for the plan as written.
+                    useMavlinkMissionStore().markPossiblyOutdated();
+                }
+            }
+        });
+    } finally {
+        state.fcExchange = null;
+    }
+}
 
 /**
  * The waypoint being edited is gone, or the whole plan was replaced: the editor closes with it. Left
@@ -185,10 +234,6 @@ const sortedWaypoints = computed(() => {
 // rely on lat/lon and would otherwise plot modifier waypoints at (0,0).
 const positionalWaypoints = computed(() => {
     return sortedWaypoints.value.filter((wp) => hasWaypointPosition(wp.type));
-});
-
-const selectedWaypoint = computed(() => {
-    return state.waypoints.find((wp) => wp.uid === state.selectedWaypointUid);
 });
 
 const editingWaypoint = computed(() => {
@@ -252,14 +297,20 @@ export function useFlightPlan() {
         try {
             const stored = getConfig<StoredFlightPlans | undefined>(STORAGE_KEY);
             const storedWaypoints = stored?.flightPlans?.currentPlan?.waypoints;
+            if (storedWaypoints !== undefined && !Array.isArray(storedWaypoints)) {
+                throw new TypeError("The stored plan's waypoints are not a list");
+            }
             if (storedWaypoints) {
-                state.waypoints = storedWaypoints;
+                // Earlier versions of the app offered "circle" beside "orbit"; the firmware has one orbit.
+                state.waypoints = storedWaypoints.map((wp) =>
+                    wp.pattern === "circle" ? { ...wp, pattern: "orbit" } : wp,
+                );
             } else {
                 state.waypoints = [];
             }
+            state.storageError = null;
         } catch (error) {
-            console.error("Failed to load flight plan:", error);
-            gui_log(i18n.getMessage("flightPlanLoadError"));
+            reportStorage("flightPlanLoadError", error);
             state.waypoints = [];
         }
     };
@@ -281,10 +332,12 @@ export function useFlightPlan() {
                     },
                 },
             };
+            // A write the storage refuses (it is full, say) is not seen here: setConfig only puts it in
+            // the console (betaflight-app issue 5994).
             setConfig(planData);
+            state.storageError = null;
         } catch (error) {
-            console.error("Failed to save flight plan:", error);
-            gui_log(i18n.getMessage("flightPlanSaveError"));
+            reportStorage("flightPlanSaveError", error);
         }
     };
 
@@ -300,8 +353,8 @@ export function useFlightPlan() {
             uid: crypto.randomUUID(),
             latitude: waypointData.latitude ?? 0,
             longitude: waypointData.longitude ?? 0,
-            altitude: waypointData.altitude ?? DEFAULT_ALTITUDE,
-            speed: waypointData.speed ?? DEFAULT_SPEED,
+            altitude: waypointData.altitude ?? DEFAULT_ALTITUDE_FT,
+            speed: waypointData.speed ?? DEFAULT_SPEED_KTS,
             type,
             duration: waypointData.duration ?? 0,
             pattern: waypointData.pattern ?? defaultPatternFor(type),
@@ -320,7 +373,7 @@ export function useFlightPlan() {
         return addWaypoint({
             latitude,
             longitude,
-            altitude: DEFAULT_ALTITUDE,
+            altitude: DEFAULT_ALTITUDE_FT,
             type: DEFAULT_TYPE,
         });
     };
@@ -509,7 +562,7 @@ export function useFlightPlan() {
             if (
                 Number.isInteger(vertRate) &&
                 vertRate >= 0 &&
-                vertRate <= MAX_VERT_RATE_CMS &&
+                vertRate <= UINT16_MAX &&
                 VALID_YAW_BEHAVIOURS.has(yawBehaviour)
             ) {
                 waypoint.vertRate = vertRate;
@@ -533,10 +586,7 @@ export function useFlightPlan() {
         const patternCli = PATTERN_TO_CLI[wp.pattern] ?? PATTERN_TO_CLI[defaultPatternFor(wp.type)] ?? "NONE";
 
         const base = `waypoint insert ${index} ${lat} ${lon} ${altCm} ${speedRaw} ${typeCli} ${durationDs} ${patternCli}`;
-        const vertRate =
-            wp.vertRate !== undefined && Number.isFinite(wp.vertRate)
-                ? Math.min(MAX_VERT_RATE_CMS, Math.max(0, Math.round(wp.vertRate)))
-                : 0;
+        const vertRate = wp.vertRate !== undefined && Number.isFinite(wp.vertRate) ? stored(wp.vertRate) : 0;
         const yawUpper = wp.yawBehaviour?.toUpperCase();
         const yawCli = yawUpper && VALID_YAW_BEHAVIOURS.has(yawUpper) ? yawUpper : "DEFAULT";
         // Omit the trailing pair when it matches firmware defaults so older firmware (2026.6.x) accepts the command.
@@ -547,7 +597,7 @@ export function useFlightPlan() {
     };
 
     // Load waypoints from flight controller via CLI
-    const loadFromFC = async () => {
+    const readFromFC = async () => {
         state.fcOutcome = null;
         try {
             const response = await sendCliCommand("waypoint list");
@@ -608,7 +658,7 @@ export function useFlightPlan() {
     }
 
     // Sends waypoint commands, then saves them. A failure is thrown, so that no caller takes it for a success;
-    // useSaving's runSave, which the tab runs this under, puts it in the log, and it is kept for the tab here.
+    // runExchange puts it in the log, and it is kept for the tab here.
     const writeToFC = async (commands: string[], failure: WriteFailureTexts) => {
         state.fcOutcome = null;
         try {
@@ -642,7 +692,7 @@ export function useFlightPlan() {
     };
 
     // Save waypoints to flight controller via CLI
-    const saveToFC = async (): Promise<void> => {
+    const storeOnFC = async (): Promise<void> => {
         const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
         await writeToFC(["waypoint clear", ...sorted.map((wp, index) => waypointToCliCommand(wp, index))], {
             failed: "flightPlanFCSaveError",
@@ -655,13 +705,17 @@ export function useFlightPlan() {
     };
 
     // Clear waypoints on the flight controller
-    const clearOnFC = async (): Promise<void> => {
+    const eraseOnFC = async (): Promise<void> => {
         await writeToFC(["waypoint clear"], {
             failed: "flightPlanFCClearError",
             reverted: "flightPlanFCClearReverted",
         });
         reportFC(true, i18n.getMessage("flightPlanClearedFC"));
     };
+
+    const loadFromFC = () => runExchange("load", readFromFC);
+    const saveToFC = () => runExchange("save", storeOnFC);
+    const clearOnFC = () => runExchange("clear", eraseOnFC);
 
     // Get waypoint type label for display
     const getWaypointTypeLabel = (type: string) => {
@@ -688,6 +742,8 @@ export function useFlightPlan() {
         editingWaypointUid: computed(() => state.editingWaypointUid),
         validationError: computed(() => state.validationError),
         fcOutcome: computed(() => state.fcOutcome),
+        fcExchange: computed(() => state.fcExchange),
+        storageError: computed(() => state.storageError),
         clearFCOutcome: () => {
             state.fcOutcome = null;
         },
@@ -700,7 +756,6 @@ export function useFlightPlan() {
                 state.showEditorDialog = value;
             },
         }),
-        selectedWaypoint, // Already a computed property
         editingWaypoint, // Already a computed property
         /** Changes when a load replaced the whole plan, so a view can show the new one. Edits don't count. */
         planLoads: computed(() => state.planLoads),

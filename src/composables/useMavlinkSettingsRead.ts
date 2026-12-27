@@ -54,14 +54,10 @@ export function useMavlinkSettingsRead(): { settled: ComputedRef<boolean> } {
                 return;
             }
             startedFor = vehicle;
-            params
-                .load()
-                .catch((error: unknown) => {
-                    console.warn("MAVLink settings: the read failed", error);
-                })
-                .finally(() => {
-                    finishedFor.value = vehicle;
-                });
+            // A read that failed has ended too: the store keeps the failure for the Settings box.
+            void params.load().finally(() => {
+                finishedFor.value = vehicle;
+            });
         },
         { immediate: true },
     );

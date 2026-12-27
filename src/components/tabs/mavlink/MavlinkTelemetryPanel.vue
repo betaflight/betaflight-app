@@ -46,7 +46,7 @@ If not, see <http://www.gnu.org/licenses/>.
                                 sats: telemetry.gps.satellites ?? $t("mavlinkNoData"),
                             })
                         }}
-                        <span v-if="telemetry.gps.fixType >= 2" class="text-muted">
+                        <span v-if="telemetry.hasFix" class="text-muted">
                             · {{ telemetry.gps.lat.toFixed(COORDINATE_DECIMALS) }}°,
                             {{ telemetry.gps.lon.toFixed(COORDINATE_DECIMALS) }}°
                         </span>

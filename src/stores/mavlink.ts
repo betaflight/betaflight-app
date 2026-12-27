@@ -86,7 +86,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     const openings = new Map<string, Promise<void>>();
     let clock: ReturnType<typeof setInterval> | null = null;
     let versionTimer: ReturnType<typeof setTimeout> | null = null;
-    // Lets tests and later slices swap the link's transport factory or timing.
+    // Lets tests swap the link's transport factory or timing.
     let linkOptions: MavlinkLinkOptions = {};
     const listeners = new Set<(frame: AnyMavlinkFrame) => void>();
 
@@ -350,7 +350,10 @@ export const useMavlinkStore = defineStore("mavlink", () => {
         return () => listeners.delete(listener);
     }
 
-    /** The open link, for slices that send their own messages; null while disconnected. */
+    /**
+     * The open link, for the stores of the mission, command and parameter clients, which send their own
+     * messages; null while disconnected.
+     */
     function getLink(): MavlinkLink | null {
         return link;
     }

@@ -27,6 +27,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     v-model="target"
                     :aria-label="$t('mavlinkTarget')"
                     :placeholder="defaultTarget"
+                    :aria-describedby="targetNote ? targetNoteId : undefined"
                     :disabled="connected || connecting"
                     size="xs"
                     class="w-40"
@@ -89,16 +90,17 @@ If not, see <http://www.gnu.org/licenses/>.
             </div>
         </div>
 
-        <!-- Why Connect is off. -->
+        <!-- Why Connect is off. It describes the field: the keyboard skips a button that is off. -->
         <p
-            v-if="!connected && !connecting && target.trim() === ''"
+            v-if="targetNote === 'empty'"
+            :id="targetNoteId"
             class="text-sm text-muted"
             data-testid="mavlink-target-empty"
         >
             {{ $t("mavlinkTargetEmpty") }}
         </p>
-        <UiBox v-else-if="!targetSupported && target.trim() !== ''" highlight>
-            <p class="text-sm">
+        <UiBox v-else-if="targetNote === 'unsupported'" highlight>
+            <p :id="targetNoteId" class="text-sm">
                 {{ $t("mavlinkTcpUnsupported") }}
             </p>
         </UiBox>
@@ -112,7 +114,7 @@ If not, see <http://www.gnu.org/licenses/>.
         <Dialog v-model="confirmOpen" :title="$t('mavlinkDisconnectArmedTitle')">
             <p>{{ $t("mavlinkDisconnectArmedBody") }}</p>
             <template #footer>
-                <div class="flex gap-2 justify-end">
+                <div class="flex flex-wrap gap-2 justify-end">
                     <UButton variant="soft" color="neutral" @click="confirmOpen = false">{{ $t("cancel") }}</UButton>
                     <!-- Not the neutral colour of the Disconnect button that asked, as the tab's other
                          confirmations are: with an armed vehicle this can start its failsafe. -->
@@ -126,7 +128,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, useId } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import Dialog from "@/components/elements/Dialog.vue";
@@ -165,6 +167,15 @@ const stateKey = computed(() => {
         return "mavlinkNoVehicle";
     }
     return mavlink.vehicleAlive ? "mavlinkLinkVehicleConnected" : "mavlinkVehicleLost";
+});
+
+const targetNoteId = useId();
+/** Why Connect is off for what the field holds; null when it is not. */
+const targetNote = computed(() => {
+    if (target.value.trim() === "") {
+        return connected.value || connecting.value ? null : "empty";
+    }
+    return targetSupported.value ? null : "unsupported";
 });
 
 const baudItems = MAVLINK_BAUD_RATES.map((rate) => ({ label: String(rate), value: rate }));

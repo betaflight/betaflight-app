@@ -21,7 +21,7 @@ If not, see <http://www.gnu.org/licenses/>.
 <template>
     <UiBox type="neutral" :title="$t('mavlinkParamsTitle')" :help="$t('mavlinkParamsHelp')">
         <template #title>
-            <UBadge v-if="params.loadedFrom" variant="soft" size="sm" color="neutral">
+            <UBadge v-if="params.loadedFrom" variant="subtle" size="sm" color="neutral">
                 {{ params.loadedFrom === "mavlink" ? $t("mavlinkParamsViaMavlink") : $t("mavlinkParamsViaCli") }}
             </UBadge>
         </template>
@@ -39,6 +39,13 @@ If not, see <http://www.gnu.org/licenses/>.
         </UiBox>
         <p v-if="params.loadedFrom && params.params.length === 0" class="text-sm text-muted">
             {{ $t("mavlinkParamsNone") }}
+        </p>
+        <p
+            v-else-if="params.backend && !params.loadedFrom && !params.loading && !params.loadFailed"
+            class="text-sm text-muted"
+            data-testid="mavlink-params-not-read"
+        >
+            {{ $t("mavlinkParamsNotRead") }}
         </p>
 
         <div v-for="group in groups" :key="group.key" class="flex flex-col gap-1">
@@ -68,7 +75,6 @@ If not, see <http://www.gnu.org/licenses/>.
                         :max="param.max ?? undefined"
                         :disabled="fieldsOff"
                         size="xs"
-                        orientation="vertical"
                         class="w-40"
                         :aria-label="label(param.id)"
                         :data-testid="`mavlink-param-${param.id}`"
@@ -82,10 +88,13 @@ If not, see <http://www.gnu.org/licenses/>.
         </div>
 
         <div class="flex flex-wrap gap-2 justify-end items-center">
-            <!-- How the last save ended; the log, which has it too, is not always on screen. -->
+            <!-- How the last read or save ended; the log, which has it too, is not always on screen. -->
             <!-- Always there, so that "unsaved changes" is told as well when it appears. -->
-            <output :class="['text-sm', saveOutcome && !saveOutcome.ok ? 'text-error' : 'text-muted']">
-                <span v-if="saveOutcome" data-testid="mavlink-params-save-outcome">{{ saveOutcome.text }}</span>
+            <output :class="['text-sm', failed ? 'text-error' : 'text-muted']">
+                <span v-if="params.loadFailed" data-testid="mavlink-params-load-failed">
+                    {{ $t("mavlinkParamsLoadFailed") }}
+                </span>
+                <span v-else-if="saveOutcome" data-testid="mavlink-params-save-outcome">{{ saveOutcome.text }}</span>
                 <span v-else-if="params.unsaved" data-testid="mavlink-params-unsaved">
                     {{ $t("mavlinkParamsUnsaved") }}
                 </span>
@@ -105,7 +114,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 data-testid="mavlink-params-save"
                 @click="save"
             >
-                {{ $t("save") }}
+                {{ $t("mavlinkParamsSave") }}
             </UButton>
         </div>
     </UiBox>
@@ -208,6 +217,16 @@ watch(
         clearRecord(rowErrors);
         clearRecord(requested);
         clearRecord(writeCount);
+    },
+);
+const failed = computed(() => params.loadFailed || saveOutcome.value?.ok === false);
+// The log has every outcome of this box; a read that failed goes there as the save does.
+watch(
+    () => params.loadFailed,
+    (loadFailed) => {
+        if (loadFailed) {
+            gui_log(t("mavlinkParamsLoadFailed"));
+        }
     },
 );
 /** Why a save failed, as far as its result tells. */

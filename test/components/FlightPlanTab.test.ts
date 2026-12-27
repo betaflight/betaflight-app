@@ -20,7 +20,7 @@
  */
 import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
-import { defineComponent, nextTick, reactive } from "vue";
+import { defineComponent, nextTick, reactive, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import MSPCodes from "@/js/msp/MSPCodes";
 
@@ -118,6 +118,34 @@ const listGlobal = {
     },
 };
 
+function mountIn(tab: Component) {
+    return mount(tab, {
+        global: {
+            mocks: { $t: (key: string) => key },
+            stubs: {
+                BaseTab: defineComponent({ template: "<div><slot /></div>" }),
+                WikiButton: true,
+                FlightPlanMap: true,
+                WaypointList: WaypointListStub,
+                WaypointEditor: true,
+                ElevationProfile: true,
+                SubtabNav: SubtabNavStub,
+                UiBox: defineComponent({ template: "<div><slot /></div>" }),
+                MavlinkLinkPanel: true,
+                MavlinkMissionPanel: true,
+                MavlinkVehicleMission: true,
+                MavlinkGuidedPanel: GuidedStub,
+                MavlinkControlPanel: true,
+                MavlinkTelemetryPanel: true,
+                MavlinkStatusPanel: true,
+                MavlinkParamsPanel: true,
+                Dialog: DialogStub,
+                UButton: ButtonStub,
+            },
+        },
+    });
+}
+
 async function mountTab({ withGlobalDialog = false } = {}) {
     vi.resetModules();
     setActivePinia(createPinia());
@@ -134,33 +162,15 @@ async function mountTab({ withGlobalDialog = false } = {}) {
         dialogStore.open("ReportProblemsDialog", { problems: [] });
     }
 
-    const wrapper = mount(FlightPlanTab, {
-        global: {
-            mocks: { $t: (key: string) => key },
-            stubs: {
-                BaseTab: defineComponent({ template: "<div><slot /></div>" }),
-                WikiButton: true,
-                FlightPlanMap: true,
-                WaypointList: WaypointListStub,
-                WaypointEditor: true,
-                ElevationProfile: true,
-                SubtabNav: SubtabNavStub,
-                UiBox: true,
-                MavlinkLinkPanel: true,
-                MavlinkMissionPanel: true,
-                MavlinkVehicleMission: true,
-                MavlinkGuidedPanel: GuidedStub,
-                MavlinkControlPanel: true,
-                MavlinkTelemetryPanel: true,
-                MavlinkStatusPanel: true,
-                MavlinkParamsPanel: true,
-                Dialog: DialogStub,
-                UButton: ButtonStub,
-            },
-        },
-    });
+    const wrapper = mountIn(FlightPlanTab);
     await flushPromises();
-    return { wrapper, plan, dialogStore };
+    /** The tab opened again, as after a visit to another tab: the plan and the stores are the same. */
+    const mountAgain = async () => {
+        const again = mountIn(FlightPlanTab);
+        await flushPromises();
+        return again;
+    };
+    return { wrapper, plan, dialogStore, mountAgain };
 }
 
 async function triggerClearConfirm(wrapper: ReturnType<typeof mount>) {
@@ -262,6 +272,8 @@ describe("FlightPlanTab toolbar and waypoint list", () => {
         await flushPromises();
         expect(buttons.map((id) => toolbar(id).disabled)).toEqual([true, true, true]);
         expect(note().text()).toBe("flightPlanMavlinkBusy");
+        // One line of text in the toolbar, which the page keeps room for.
+        expect(wrapper.find('[data-testid="flight-plan-fc-outcome"]').exists()).toBe(false);
         sendCliCommandMock.mockClear();
         await wrapper.find('[data-testid="flight-plan-save"]').trigger("click");
         expect(sendCliCommandMock).not.toHaveBeenCalled();
@@ -271,6 +283,119 @@ describe("FlightPlanTab toolbar and waypoint list", () => {
         expect(buttons.map((id) => toolbar(id).disabled)).toEqual([false, false, false]);
         expect(note().exists()).toBe(false);
         wrapper.unmount();
+    });
+
+    // Leaving the tab only cancels MSP requests: the CLI commands of a save stay queued and go on.
+    it("finds a save that still runs when the tab is opened again, and starts nothing beside it", async () => {
+        const answers: (() => void)[] = [];
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            answers.push(() => cb?.(["# ok"], null));
+        });
+        // With a plan in the editor the tab asks which plan to use; Keep current leaves the editor's.
+        const { wrapper, mountAgain } = await mountTab();
+        await wrapper.find('[data-testid="flight-plan-load-keep"]').trigger("click");
+        await wrapper.find('[data-testid="flight-plan-save"]').trigger("click");
+        await flushPromises();
+        expect(answers).toHaveLength(1);
+        wrapper.unmount();
+
+        const again = await mountAgain();
+        const button = (testId: string) => again.find(`[data-testid="${testId}"]`).element as HTMLButtonElement;
+        expect(["flight-plan-clear", "flight-plan-load", "flight-plan-save"].map((id) => button(id).disabled)).toEqual([
+            true,
+            true,
+            true,
+        ]);
+        // The Mission box and the automatic read hold back as well.
+        expect(again.findComponent({ name: "MavlinkMissionPanel" }).props("mspBusy")).toBe(true);
+        expect(autoReadOptions.mspBusy?.value).toBe(true);
+        // Nothing is asked and nothing is loaded in between the save's commands.
+        expect(again.find(".dialog").exists()).toBe(false);
+        await again.find('[data-testid="flight-plan-save"]').trigger("click");
+        await flushPromises();
+        expect(sendCliCommandMock).toHaveBeenCalledTimes(1);
+
+        while (answers.length > 0) {
+            answers.shift()?.();
+            await flushPromises();
+        }
+        expect(sendCliCommandMock.mock.calls.map(([command]) => command)).toEqual([
+            "waypoint clear",
+            expect.stringMatching(/^waypoint insert 0 /),
+        ]);
+        expect(button("flight-plan-save").disabled).toBe(false);
+        expect(again.find('[data-testid="flight-plan-fc-outcome"]').text()).toBe("flightPlanSavedToFC");
+        again.unmount();
+    });
+
+    it("waits with its load on opening for a mission upload over MAVLink to end", async () => {
+        const { ref } = await import("vue");
+        const uploading = ref(true);
+        vi.doMock("@/stores/mavlinkMission", async () => {
+            const actual = await vi.importActual<typeof import("@/stores/mavlinkMission")>("@/stores/mavlinkMission");
+            return {
+                ...actual,
+                useMavlinkMissionStore: () =>
+                    new Proxy(actual.useMavlinkMissionStore(), {
+                        get: (store, key, receiver) =>
+                            key === "uploading" ? uploading.value : Reflect.get(store, key, receiver),
+                    }),
+            };
+        });
+        onTestFinished(() => vi.doUnmock("@/stores/mavlinkMission"));
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            cb?.([], null);
+        });
+        const { wrapper, plan, mountAgain } = await mountTab();
+        wrapper.unmount();
+        // An empty editor loads the stored plan on opening, without a question.
+        plan.clearPlan();
+        sendCliCommandMock.mockClear();
+
+        const again = await mountAgain();
+        expect(sendCliCommandMock).not.toHaveBeenCalled();
+
+        uploading.value = false;
+        await flushPromises();
+        expect(sendCliCommandMock.mock.calls.map(([command]) => command)).toEqual(["waypoint list"]);
+        again.unmount();
+    });
+
+    // An empty plan saved would erase the stored one without a question; Clear plan asks.
+    it("offers no save of an empty plan", async () => {
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            cb?.([], null);
+        });
+        const { wrapper, plan } = await mountTab();
+        const save = () => wrapper.find('[data-testid="flight-plan-save"]');
+        expect((save().element as HTMLButtonElement).disabled).toBe(false);
+
+        plan.clearPlan();
+        await flushPromises();
+        expect((save().element as HTMLButtonElement).disabled).toBe(true);
+        sendCliCommandMock.mockClear();
+        await save().trigger("click");
+        expect(sendCliCommandMock).not.toHaveBeenCalled();
+        wrapper.unmount();
+    });
+
+    it("says in the Plan view that the plan stored in the app could not be read", async () => {
+        localStorage.setItem("flightPlans", JSON.stringify({ flightPlans: { currentPlan: { waypoints: "none" } } }));
+        connectionState.connectionValid = false;
+        const { wrapper, plan, mountAgain } = await mountTab();
+        // mountTab added a waypoint, which was stored; the stored plan is spoilt again for this visit.
+        wrapper.unmount();
+        localStorage.setItem("flightPlans", JSON.stringify({ flightPlans: { currentPlan: { waypoints: "none" } } }));
+
+        const again = await mountAgain();
+        const box = again.find('[data-testid="flight-plan-storage-error"]');
+        expect(box.text()).toBe("flightPlanLoadError");
+        expect(box.attributes("role")).toBe("alert");
+
+        plan.addWaypoint({ latitude: 52.1, longitude: 5.1, altitude: 100, speed: 10, type: "flyover" });
+        await flushPromises();
+        expect(again.find('[data-testid="flight-plan-storage-error"]').exists()).toBe(false);
+        again.unmount();
     });
 
     it("marks the mission read over MAVLink as possibly outdated after a clear on the FC, also a failed one", async () => {

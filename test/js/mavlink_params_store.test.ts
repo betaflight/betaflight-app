@@ -273,7 +273,6 @@ describe("useMavlinkParamsStore", () => {
 
             // Armed, failsafe state not yet known: confirm.
             transport.receive(vehicleHeartbeat({ seq: 2 }, MAV_AUTOPILOT.BETAFLIGHT, MAV_MODE_FLAG.SAFETY_ARMED));
-            expect(failsafe.vehicleArmed.value).toBe(true);
             expect(failsafe.disconnectNeedsConfirm.value).toBe(true);
 
             // This build has no GCS_FS_ACTION: off.
@@ -396,6 +395,25 @@ describe("useMavlinkParamsStore", () => {
                 min: null,
                 max: null,
             });
+        });
+
+        it("keeps a read that failed for the Settings box, and the list as it was, until the next read", async () => {
+            await store.load();
+            expect(store.loadFailed).toBe(false);
+            const before = store.params;
+            const { getSettingInfo } = await import("../../src/composables/useMspSetting");
+            const quiet = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+            vi.mocked(getSettingInfo).mockRejectedValueOnce(new Error("Serial connection closed"));
+            // Not thrown: the Read button and the automatic read have no one to catch it.
+            await expect(store.load()).resolves.toBeUndefined();
+            expect(store.loadFailed).toBe(true);
+            expect(store.loading).toBe(false);
+            expect(store.params).toBe(before);
+
+            await store.load();
+            expect(store.loadFailed).toBe(false);
+            quiet.mockRestore();
         });
 
         it("lists only the settings this build has, lookups as indices", async () => {

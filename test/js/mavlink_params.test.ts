@@ -237,6 +237,15 @@ describe("MavlinkParamClient", () => {
         expect(command.fields).toMatchObject({ command: MAV_CMD.PREFLIGHT_STORAGE, param1: 1, param2: 0, param3: 0 });
     });
 
+    it("counts the repeats of a save that was not answered, as the command protocol asks", async () => {
+        vehicle.ignore.COMMAND_LONG = 2;
+        const saving = client.save();
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(await saving).toEqual({ ok: true });
+        const sent = vehicle.received.filter((f) => f.name === "COMMAND_LONG");
+        expect(sent.map((f) => (f.fields as { confirmation: number }).confirmation)).toEqual([0, 1, 2]);
+    });
+
     it("reports a save refused while armed", async () => {
         vehicle.armed = true;
         expect(await client.save()).toEqual({ ok: false, result: MAV_RESULT.TEMPORARILY_REJECTED });

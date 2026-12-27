@@ -24,7 +24,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, ref } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import type { SerialProtocol } from "../../src/js/serial";
-import { MISSION_STATE } from "../../src/js/protocols/mavlink/definitions";
+import { MAV_PROTOCOL_CAPABILITY, MISSION_STATE } from "../../src/js/protocols/mavlink/definitions";
 import { planToMissionItems, type PlanWaypoint } from "../../src/js/protocols/mavlink/missionItems";
 import { useMavlinkMissionAutoRead } from "../../src/composables/useMavlinkMissionAutoRead";
 import { useMavlinkStore } from "../../src/stores/mavlink";
@@ -50,6 +50,7 @@ describe("the automatic mission read with the mission store", () => {
     let mission: ReturnType<typeof useMavlinkMissionStore>;
     let host: VueWrapper;
     const mspBusy = ref(false);
+    const settingsSettled = ref(true);
 
     const settle = async () => {
         for (let i = 0; i < 20; i++) {
@@ -72,6 +73,7 @@ describe("the automatic mission read with the mission store", () => {
     beforeEach(async () => {
         setActivePinia(createPinia());
         mspBusy.value = false;
+        settingsSettled.value = true;
         transport = new FakeTransport();
         vehicle = new FakeVehicle([]);
         vehicle.deliver = (bytes) => transport.receive(bytes);
@@ -88,7 +90,7 @@ describe("the automatic mission read with the mission store", () => {
         host = mount(
             defineComponent({
                 setup() {
-                    useMavlinkMissionAutoRead({ settingsSettled: ref(true), mspBusy });
+                    useMavlinkMissionAutoRead({ settingsSettled, mspBusy });
                     return () => null;
                 },
             }),
@@ -101,8 +103,64 @@ describe("the automatic mission read with the mission store", () => {
     });
 
     afterEach(async () => {
+        vi.useRealTimers();
         host.unmount();
         await mavlink.disconnect();
+    });
+
+    /** The link opened again, with nothing heard from the vehicle yet. */
+    const reconnect = async () => {
+        await mavlink.disconnect();
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        vehicle.received.length = 0;
+    };
+
+    // The orbit settings decide how a mission's turns are read, so the mission waits for them.
+    it("waits for the vehicle's settings read to be over", async () => {
+        settingsSettled.value = false;
+        await reconnect();
+        transport.receive(vehicleHeartbeat());
+        reportMission();
+        await settle();
+        expect(reads()).toBe(0);
+
+        settingsSettled.value = true;
+        await settle();
+        expect(reads()).toBe(1);
+    });
+
+    it("reads the mission of another vehicle that takes over the link", async () => {
+        vi.useFakeTimers();
+        const before = reads();
+        await vi.advanceTimersByTimeAsync(3000);
+        transport.receive(vehicleHeartbeat({ sysid: 2 }));
+        await settle();
+        expect(reads()).toBeGreaterThan(before);
+        const asked = vehicle.received.filter((frame) => frame.name === "MISSION_REQUEST_LIST").at(-1);
+        expect(asked?.fields).toMatchObject({ target_system: 2 });
+    });
+
+    it("reads nothing from a vehicle that reports no mission support", async () => {
+        await reconnect();
+        transport.receive(vehicleHeartbeat());
+        transport.receive(
+            vehicleFrame("AUTOPILOT_VERSION", {
+                capabilities: BigInt(MAV_PROTOCOL_CAPABILITY.MAVLINK2),
+                uid: 0n,
+                flight_sw_version: 0,
+                middleware_sw_version: 0,
+                os_sw_version: 0,
+                board_version: 0,
+                vendor_id: 0,
+                product_id: 0,
+                flight_custom_version: [],
+                middleware_custom_version: [],
+                os_custom_version: [],
+            }),
+        );
+        reportMission();
+        await settle();
+        expect(reads()).toBe(0);
     });
 
     it("reads a vehicle's mission once", () => {

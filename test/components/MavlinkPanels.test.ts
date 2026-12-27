@@ -101,7 +101,6 @@ vi.mock("../../src/composables/useLocatedMap", async () => {
 vi.mock("../../src/composables/useMavlinkGcsFailsafe", () => ({
     useMavlinkGcsFailsafe: () => ({
         failsafeState: computed(() => "on"),
-        vehicleArmed: computed(() => failsafe.needsConfirm),
         disconnectNeedsConfirm: computed(() => failsafe.needsConfirm),
     }),
 }));
@@ -118,7 +117,6 @@ import MavlinkStatusPanel from "../../src/components/tabs/mavlink/MavlinkStatusP
 import MavlinkTelemetryPanel from "../../src/components/tabs/mavlink/MavlinkTelemetryPanel.vue";
 import MavlinkPlanLoadedNotice from "../../src/components/tabs/mavlink/MavlinkPlanLoadedNotice.vue";
 import MavlinkVehicleMission from "../../src/components/tabs/mavlink/MavlinkVehicleMission.vue";
-import { useMavlinkMissionAutoRead } from "../../src/composables/useMavlinkMissionAutoRead";
 import { useConnectionStore } from "../../src/stores/connection";
 import { useMavlinkMissionStore } from "../../src/stores/mavlinkMission";
 import { useMavlinkPlanReadStore } from "../../src/stores/mavlinkPlanRead";
@@ -256,6 +254,67 @@ describe("MavlinkLinkPanel", () => {
         await flushPromises();
         expect(wrapper.find('[data-testid="mavlink-target-empty"]').text()).toBe("mavlinkTargetEmpty");
         expect(wrapper.find('[data-testid="mavlink-connect"]').attributes("disabled")).toBe("true");
+    });
+
+    // The keyboard skips a button that is off, so the reason is read with the field.
+    it("ties the reason why Connect is off to the target field", async () => {
+        connection.open!.value = false;
+        const wrapper = shallowMount(MavlinkLinkPanel, mountOptions);
+        const describedBy = () => wrapper.find('[data-testid="mavlink-target"]').attributes("aria-describedby");
+        expect(describedBy()).toBeUndefined();
+
+        connection.target!.value = "";
+        await flushPromises();
+        const note = wrapper.find('[data-testid="mavlink-target-empty"]');
+        expect(note.attributes("id")).toBeTruthy();
+        expect(describedBy()).toBe(note.attributes("id"));
+    });
+
+    it("says that a vehicle went silent once, in the Link box, and only shows it in the Vehicle box", async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        const transport = new FakeTransport();
+        const mavlink = useMavlinkStore();
+        mavlink.setLinkOptions({
+            heartbeatIntervalMs: 0,
+            createTransport: () => transport as unknown as SerialProtocol,
+        });
+        const status = shallowMount(MavlinkStatusPanel, mountOptions);
+        onTestFinished(() => status.unmount());
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        transport.receive(vehicleHeartbeat());
+        await vi.advanceTimersByTimeAsync(4000);
+
+        const lost = status.find('[data-testid="mavlink-status-lost"]');
+        expect(lost.text()).toBe("mavlinkVehicleLost");
+        expect(status.find('[role="alert"]').exists()).toBe(false);
+        vi.useRealTimers();
+        await mavlink.disconnect();
+    });
+
+    it("does not say No of the parameter protocol before the vehicle has said what it supports", async () => {
+        const transport = new FakeTransport();
+        const mavlink = useMavlinkStore();
+        mavlink.setLinkOptions({
+            heartbeatIntervalMs: 0,
+            createTransport: () => transport as unknown as SerialProtocol,
+        });
+        const status = shallowMount(MavlinkStatusPanel, mountOptions);
+        onTestFinished(() => status.unmount());
+        const protocol = () => status.find('[data-testid="mavlink-params-protocol"]').text();
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        transport.receive(vehicleHeartbeat());
+        await flushPromises();
+        expect(protocol()).toBe("mavlinkNoData");
+
+        transport.receive(vehicleFrame("AUTOPILOT_VERSION", { ...autopilotVersionFields(), capabilities: 0n }));
+        await flushPromises();
+        expect(protocol()).toBe("mavlinkNo");
+
+        transport.receive(vehicleFrame("AUTOPILOT_VERSION", autopilotVersionFields()));
+        await flushPromises();
+        expect(protocol()).toBe("mavlinkYes");
+        await mavlink.disconnect();
     });
 
     it("says in words whether a vehicle answers on the link", async () => {
@@ -439,6 +498,31 @@ describe("MavlinkParamsPanel", () => {
         expect(save).toHaveBeenCalledOnce();
     });
 
+    it("says that a read failed, in the box and in the log, and that nothing was read yet", async () => {
+        const store = useMavlinkParamsStore();
+        useConnectionStore().connectionValid = true;
+        const wrapper = shallowMount(MavlinkParamsPanel, mountOptions);
+        onTestFinished(() => wrapper.unmount());
+        const failed = () => wrapper.find('[data-testid="mavlink-params-load-failed"]');
+        const notRead = () => wrapper.find('[data-testid="mavlink-params-not-read"]');
+        expect(notRead().text()).toBe("mavlinkParamsNotRead");
+        expect(failed().exists()).toBe(false);
+
+        store.loadFailed = true;
+        await flushPromises();
+        expect(failed().text()).toBe("mavlinkParamsLoadFailed");
+        expect([...failed().element.closest("output")!.classList]).toContain("text-error");
+        expect(notRead().exists()).toBe(false);
+        const { gui_log } = await import("../../src/js/gui_log");
+        expect(gui_log).toHaveBeenCalledWith("mavlinkParamsLoadFailed");
+
+        store.loadFailed = false;
+        store.loadedFrom = "cli";
+        await flushPromises();
+        expect(failed().exists()).toBe(false);
+        expect(notRead().exists()).toBe(false);
+    });
+
     it("says by the Save button how the save ended, and why it failed as far as that is known", async () => {
         const store = withParams();
         store.unsaved = true;
@@ -565,12 +649,12 @@ describe("useMavlinkSettingsRead", () => {
             createTransport: () => transport as unknown as SerialProtocol,
         });
         const params = useMavlinkParamsStore();
-        // As the store does: busy while it runs, then nothing loaded.
+        // As the store does: busy while it runs, then nothing loaded and the failure kept, not thrown.
         const load = vi.fn(async () => {
             params.loading = true;
             await Promise.resolve();
             params.loading = false;
-            throw new Error("link closed");
+            params.loadFailed = true;
         });
         params.load = load;
 
@@ -1031,6 +1115,22 @@ describe("MavlinkGuidedPanel", () => {
         expect(details()).toContain("mavlinkGuidedConfirmStalePosition");
     });
 
+    it("lists the speed with a target, and the radius with an orbit, as they are sent", async () => {
+        const wrapper = shallowMount(MavlinkGuidedPanel, mountOptions);
+        readyMap()(-33.85, 151.21);
+        transport.receive(landedFrame(MAV_LANDED_STATE.IN_AIR));
+        await flushPromises();
+        const details = () => wrapper.find('[data-testid="mavlink-guided-details"]').text();
+
+        await click(wrapper, "mavlink-goto");
+        expect(details()).toMatch(/mavlinkGuidedConfirmSpeed/);
+        expect(details()).not.toContain("mavlinkGuidedConfirmRadius");
+
+        await click(wrapper, "mavlink-orbit");
+        expect(details()).toMatch(/mavlinkGuidedConfirmRadius/);
+        expect(details()).toMatch(/mavlinkGuidedConfirmSpeed/);
+    });
+
     it("warns before starting a mission that was not read, and offers to read it first", async () => {
         const mission = useMavlinkMissionStore();
         const download = vi.fn().mockResolvedValue(true);
@@ -1449,6 +1549,15 @@ describe("MavlinkMissionPanel", () => {
         expect(uploadPlan).not.toHaveBeenCalled();
         await click(wrapper, "mavlink-mission-confirm");
         expect(uploadPlan).toHaveBeenCalledWith(flightPlan.waypoints.value);
+    });
+
+    it("orders its buttons as the tab's toolbar does: clear, read, and the write last", () => {
+        const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        const order = wrapper
+            .findAll("[data-testid]")
+            .map((element) => element.attributes("data-testid"))
+            .filter((id) => ["mavlink-mission-read", "mavlink-mission-upload", "mavlink-mission-clear"].includes(id!));
+        expect(order).toEqual(["mavlink-mission-clear", "mavlink-mission-read", "mavlink-mission-upload"]);
     });
 
     it("reads into the editor from the Read action, and asks before replacing waypoints", async () => {
@@ -1977,137 +2086,5 @@ describe("MavlinkVehicleMission", () => {
         mission.readFailed = true;
         await flushPromises();
         expect(notice("failed")).toBe(true);
-    });
-});
-
-describe("useMavlinkMissionAutoRead", () => {
-    let mavlink: ReturnType<typeof useMavlinkStore>;
-    let mission: ReturnType<typeof useMavlinkMissionStore>;
-    let transport: FakeTransport;
-    let download: ReturnType<typeof vi.fn>;
-    const settingsSettled = ref(false);
-    const mspBusy = ref(false);
-    const Host = defineComponent({
-        setup() {
-            useMavlinkMissionAutoRead({ settingsSettled, mspBusy });
-            return () => null;
-        },
-    });
-    const current = (missionId: number) =>
-        transport.receive(
-            vehicleFrame("MISSION_CURRENT", {
-                seq: 0,
-                total: 2,
-                mission_state: MISSION_STATE.NOT_STARTED,
-                mission_mode: 0,
-                mission_id: missionId,
-            }),
-        );
-    /** The read answers with the mission the vehicle reports now. */
-    const readsMission = () =>
-        download.mockImplementation(() => {
-            mission.items = [];
-            mission.loadedMissionId = mission.vehicleMissionId;
-            mission.readForMissionId = mission.vehicleMissionId;
-            return Promise.resolve(true);
-        });
-
-    beforeEach(async () => {
-        setActivePinia(createPinia());
-        settingsSettled.value = false;
-        mspBusy.value = false;
-        transport = new FakeTransport();
-        mavlink = useMavlinkStore();
-        mavlink.setLinkOptions({
-            heartbeatIntervalMs: 0,
-            createTransport: () => transport as unknown as SerialProtocol,
-        });
-        mission = useMavlinkMissionStore();
-        download = vi.fn();
-        mission.download = download as unknown as typeof mission.download;
-        readsMission();
-        shallowMount(Host, mountOptions);
-        await mavlink.connect("tcp://127.0.0.1:5762");
-        transport.receive(vehicleHeartbeat());
-        current(5);
-        await flushPromises();
-    });
-
-    afterEach(async () => {
-        vi.useRealTimers();
-        await mavlink.disconnect();
-    });
-
-    it("reads the mission once the vehicle's settings read is over, and not again by itself", async () => {
-        expect(download).not.toHaveBeenCalled();
-        settingsSettled.value = true;
-        await flushPromises();
-        expect(download).toHaveBeenCalledOnce();
-
-        current(5);
-        transport.receive(vehicleHeartbeat());
-        await flushPromises();
-        expect(download).toHaveBeenCalledOnce();
-    });
-
-    it("reads again when the vehicle reports another mission id", async () => {
-        settingsSettled.value = true;
-        await flushPromises();
-        current(6);
-        await flushPromises();
-        expect(download).toHaveBeenCalledTimes(2);
-    });
-
-    it("starts no read while a load, save or clear over MSP runs, and reads when it ends", async () => {
-        mspBusy.value = true;
-        settingsSettled.value = true;
-        await flushPromises();
-        expect(download).not.toHaveBeenCalled();
-
-        mspBusy.value = false;
-        await flushPromises();
-        expect(download).toHaveBeenCalledOnce();
-    });
-
-    it("does not repeat a read that failed until the mission id changes", async () => {
-        download.mockImplementation(() => {
-            mission.readFailed = true;
-            mission.readForMissionId = mission.vehicleMissionId;
-            return Promise.resolve(false);
-        });
-        settingsSettled.value = true;
-        await flushPromises();
-        current(5);
-        await flushPromises();
-        expect(download).toHaveBeenCalledOnce();
-
-        readsMission();
-        current(6);
-        await flushPromises();
-        expect(download).toHaveBeenCalledTimes(2);
-    });
-
-    it("reads the mission of another vehicle that takes over the link", async () => {
-        vi.useFakeTimers();
-        settingsSettled.value = true;
-        await flushPromises();
-        expect(download).toHaveBeenCalledOnce();
-
-        await vi.advanceTimersByTimeAsync(3000);
-        transport.receive(vehicleHeartbeat({ sysid: 2 }));
-        await flushPromises();
-        expect(download).toHaveBeenCalledTimes(2);
-    });
-
-    it("reads nothing from a vehicle that reports no mission support", async () => {
-        transport.receive(
-            vehicleFrame("AUTOPILOT_VERSION", {
-                ...autopilotVersionFields(),
-                capabilities: BigInt(MAV_PROTOCOL_CAPABILITY.MAVLINK2),
-            }),
-        );
-        settingsSettled.value = true;
-        await flushPromises();
-        expect(download).not.toHaveBeenCalled();
     });
 });

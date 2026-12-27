@@ -264,7 +264,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         readFailed.value = false;
         readForMissionId.value = readFor;
         // A report is about one mission. Reading that mission again, as the automatic read does after
-        // an upload, leaves the report; reading another one withdraws it.
+        // an upload, leaves the report; reading another one withdraws it. A vehicle that reports no
+        // mission id (0) gives nothing to tell two missions apart by: its report stays until the next
+        // upload or clear.
         if (lastUpload.value && lastUpload.value.missionId !== missionId) {
             lastUpload.value = null;
         }

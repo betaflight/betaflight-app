@@ -262,6 +262,53 @@ describe("ElevationProfile", () => {
         wrapper.unmount();
     });
 
+    // Told by sight only: every edit that changes a leg starts a lookup, which would be read out each time.
+    it("shows the start of a lookup outside the live region, which tells only that one failed", async () => {
+        groundMeters = 100;
+        const wrapper = await mountProfile([100, 200]);
+        const live = () => wrapper.find('[data-testid="elevation-ground-state"]');
+        expect(live().element.tagName).toBe("OUTPUT");
+        const answer = holdNextLookup(100);
+        moveSecondWaypoint({ latitude: 31.6 });
+        await flushPromises();
+        const loading = wrapper.find('[data-testid="elevation-ground-loading"]');
+        expect(loading.exists()).toBe(true);
+        expect(live().element.contains(loading.element)).toBe(false);
+        expect(live().text()).toBe("");
+        answer();
+        await flushPromises();
+
+        groundMeters = null;
+        moveSecondWaypoint({ latitude: 31.7 });
+        await vi.advanceTimersByTimeAsync(5000);
+        await flushPromises();
+        expect(live().text()).toBe("flightPlanGroundUnavailable");
+        wrapper.unmount();
+    });
+
+    it("forgets the ground of a leg that is no longer in the plan", async () => {
+        groundMeters = 100;
+        const wrapper = await mountProfile([100, 200, 300]);
+        const plan = useFlightPlan();
+        const last = plan.sortedWaypoints.value[2]!;
+        const lookups = () => vi.mocked(fetch).mock.calls.length;
+        const settle = async () => {
+            await vi.advanceTimersByTimeAsync(5000);
+            await flushPromises();
+        };
+
+        // The last waypoint goes between the other two: the legs 1-2 and 2-3 are gone from the plan.
+        plan.moveWaypoint(last.uid, -1);
+        await settle();
+        const afterMove = lookups();
+
+        // Back again, those legs are looked up anew: a plan edited for hours keeps no leg it lost.
+        plan.moveWaypoint(last.uid, 1);
+        await settle();
+        expect(lookups()).toBeGreaterThan(afterMove);
+        wrapper.unmount();
+    });
+
     it("gives no flight time when a leg is flown at the vehicle's default speed", async () => {
         const wrapper = await mountProfile([100, 100], [{ speed: 10 }, { speed: 0 }]);
         expect(flightTime(wrapper)).toBe("flightPlanFlightTimeDefaultSpeed");

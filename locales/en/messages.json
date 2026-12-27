@@ -3484,9 +3484,6 @@
     "flightPlanPatternNone": {
         "message": "None (hold position)"
     },
-    "flightPlanPatternCircle": {
-        "message": "Circle"
-    },
     "flightPlanPatternFigure8": {
         "message": "Figure-8"
     },
@@ -3509,7 +3506,7 @@
         "message": "Save to FC (USB/MSP)"
     },
     "flightPlanCleared": {
-        "message": "Flight plan cleared."
+        "message": "Plan cleared."
     },
     "flightPlanLoadFromFC": {
         "message": "Load from FC (USB/MSP)"
@@ -3526,26 +3523,26 @@
         "message": "This firmware was built without flight plan support, so the plan cannot be loaded from or saved to the flight controller over USB/MSP."
     },
     "flightPlanLoadedFromFC": {
-        "message": "Flight plan loaded from the flight controller."
+        "message": "Plan loaded from the flight controller."
     },
     "flightPlanSavedToFC": {
-        "message": "Flight plan saved to the flight controller."
+        "message": "Plan saved to the flight controller."
     },
     "flightPlanFCLoadError": {
-        "message": "Failed to load the flight plan from the flight controller."
+        "message": "Failed to load the plan from the flight controller."
     },
     "flightPlanFCSaveError": {
-        "message": "Failed to save the flight plan to the flight controller."
+        "message": "Failed to save the plan to the flight controller."
     },
     "flightPlanFCSaveReverted": {
-        "message": "Failed to save the flight plan to the flight controller. It restarts with its stored plan. The plan in the app did not change."
+        "message": "Failed to save the plan to the flight controller. It restarts with its stored plan. The plan in the app did not change."
     },
     "flightPlanFCClearError": {
-        "message": "Failed to clear the flight plan on the flight controller.",
+        "message": "Failed to clear the plan on the flight controller.",
         "description": "Flight plan tab: clearing the plan on the flight controller failed"
     },
     "flightPlanFCClearReverted": {
-        "message": "Failed to clear the flight plan on the flight controller. It restarts with its stored plan.",
+        "message": "Failed to clear the plan on the flight controller. It restarts with its stored plan. The plan in the app did not change.",
         "description": "Flight plan tab: a clear was refused and the flight controller restarted with the plan it had stored"
     },
     "flightPlanFCArmed": {
@@ -3558,17 +3555,17 @@
         "message": "No waypoints found on the flight controller."
     },
     "flightPlanClearedFC": {
-        "message": "Flight plan cleared on the flight controller."
+        "message": "Plan cleared on the flight controller."
     },
     "flightPlanMavlinkBusy": {
         "message": "Waiting for the mission transfer over MAVLink to finish.",
         "description": "Flight plan tab: why Clear plan, Load from FC and Save to FC are off while a mission is uploaded or cleared over MAVLink"
     },
     "flightPlanLoadError": {
-        "message": "Failed to load the flight plan."
+        "message": "The plan stored in this app could not be read, so the editor starts empty."
     },
     "flightPlanSaveError": {
-        "message": "Failed to save the flight plan."
+        "message": "The plan could not be stored in this app. It is lost when the app closes, unless it is saved to the flight controller."
     },
     "flightPlanInvalidLatitude": {
         "message": "Invalid latitude (must be between -90 and 90)."
@@ -3583,7 +3580,7 @@
         "message": "Invalid yaw rate (must be zero or positive)."
     },
     "flightPlanDeleteWaypointTitle": {
-        "message": "Delete waypoint"
+        "message": "Delete the waypoint?"
     },
     "flightPlanDeleteWaypointConfirm": {
         "message": "Delete waypoint {{number}}? This cannot be undone."
@@ -3609,7 +3606,7 @@
         "message": "Replace the plan (waypoints: {{current}}) with the one stored on the flight controller? If none is stored there, the plan is emptied."
     },
     "flightPlanFCNotConnected": {
-        "message": "Loading the plan from the flight controller and saving it there need a connection to it over USB/MSP. Until then the plan is kept in this app."
+        "message": "Load from FC and Save to FC need a USB/MSP connection to the flight controller. Without one the plan is kept in this app; over a MAVLink link it can still be read and uploaded in the Mission box."
     },
     "flightPlanMapKeyboard": {
         "message": "With the keyboard: add and edit waypoints in the list. With the focus on the map, the arrow keys move it and + and - zoom."
@@ -3699,10 +3696,10 @@
         "message": "Add waypoints to see the elevation profile."
     },
     "flightPlanGroundElev": {
-        "message": "Avg Ground Elev"
+        "message": "Avg Ground Elevation"
     },
     "flightPlanMaxGroundElev": {
-        "message": "Max Ground Elev"
+        "message": "Max Ground Elevation"
     },
     "flightPlanAvgGround": {
         "message": "Avg Ground"
@@ -10099,14 +10096,23 @@
     "mavlinkParamsIncomplete": {
         "message": "Some settings did not arrive. Read again to retry."
     },
+    "mavlinkParamsLoadFailed": {
+        "message": "The settings could not be read. Read again to retry."
+    },
     "mavlinkParamsNone": {
         "message": "This firmware has none of these settings."
+    },
+    "mavlinkParamsNotRead": {
+        "message": "Not read yet."
     },
     "mavlinkParamsLoad": {
         "message": "Read"
     },
     "mavlinkParamsReload": {
         "message": "Read again"
+    },
+    "mavlinkParamsSave": {
+        "message": "Save settings"
     },
     "mavlinkParamsUnsaved": {
         "message": "Unsaved changes."
@@ -10281,6 +10287,10 @@
         "message": "{{command}}: {{result}}",
         "description": "The outcome of a vehicle command: the name of the command as on its button, then what the vehicle answered"
     },
+    "mavlinkConfirmTitle": {
+        "message": "{{action}}?",
+        "description": "Title of a confirmation dialog; action is the label of the button that asked, e.g. \"Start mission\""
+    },
     "mavlinkGuidedTitle": {
         "message": "Guided Flight"
     },
@@ -10364,6 +10374,18 @@
     "mavlinkGuidedConfirmAltitudeKept": {
         "message": "Altitude: the current altitude is kept."
     },
+    "mavlinkGuidedConfirmSpeed": {
+        "message": "Speed: {{speed}} m/s."
+    },
+    "mavlinkGuidedConfirmSpeedDefault": {
+        "message": "Speed: the vehicle's default."
+    },
+    "mavlinkGuidedConfirmRadius": {
+        "message": "Orbit radius: {{radius}} m."
+    },
+    "mavlinkGuidedConfirmRadiusDefault": {
+        "message": "Orbit radius: the vehicle's default."
+    },
     "mavlinkGuidedConfirmStalePosition": {
         "message": "The vehicle's position is {{age}} s old, so the vehicle may be somewhere else now."
     },
@@ -10394,6 +10416,9 @@
     "mavlinkGuidedSpeedHelp": {
         "message": "Leave it empty for the vehicle's default speed."
     },
+    "mavlinkGuidedOrbitRadiusHelp": {
+        "message": "Leave it empty for the vehicle's default radius."
+    },
     "mavlinkGuidedOrbitRadius": {
         "message": "Orbit Radius (m)"
     },
@@ -10422,7 +10447,7 @@
         "message": "Set speed"
     },
     "mavlinkGuidedResetSpeed": {
-        "message": "Default speed"
+        "message": "Reset speed"
     },
     "mavlinkGuidedTakeoffConfirm": {
         "message": "Arm, take off and hold at {{altitude}} m above home? The motors start."
@@ -10539,7 +10564,7 @@
         "message": "Upload plan (MAVLink, waypoints: {{count}})"
     },
     "mavlinkMissionUploadTitle": {
-        "message": "Upload plan over MAVLink"
+        "message": "Upload the plan over MAVLink?"
     },
     "mavlinkMissionClear": {
         "message": "Clear mission (MAVLink)"
@@ -10551,7 +10576,7 @@
         "message": "Clear the mission stored on the flight controller?"
     },
     "mavlinkMissionClearTitle": {
-        "message": "Clear mission over MAVLink"
+        "message": "Clear the mission over MAVLink?"
     },
     "mavlinkMissionUploaded": {
         "message": "Mission uploaded."

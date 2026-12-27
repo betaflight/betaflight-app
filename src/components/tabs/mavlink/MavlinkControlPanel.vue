@@ -50,7 +50,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 />
             </SettingRow>
 
-            <div class="flex gap-2 justify-end">
+            <div class="flex flex-wrap gap-2 justify-end">
                 <!-- One button that is Arm or Disarm: two that replace each other would take the keyboard's
                      focus away with the one that was pressed. -->
                 <UButton
@@ -110,10 +110,14 @@ If not, see <http://www.gnu.org/licenses/>.
             </output>
         </template>
 
-        <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
+        <Dialog
+            :model-value="confirming !== null"
+            :title="$t('mavlinkConfirmTitle', { action: confirmTitle })"
+            @update:model-value="cancel()"
+        >
             <p>{{ confirmBody }}</p>
             <template #footer>
-                <div class="flex gap-2 justify-end">
+                <div class="flex flex-wrap gap-2 justify-end">
                     <UButton variant="soft" color="neutral" data-testid="mavlink-cancel" @click="cancel()">
                         {{ $t("cancel") }}
                     </UButton>
@@ -145,7 +149,8 @@ const { t } = useTranslation();
 const mavlink = useMavlinkStore();
 const control = useMavlinkControlStore();
 /** An MSP connection sets the firmware's arming block, which also refuses an arm over MAVLink. */
-const mspConnected = computed(() => useConnectionStore().connectionValid);
+const connection = useConnectionStore();
+const mspConnected = computed(() => connection.connectionValid);
 
 const { busy, outcome, run, isRunning } = useMavlinkCommandOutcome();
 const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<Action>();

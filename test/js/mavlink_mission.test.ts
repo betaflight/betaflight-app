@@ -177,13 +177,6 @@ describe("planToMissionItems", () => {
         expect(losses).toEqual([]);
     });
 
-    // Plans saved by older app versions use "circle" for an orbit.
-    it("sends a circle hold as an orbit", () => {
-        const items = navItems([wp({ type: "hold", pattern: "circle", duration: 1 })]);
-
-        expect(items[0].command).toBe(MAV_CMD.NAV_LOITER_TURNS);
-    });
-
     it("reports a figure 8, which MAVLink can't carry, and sends a timed hold", () => {
         const result = planToMissionItems([
             wp({ speed: 0 }),
@@ -247,6 +240,97 @@ describe("planToMissionItems", () => {
             [MAV_CMD.NAV_TAKEOFF, -338500000],
             [MAV_CMD.NAV_LAND, -338500000],
         ]);
+    });
+
+    describe("what MAVLink cannot carry", () => {
+        it("lists a climb rate and a yaw behaviour that the mission protocol cannot carry", () => {
+            const { items, losses } = planToMissionItems([
+                wp({ speed: 0, vertRate: 150 }),
+                wp({ speed: 0, yawBehaviour: "FACE_NEXT" }),
+                wp({ speed: 0, vertRate: 80, yawBehaviour: "hold" }),
+            ]);
+            expect(losses).toEqual([
+                { waypoint: 0, kind: "vertRate" },
+                { waypoint: 1, kind: "yawBehaviour" },
+                { waypoint: 2, kind: "vertRate" },
+                { waypoint: 2, kind: "yawBehaviour" },
+            ]);
+            // The waypoints themselves are sent.
+            expect(items.map((it) => it.command)).toEqual(Array(3).fill(MAV_CMD.NAV_WAYPOINT));
+        });
+
+        it("lists no climb rate or yaw behaviour for a waypoint that flies no leg, where neither applies", () => {
+            const stray = { vertRate: 150, yawBehaviour: "HOLD" };
+            const { losses } = planToMissionItems([
+                wp({ speed: 0 }),
+                wp({ type: "alt_change", ...stray }),
+                wp({ type: "delay", duration: 1, ...stray }),
+            ]);
+            expect(losses).toEqual([]);
+        });
+
+        it("lists nothing for the firmware's defaults", () => {
+            const { losses } = planToMissionItems([
+                wp({}),
+                wp({ vertRate: 0, yawBehaviour: "DEFAULT" }),
+                wp({ vertRate: 0.2, yawBehaviour: "default" }),
+            ]);
+            expect(losses).toEqual([]);
+        });
+
+        it("lists a yaw rate waypoint once, as not sent", () => {
+            const { losses } = planToMissionItems([wp({ type: "yaw_rate", vertRate: 150, yawBehaviour: "HOLD" })]);
+            expect(losses).toEqual([{ waypoint: 0, kind: "yaw_rate" }]);
+        });
+
+        it("lists the time a land or takeoff waypoint stays, which the mission protocol does not store", () => {
+            const { items, losses } = planToMissionItems([
+                wp({ type: "takeoff", speed: 0, duration: 0.5 }),
+                wp({ type: "land", speed: 0, duration: 0.5 }),
+                wp({ type: "land", speed: 0, duration: 0 }),
+            ]);
+            expect(losses).toEqual([
+                { waypoint: 0, kind: "stationDuration" },
+                { waypoint: 1, kind: "stationDuration" },
+            ]);
+            expect(items.map((it) => it.command)).toEqual([MAV_CMD.NAV_TAKEOFF, MAV_CMD.NAV_LAND, MAV_CMD.NAV_LAND]);
+        });
+
+        it("lists an orbit whose turns were worked out without the vehicle's settings", () => {
+            const plan = [wp({ type: "hold", pattern: "orbit", duration: 1 }), wp({ type: "hold", pattern: "none" })];
+            expect(planToMissionItems(plan, { orbit: ORBIT, orbitKnown: false }).losses).toEqual([
+                { waypoint: 0, kind: "orbitSettings" },
+            ]);
+            expect(planToMissionItems(plan, { orbit: ORBIT, orbitKnown: true }).losses).toEqual([]);
+            // A fixed wing's orbit is sent as a timed hold, so its turns are not guessed at all.
+            expect(planToMissionItems(plan, { orbitKnown: false, fixedWing: true }).losses).toEqual([
+                { waypoint: 0, kind: "wingOrbit" },
+            ]);
+        });
+
+        it("sends an orbit to a fixed wing as a timed hold, and lists that", () => {
+            const plan = [
+                wp({ type: "hold", pattern: "orbit", duration: 2 }),
+                wp({ type: "hold", pattern: "orbit", duration: 1 }),
+                wp({ type: "hold", pattern: "none", duration: 1 }),
+            ];
+            const wing = planToMissionItems(plan, { fixedWing: true });
+            const holds = wing.items.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
+            expect(holds.map((it) => it.command)).toEqual([
+                MAV_CMD.NAV_LOITER_TIME,
+                MAV_CMD.NAV_LOITER_TIME,
+                MAV_CMD.NAV_LOITER_TIME,
+            ]);
+            expect(holds.map((it) => it.param1)).toEqual([120, 60, 60]);
+            expect(wing.losses).toEqual([
+                { waypoint: 0, kind: "wingOrbit" },
+                { waypoint: 1, kind: "wingOrbit" },
+            ]);
+
+            const multirotor = planToMissionItems(plan);
+            expect(multirotor.losses).toEqual([]);
+            expect(multirotor.items.filter((it) => it.command === MAV_CMD.NAV_LOITER_TURNS)).toHaveLength(2);
+        });
     });
 });
 
@@ -415,7 +499,7 @@ describe("missionItemsToPlan", () => {
             wp({ type: "alt_change", altitude: 300, speed: 0, pattern: "none" }),
             wp({ type: "delay", duration: 2, speed: 0, pattern: "none" }),
             wp({ type: "hold", latitude: -33.853, speed: 0, duration: 3, pattern: "none" }),
-            wp({ type: "hold", latitude: -33.854, speed: 8, duration: 4, pattern: "circle" }),
+            wp({ type: "hold", latitude: -33.854, speed: 8, duration: 4, pattern: "orbit" }),
             wp({ type: "land", latitude: -33.855, altitude: 0, speed: 8, pattern: "none" }),
         ];
         const sent = planToMissionItems(plan, { orbit: ORBIT });
@@ -426,8 +510,7 @@ describe("missionItemsToPlan", () => {
         waypoints.forEach((read, index) => {
             const wanted = plan[index];
             expect(read.type).toBe(wanted.type);
-            // circle and orbit are one pattern.
-            expect(read.pattern).toBe(wanted.pattern === "circle" ? "orbit" : wanted.pattern);
+            expect(read.pattern).toBe(wanted.pattern);
             const positional = !["alt_change", "delay"].includes(wanted.type);
             if (positional) {
                 expect(read.latitude).toBeCloseTo(wanted.latitude, 7);
@@ -531,30 +614,6 @@ describe("missionItemsToPlan", () => {
         expect(waypoints[1].speed).toBe(0);
     });
 
-    it("sends an orbit to a fixed wing as a timed hold, and lists that", () => {
-        const plan = [
-            wp({ type: "hold", pattern: "orbit", duration: 2 }),
-            wp({ type: "hold", pattern: "circle", duration: 1 }),
-            wp({ type: "hold", pattern: "none", duration: 1 }),
-        ];
-        const wing = planToMissionItems(plan, { fixedWing: true });
-        const holds = wing.items.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
-        expect(holds.map((it) => it.command)).toEqual([
-            MAV_CMD.NAV_LOITER_TIME,
-            MAV_CMD.NAV_LOITER_TIME,
-            MAV_CMD.NAV_LOITER_TIME,
-        ]);
-        expect(holds.map((it) => it.param1)).toEqual([120, 60, 60]);
-        expect(wing.losses).toEqual([
-            { waypoint: 0, kind: "wingOrbit" },
-            { waypoint: 1, kind: "wingOrbit" },
-        ]);
-
-        const multirotor = planToMissionItems(plan);
-        expect(multirotor.losses).toEqual([]);
-        expect(multirotor.items.filter((it) => it.command === MAV_CMD.NAV_LOITER_TURNS)).toHaveLength(2);
-    });
-
     it("leaves out an orbit of a fixed wing, whose period is not the multirotor's", () => {
         const items = firmwareItems([
             { type: "FLYOVER", latitude: 1, longitude: 2, altitude: 3048, speed: 500 },
@@ -601,112 +660,47 @@ describe("missionItemsToPlan", () => {
         expect(read(0)).toBeLessThan(1);
     });
 
+    describe("limits", () => {
+        const item = (fields: Partial<MissionItem>): MissionItem => ({
+            command: MAV_CMD.NAV_WAYPOINT,
+            frame: 0,
+            param1: 0,
+            param2: 0,
+            param3: 0,
+            param4: Number.NaN,
+            x: 10000000,
+            y: 20000000,
+            z: 100,
+            ...fields,
+        });
+
+        it("leaves out an orbit when the vehicle's settings were not read, and does not guess its duration", () => {
+            const orbit = item({ command: MAV_CMD.NAV_LOITER_TURNS, param1: 2, param3: 2 });
+            const unknown = missionItemsToPlan([item({}), orbit], { orbitKnown: false });
+            expect(unknown.waypoints.map((w) => w.type)).toEqual(["flyover"]);
+            expect(unknown.unreadable).toEqual([
+                { item: 1, command: MAV_CMD.NAV_LOITER_TURNS, frame: 0, kind: "orbitSettings" },
+            ]);
+            expect(missionItemsToPlan([orbit], { orbit: ORBIT, orbitKnown: true }).unreadable).toEqual([]);
+        });
+
+        it("leaves out a waypoint below the editor's lowest altitude, which could not be edited or moved", () => {
+            // -1500 ft is -457.2 m.
+            const { waypoints, unreadable } = missionItemsToPlan([item({ z: -400 }), item({ z: -500 })]);
+            expect(waypoints).toHaveLength(1);
+            expect(waypoints[0].altitude).toBeCloseTo(-400 / 0.3048, 6);
+            expect(unreadable.map((entry) => [entry.item, entry.kind])).toEqual([[1, "altitude"]]);
+        });
+    });
+});
+
+describe("frameAltitudeReference", () => {
     it("names the altitude reference of a frame", () => {
         expect(frameAltitudeReference(MAV_FRAME.GLOBAL)).toBe("amsl");
         expect(frameAltitudeReference(MAV_FRAME.GLOBAL_INT)).toBe("amsl");
         expect(frameAltitudeReference(MAV_FRAME.GLOBAL_RELATIVE_ALT)).toBe("home");
         expect(frameAltitudeReference(MAV_FRAME.GLOBAL_RELATIVE_ALT_INT)).toBe("home");
         expect(frameAltitudeReference(MAV_FRAME.GLOBAL_TERRAIN_ALT)).toBe("other");
-    });
-});
-
-describe("planToMissionItems losses", () => {
-    it("lists a climb rate and a yaw behaviour that the mission protocol cannot carry", () => {
-        const { items, losses } = planToMissionItems([
-            wp({ speed: 0, vertRate: 150 }),
-            wp({ speed: 0, yawBehaviour: "FACE_NEXT" }),
-            wp({ speed: 0, vertRate: 80, yawBehaviour: "hold" }),
-        ]);
-        expect(losses).toEqual([
-            { waypoint: 0, kind: "vertRate" },
-            { waypoint: 1, kind: "yawBehaviour" },
-            { waypoint: 2, kind: "vertRate" },
-            { waypoint: 2, kind: "yawBehaviour" },
-        ]);
-        // The waypoints themselves are sent.
-        expect(items.map((it) => it.command)).toEqual(Array(3).fill(MAV_CMD.NAV_WAYPOINT));
-    });
-
-    it("lists no climb rate or yaw behaviour for a waypoint that flies no leg, where neither applies", () => {
-        const stray = { vertRate: 150, yawBehaviour: "HOLD" };
-        const { losses } = planToMissionItems([
-            wp({ speed: 0 }),
-            wp({ type: "alt_change", ...stray }),
-            wp({ type: "delay", duration: 1, ...stray }),
-        ]);
-        expect(losses).toEqual([]);
-    });
-
-    it("lists nothing for the firmware's defaults", () => {
-        const { losses } = planToMissionItems([
-            wp({}),
-            wp({ vertRate: 0, yawBehaviour: "DEFAULT" }),
-            wp({ vertRate: 0.2, yawBehaviour: "default" }),
-        ]);
-        expect(losses).toEqual([]);
-    });
-
-    it("lists a yaw rate waypoint once, as not sent", () => {
-        const { losses } = planToMissionItems([wp({ type: "yaw_rate", vertRate: 150, yawBehaviour: "HOLD" })]);
-        expect(losses).toEqual([{ waypoint: 0, kind: "yaw_rate" }]);
-    });
-
-    it("lists the time a land or takeoff waypoint stays, which the mission protocol does not store", () => {
-        const { items, losses } = planToMissionItems([
-            wp({ type: "takeoff", speed: 0, duration: 0.5 }),
-            wp({ type: "land", speed: 0, duration: 0.5 }),
-            wp({ type: "land", speed: 0, duration: 0 }),
-        ]);
-        expect(losses).toEqual([
-            { waypoint: 0, kind: "stationDuration" },
-            { waypoint: 1, kind: "stationDuration" },
-        ]);
-        expect(items.map((it) => it.command)).toEqual([MAV_CMD.NAV_TAKEOFF, MAV_CMD.NAV_LAND, MAV_CMD.NAV_LAND]);
-    });
-
-    it("lists an orbit whose turns were worked out without the vehicle's settings", () => {
-        const plan = [wp({ type: "hold", pattern: "orbit", duration: 1 }), wp({ type: "hold", pattern: "none" })];
-        expect(planToMissionItems(plan, { orbit: ORBIT, orbitKnown: false }).losses).toEqual([
-            { waypoint: 0, kind: "orbitSettings" },
-        ]);
-        expect(planToMissionItems(plan, { orbit: ORBIT, orbitKnown: true }).losses).toEqual([]);
-        // A fixed wing's orbit is sent as a timed hold, so its turns are not guessed at all.
-        expect(planToMissionItems(plan, { orbitKnown: false, fixedWing: true }).losses).toEqual([
-            { waypoint: 0, kind: "wingOrbit" },
-        ]);
-    });
-});
-
-describe("missionItemsToPlan limits", () => {
-    const item = (fields: Partial<MissionItem>): MissionItem => ({
-        command: MAV_CMD.NAV_WAYPOINT,
-        frame: 0,
-        param1: 0,
-        param2: 0,
-        param3: 0,
-        param4: Number.NaN,
-        x: 10000000,
-        y: 20000000,
-        z: 100,
-        ...fields,
-    });
-
-    it("leaves out an orbit when the vehicle's settings were not read, and does not guess its duration", () => {
-        const orbit = item({ command: MAV_CMD.NAV_LOITER_TURNS, param1: 2, param3: 2 });
-        const unknown = missionItemsToPlan([item({}), orbit], { orbitKnown: false });
-        expect(unknown.waypoints.map((w) => w.type)).toEqual(["flyover"]);
-        expect(unknown.unreadable).toEqual([
-            { item: 1, command: MAV_CMD.NAV_LOITER_TURNS, frame: 0, kind: "orbitSettings" },
-        ]);
-        expect(missionItemsToPlan([orbit], { orbit: ORBIT, orbitKnown: true }).unreadable).toEqual([]);
-    });
-
-    it("leaves out a waypoint below the editor's lowest altitude, which could not be edited or moved", () => {
-        // -1500 ft is -457.2 m.
-        const { waypoints, unreadable } = missionItemsToPlan([item({ z: -400 }), item({ z: -500 })]);
-        expect(waypoints).toHaveLength(1);
-        expect(waypoints[0].altitude).toBeCloseTo(-400 / 0.3048, 6);
-        expect(unreadable.map((entry) => [entry.item, entry.kind])).toEqual([[1, "altitude"]]);
     });
 });
 

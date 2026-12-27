@@ -30,6 +30,12 @@ export const KNOTS_TO_KMH = 1.852;
 export const KNOTS_TO_MPH = 1.150779448;
 export const KNOTS_TO_CMS = 51.4444;
 export const MINUTES_TO_DECISECONDS = 600;
+export const METERS_TO_NAUTICAL_MILES = 1 / 1852;
+export const FEET_PER_MILE = 5280;
+export const METERS_PER_MILE = 1609.344;
+
+/** The firmware stores a waypoint's speed, duration and vertical rate as uint16_t. */
+export const UINT16_MAX = 0xffff;
 
 /**
  * The lowest altitude a waypoint can have, in feet AMSL: below the lowest land on Earth. The flight
@@ -38,8 +44,11 @@ export const MINUTES_TO_DECISECONDS = 600;
 export const MIN_ALTITUDE_FT = -1500;
 export const MAX_ALTITUDE_FT = 50000;
 export const MAX_SPEED_KTS = 500;
-/** The firmware stores a duration in deciseconds as uint16_t: about 109 minutes. */
-export const MAX_DURATION_MIN = 0xffff / MINUTES_TO_DECISECONDS;
+/** A duration is stored in deciseconds: about 109 minutes. */
+export const MAX_DURATION_MIN = UINT16_MAX / MINUTES_TO_DECISECONDS;
+/** What a new waypoint starts with, in the stored units. */
+export const DEFAULT_ALTITUDE_FT = 400;
+export const DEFAULT_SPEED_KTS = 10;
 
 /**
  * Waypoint types that change how the next leg is flown and fly none themselves: they have no position

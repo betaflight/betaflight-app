@@ -42,7 +42,7 @@ vi.mock("@/composables/useFlightPlan", () => ({
         addWaypoint,
         updateWaypoint,
         cancelEdit,
-        defaultPatternFor: (type: string | undefined) => (type === "hold" ? "circle" : "none"),
+        defaultPatternFor: (type: string | undefined) => (type === "hold" ? "orbit" : "none"),
         hasWaypointPosition: (type: string) => !["yaw_rate", "alt_change", "delay", "rtl"].includes(type),
         validationError,
         clearValidationError: () => {
@@ -118,7 +118,7 @@ describe("WaypointEditor", () => {
             speed: 10.26,
             type: "flyover",
             duration: 1,
-            pattern: "circle",
+            pattern: "orbit",
         };
         showEditorDialog.value = true;
         await nextTick();
@@ -140,7 +140,7 @@ describe("WaypointEditor", () => {
             speed: 10,
             type: "hold",
             duration: tenSeconds,
-            pattern: "circle",
+            pattern: "orbit",
         };
         showEditorDialog.value = true;
         await nextTick();
@@ -171,7 +171,7 @@ describe("WaypointEditor", () => {
             speed: 10,
             type: "hold",
             duration: tenSeconds,
-            pattern: "circle",
+            pattern: "orbit",
         };
         showEditorDialog.value = true;
         await nextTick();
@@ -314,6 +314,16 @@ describe("WaypointEditor", () => {
         wrapper.unmount();
     });
 
+    // The firmware has one orbit; "Circle" was a second name for it that came back as "Orbit".
+    it("offers each hold pattern of the firmware once", async () => {
+        const wrapper = editor();
+        await open(stored({ type: "hold", pattern: "orbit", duration: 1 }));
+        const selects = wrapper.findAllComponents<DefineComponent>(USelect as unknown as DefineComponent);
+        const patterns = (selects[selects.length - 1].props() as { items: { value: string }[] }).items;
+        expect(patterns.map((item) => item.value)).toEqual(["none", "figure8", "orbit"]);
+        wrapper.unmount();
+    });
+
     it("gives a waypoint made a hold the pattern of a new hold", async () => {
         const wrapper = editor();
         await open(stored({ type: "flyover", pattern: "none", duration: 0 }));
@@ -322,7 +332,7 @@ describe("WaypointEditor", () => {
             .vm.$emit("update:modelValue", "hold");
         await nextTick();
         await wrapper.find("form").trigger("submit");
-        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "hold", pattern: "circle" }));
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "hold", pattern: "orbit" }));
         wrapper.unmount();
     });
 

@@ -34,7 +34,6 @@ If not, see <http://www.gnu.org/licenses/>.
         <div v-if="canRead" class="flex justify-end">
             <UButton
                 variant="soft"
-                size="xs"
                 :loading="mission.reading"
                 :disabled="mission.busy || !mavlink.vehicleAlive"
                 data-testid="mavlink-vehicle-mission-read"

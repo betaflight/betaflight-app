@@ -28,7 +28,8 @@ If not, see <http://www.gnu.org/licenses/>.
             {{ $t(mavlink.noVehicleNote) }}
         </p>
         <template v-else-if="vehicle">
-            <UiBox v-if="!mavlink.vehicleAlive" role="alert" highlight>
+            <!-- Seen here, said once: the Link box's state line announces the loss in both views. -->
+            <UiBox v-if="!mavlink.vehicleAlive" highlight data-testid="mavlink-status-lost">
                 <p class="text-sm">
                     {{ $t("mavlinkVehicleLost") }}
                 </p>
@@ -55,7 +56,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UBadge>
                 </dd>
                 <dt>{{ $t("mavlinkParamsProtocol") }}</dt>
-                <dd>{{ mavlink.supportsParams ? $t("mavlinkYes") : $t("mavlinkNo") }}</dd>
+                <dd data-testid="mavlink-params-protocol">{{ $t(paramsProtocol) }}</dd>
             </dl>
         </template>
         <p v-if="stats" class="text-xs text-muted">
@@ -78,6 +79,14 @@ const vehicle = computed(() => mavlink.vehicle);
 const autopilotName = computed(() => mavlinkEnumName(MAV_AUTOPILOT, vehicle.value?.autopilot ?? -1));
 const enumLabel = useMavlinkEnumLabel();
 const systemStatus = computed(() => enumLabel("mavlinkState", MAV_STATE, vehicle.value?.systemStatus ?? -1));
+
+/** Not known before the vehicle has said what it supports: "No" would be a statement about it. */
+const paramsProtocol = computed(() => {
+    if (mavlink.autopilotVersion === null) {
+        return "mavlinkNoData";
+    }
+    return mavlink.supportsParams ? "mavlinkYes" : "mavlinkNo";
+});
 
 /** flight_sw_version packs major, minor and patch in its top three bytes. */
 const firmwareVersion = computed(() => {

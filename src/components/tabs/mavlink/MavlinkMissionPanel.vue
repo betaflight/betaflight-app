@@ -48,7 +48,18 @@ If not, see <http://www.gnu.org/licenses/>.
                 {{ $t(unavailableNote) }}
             </p>
             <!-- Not during an exchange over USB/MSP: both work on the same stored plan. -->
+            <!-- In the order of the tab's toolbar below: clear, read, write. -->
             <div class="flex flex-wrap gap-2 justify-end">
+                <UButton
+                    color="error"
+                    variant="soft"
+                    :loading="mission.clearing"
+                    :disabled="unavailable"
+                    data-testid="mavlink-mission-clear"
+                    @click="ask('clear')"
+                >
+                    {{ $t("mavlinkMissionClear") }}
+                </UButton>
                 <UButton
                     variant="soft"
                     :loading="mission.reading"
@@ -65,16 +76,6 @@ If not, see <http://www.gnu.org/licenses/>.
                     @click="ask('upload')"
                 >
                     {{ $t("mavlinkMissionUpload", { count: plan.length }) }}
-                </UButton>
-                <UButton
-                    color="error"
-                    variant="soft"
-                    :loading="mission.clearing"
-                    :disabled="unavailable"
-                    data-testid="mavlink-mission-clear"
-                    @click="ask('clear')"
-                >
-                    {{ $t("mavlinkMissionClear") }}
                 </UButton>
             </div>
         </template>
@@ -109,7 +110,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 </p>
             </template>
             <template #footer>
-                <div class="flex gap-2 justify-end">
+                <div class="flex flex-wrap gap-2 justify-end">
                     <!-- With nothing to confirm, the one button closes. -->
                     <UButton variant="soft" color="neutral" data-testid="mavlink-mission-cancel" @click="cancel()">
                         {{ $t(control.missionActive ? "close" : "cancel") }}
@@ -146,7 +147,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <p class="mt-2">{{ $t("mavlinkPlanReadLimits") }}</p>
             </template>
             <template #footer>
-                <div class="flex gap-2 justify-end">
+                <div class="flex flex-wrap gap-2 justify-end">
                     <UButton variant="soft" color="neutral" data-testid="mavlink-plan-keep" @click="planRead.cancel()">
                         {{ $t("mavlinkPlanKeep") }}
                     </UButton>
@@ -161,6 +162,7 @@ If not, see <http://www.gnu.org/licenses/>.
 
 <script setup lang="ts">
 import { computed } from "vue";
+import { storeToRefs } from "pinia";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import Dialog from "@/components/elements/Dialog.vue";
@@ -181,12 +183,12 @@ const mavlink = useMavlinkStore();
 const mission = useMavlinkMissionStore();
 const control = useMavlinkControlStore();
 const planRead = useMavlinkPlanReadStore();
-const { sortedWaypoints } = useFlightPlan();
+const { sortedWaypoints: plan } = useFlightPlan();
+const { lastUpload: report } = storeToRefs(mission);
 
 const ACCEPTED = MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
 // A confirmation belongs to the vehicle it was asked about; another vehicle taking over withdraws it.
 const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<"upload" | "clear">();
-const plan = computed(() => sortedWaypoints.value);
 
 const props = defineProps<{
     /** The plan is being loaded from, saved to or cleared on the flight controller over USB/MSP. */
@@ -207,7 +209,6 @@ const unavailableNote = computed(() => {
     }
     return props.mspBusy === true ? "mavlinkMissionMspBusy" : null;
 });
-const report = computed(() => mission.lastUpload);
 
 // From the action last asked about, so the dialog keeps its text while it closes.
 const confirmTitle = computed(() =>

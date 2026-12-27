@@ -341,14 +341,12 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     return {
         modes,
-        modeCount,
         modesComplete,
         modesUnavailable,
         selectableModes,
         currentMode,
         missionPaused,
         missionActive,
-        fetchModes,
         setMode,
         arm,
         disarm,

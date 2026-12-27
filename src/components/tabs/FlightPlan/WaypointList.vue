@@ -7,7 +7,7 @@
                     size="xs"
                     data-testid="waypoint-add"
                     :aria-label="$t('flightPlanAddWaypoint')"
-                    @click="handleAddWaypoint"
+                    @click="openAddWaypoint()"
                 />
             </UTooltip>
         </div>
@@ -120,7 +120,7 @@
         <p>{{ $t("flightPlanDeleteWaypointConfirm", { number: deleteNumber }) }}</p>
 
         <template #footer>
-            <div class="flex gap-2 justify-end">
+            <div class="flex flex-wrap gap-2 justify-end">
                 <UButton variant="soft" color="neutral" @click="showDeleteDialog = false">
                     {{ $t("cancel") }}
                 </UButton>
@@ -194,7 +194,7 @@ function rowActions(waypoint: Waypoint, index: number): RowAction[] {
             label: t("flightPlanEditWaypointNumber", { number }),
             color: "primary",
             disabled: false,
-            run: () => handleEdit(waypoint.uid),
+            run: () => editWaypoint(waypoint.uid),
         },
         {
             name: "delete",
@@ -268,14 +268,6 @@ const draggedUid = ref<string | null>(null);
 const dragOverUid = ref<string | null>(null);
 let dragStartTimeout: ReturnType<typeof setTimeout> | null = null;
 
-const handleAddWaypoint = () => {
-    openAddWaypoint();
-};
-
-const handleEdit = (uid: string) => {
-    editWaypoint(uid);
-};
-
 const handleRemove = (uid: string) => {
     waypointToDelete.value = uid;
     deleteNumber.value = (sortedWaypoints.value.find((wp) => wp.uid === uid)?.order ?? 0) + 1;
@@ -308,7 +300,6 @@ const confirmDelete = async () => {
 
 const PATTERN_KEYS: Record<string, string | undefined> = {
     none: "flightPlanPatternNone",
-    circle: "flightPlanPatternCircle",
     figure8: "flightPlanPatternFigure8",
     orbit: "flightPlanPatternOrbit",
 };

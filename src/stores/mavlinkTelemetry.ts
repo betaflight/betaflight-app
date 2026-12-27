@@ -203,6 +203,7 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
         }
     }
 
+    /** The GPS reports a position: a 2D fix or better. */
     const hasFix = computed(() => (gps.value?.fixType ?? 0) >= GPS_FIX_TYPE.GPS_FIX_TYPE_2D_FIX);
     /**
      * `lastFix` is where the craft is now: the vehicle answers, has a fix and keeps reporting positions.
@@ -281,5 +282,18 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
         { immediate: true },
     );
 
-    return { attitude, battery, gps, hud, position, home, lastFix, fixCurrent, landedState, statusTexts, rates };
+    return {
+        attitude,
+        battery,
+        gps,
+        hud,
+        position,
+        home,
+        lastFix,
+        hasFix,
+        fixCurrent,
+        landedState,
+        statusTexts,
+        rates,
+    };
 });

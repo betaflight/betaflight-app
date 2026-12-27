@@ -20,7 +20,7 @@
  */
 
 import { computed } from "vue";
-import { FEET_TO_METERS, KNOTS_TO_KMH, KNOTS_TO_MPH } from "../js/flight_plan_limits";
+import { FEET_PER_MILE, FEET_TO_METERS, KNOTS_TO_KMH, KNOTS_TO_MPH, METERS_PER_MILE } from "../js/flight_plan_limits";
 import { useDisplayUnits, type DisplayUnitSystem } from "./useDisplayUnits";
 
 const { unitSystem, usesMetricLength, isMetric } = useDisplayUnits();
@@ -71,7 +71,7 @@ function formatSpeed(knots: number): string {
 function formatDistance(meters: number): string {
     if (!usesMetricLength.value) {
         const feet = meters / FEET_TO_METERS;
-        return feet < 5280 ? `${Math.round(feet)} ft` : `${(meters / 1609.344).toFixed(2)} mi`;
+        return feet < FEET_PER_MILE ? `${Math.round(feet)} ft` : `${(meters / METERS_PER_MILE).toFixed(2)} mi`;
     }
     if (meters < 1000) return `${Math.round(meters)} m`;
     return `${(meters / 1000).toFixed(2)} km`;
@@ -88,7 +88,6 @@ export function roundMinutes(minutes: number): number {
 export function useFlightPlanUnits() {
     return {
         unitSystem,
-        isMetric,
         altitudeUnit,
         speedUnit,
         altitudeToDisplay,

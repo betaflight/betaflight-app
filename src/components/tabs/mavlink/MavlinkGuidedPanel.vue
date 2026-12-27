@@ -81,7 +81,6 @@ If not, see <http://www.gnu.org/licenses/>.
                         :step-snapping="false"
                         :format-options="COORDINATE_FORMAT"
                         size="xs"
-                        orientation="vertical"
                         class="w-40"
                         :aria-label="$t('mavlinkGuidedLatitude')"
                         data-testid="mavlink-guided-lat"
@@ -96,7 +95,6 @@ If not, see <http://www.gnu.org/licenses/>.
                         :step-snapping="false"
                         :format-options="COORDINATE_FORMAT"
                         size="xs"
-                        orientation="vertical"
                         class="w-40"
                         :aria-label="$t('mavlinkGuidedLongitude')"
                         data-testid="mavlink-guided-lon"
@@ -108,7 +106,6 @@ If not, see <http://www.gnu.org/licenses/>.
                         :min="0"
                         :max="500"
                         size="xs"
-                        orientation="vertical"
                         class="w-40"
                         :aria-label="$t('mavlinkGuidedAltitude')"
                     />
@@ -120,18 +117,16 @@ If not, see <http://www.gnu.org/licenses/>.
                         :max="30"
                         :step="0.5"
                         size="xs"
-                        orientation="vertical"
                         class="w-40"
                         :aria-label="$t('mavlinkGuidedSpeed')"
                     />
                 </SettingRow>
-                <SettingRow :label="$t('mavlinkGuidedOrbitRadius')">
+                <SettingRow :label="$t('mavlinkGuidedOrbitRadius')" :help="$t('mavlinkGuidedOrbitRadiusHelp')">
                     <UInputNumber
                         v-model="radius"
                         :min="1"
                         :max="500"
                         size="xs"
-                        orientation="vertical"
                         class="w-40"
                         :aria-label="$t('mavlinkGuidedOrbitRadius')"
                     />
@@ -214,7 +209,11 @@ If not, see <http://www.gnu.org/licenses/>.
             {{ $t("mavlinkGuidedMapLegend") }}
         </p>
 
-        <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
+        <Dialog
+            :model-value="confirming !== null"
+            :title="$t('mavlinkConfirmTitle', { action: confirmTitle })"
+            @update:model-value="cancel()"
+        >
             <p>{{ confirmBody }}</p>
             <ul
                 v-if="confirmDetails.length"
@@ -231,7 +230,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 </li>
             </ul>
             <template #footer>
-                <div class="flex gap-2 justify-end">
+                <div class="flex flex-wrap gap-2 justify-end">
                     <UButton variant="soft" color="neutral" @click="cancel()">{{ $t("cancel") }}</UButton>
                     <UButton
                         v-if="offerRead"
@@ -282,7 +281,7 @@ import { useMavlinkTelemetryStore } from "@/stores/mavlinkTelemetry";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 import { COORDINATE_DECIMALS, COORDINATE_FORMAT } from "@/js/flight_plan_limits";
 import { MAV_LANDED_STATE } from "@/js/protocols/mavlink/definitions";
-import { isPositionalItem } from "@/js/protocols/mavlink/missionItems";
+import { isPositionalItem, type MissionItem } from "@/js/protocols/mavlink/missionItems";
 
 type Action = "takeoff" | "land" | "goTo" | "orbit" | "resume" | "startMission";
 
@@ -453,6 +452,18 @@ interface ConfirmDetail {
     warning?: boolean;
 }
 
+interface MapPosition {
+    lat: number;
+    lon: number;
+}
+
+/** Where a mission item is drawn; null for one without a position (0, 0 is "no position" on the wire). */
+function drawnAt(item: MissionItem): MapPosition | null {
+    return isPositionalItem(item.command) && (item.x !== 0 || item.y !== 0)
+        ? { lat: item.x / 1e7, lon: item.y / 1e7 }
+        : null;
+}
+
 /** Metres between the craft's last position with a fix and a point, or null with no such position. */
 function distanceFromCraft(point: { lat: number; lon: number }): number | null {
     const craft = telemetry.lastFix;
@@ -466,7 +477,27 @@ function stalePositionDetail(): ConfirmDetail[] {
         : [];
 }
 
-function targetDetails(): ConfirmDetail[] {
+/** What is sent with the target besides its position: the speed, and for an orbit its radius. */
+function flownDetails(orbit: boolean): ConfirmDetail[] {
+    const speedDetail = {
+        text:
+            speed.value === null
+                ? t("mavlinkGuidedConfirmSpeedDefault")
+                : t("mavlinkGuidedConfirmSpeed", { speed: speed.value }),
+    };
+    if (!orbit) {
+        return [speedDetail];
+    }
+    const radiusDetail = {
+        text:
+            radius.value === null
+                ? t("mavlinkGuidedConfirmRadiusDefault")
+                : t("mavlinkGuidedConfirmRadius", { radius: radius.value }),
+    };
+    return [radiusDetail, speedDetail];
+}
+
+function targetDetails(orbit: boolean): ConfirmDetail[] {
     const point = target.value;
     if (!point) {
         return [];
@@ -492,6 +523,7 @@ function targetDetails(): ConfirmDetail[] {
                     ? t("mavlinkGuidedConfirmAltitudeKept")
                     : t("mavlinkGuidedConfirmAltitude", { altitude: altitude.value }),
         },
+        ...flownDetails(orbit),
         ...stalePositionDetail(),
     ];
 }
@@ -508,8 +540,8 @@ function startMissionDetails(): ConfirmDetail[] {
     } else if (missionDoubtful.value) {
         details.push({ text: t("mavlinkGuidedMissionMayDiffer"), warning: true });
     }
-    const first = mission.items?.find((item) => isPositionalItem(item.command) && (item.x !== 0 || item.y !== 0));
-    const distance = first ? distanceFromCraft({ lat: first.x / 1e7, lon: first.y / 1e7 }) : null;
+    const first = mission.items?.map(drawnAt).find((position) => position !== null);
+    const distance = first ? distanceFromCraft(first) : null;
     details.push({
         text:
             distance === null
@@ -522,8 +554,9 @@ function startMissionDetails(): ConfirmDetail[] {
 const confirmDetails = computed<ConfirmDetail[]>(() => {
     switch (shown.value) {
         case "goTo":
+            return targetDetails(false);
         case "orbit":
-            return targetDetails();
+            return targetDetails(true);
         case "startMission":
             return startMissionDetails();
         default:
@@ -579,15 +612,15 @@ function updateMission(): void {
     missionSource.clear();
     const items = mission.items ?? [];
     const points = items
-        .map((item, seq) => ({ item, seq }))
-        .filter(({ item }) => isPositionalItem(item.command) && (item.x !== 0 || item.y !== 0));
+        .map((item, seq) => ({ at: drawnAt(item), seq }))
+        .filter((point): point is { at: MapPosition; seq: number } => point.at !== null);
     if (points.length > 1) {
-        const route = new Feature(new LineString(points.map(({ item }) => fromLonLat([item.y / 1e7, item.x / 1e7]))));
+        const route = new Feature(new LineString(points.map(({ at }) => fromLonLat([at.lon, at.lat]))));
         route.setStyle(new Style({ stroke: new Stroke({ color: getCssVar("--map-route"), width: 3 }) }));
         missionSource.addFeature(route);
     }
-    for (const { item, seq } of points) {
-        const feature = new Feature(new Point(fromLonLat([item.y / 1e7, item.x / 1e7])));
+    for (const { at, seq } of points) {
+        const feature = new Feature(new Point(fromLonLat([at.lon, at.lat])));
         const current = seq === mission.currentSeq;
         feature.setStyle(
             new Style({

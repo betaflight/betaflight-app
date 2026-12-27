@@ -21,7 +21,7 @@
 
 import type { AnyMavlinkFrame } from "./codec";
 import { MAV_RESULT } from "./definitions";
-import { addressedTo, type ParamSender, type ParamTarget } from "./params";
+import { addressedTo, type MavlinkSender, type MavlinkTarget } from "./addressing";
 
 /** The seven float parameters of COMMAND_LONG; unset ones are sent as 0. */
 export type CommandParams = [number?, number?, number?, number?, number?, number?, number?];
@@ -68,7 +68,7 @@ export interface CommandClientOptions {
     /** How long a command may stay MAV_RESULT_IN_PROGRESS without an update. */
     progressTimeoutMs?: number;
     /** Our own ids: an acknowledgement addressed to another ground station is not ours. */
-    self?: ParamTarget;
+    self?: MavlinkTarget;
 }
 
 /**
@@ -101,12 +101,12 @@ export class MavlinkCommandClient {
      * would be undone when it is sent again.
      */
     private urgent: Promise<CommandResult> | null = null;
-    private readonly self: ParamTarget | null;
+    private readonly self: MavlinkTarget | null;
     private disposed = false;
 
     constructor(
-        private readonly sender: ParamSender,
-        private readonly target: ParamTarget,
+        private readonly sender: MavlinkSender,
+        private readonly target: MavlinkTarget,
         options: CommandClientOptions = {},
     ) {
         this.timeoutMs = options.timeoutMs ?? 1000;

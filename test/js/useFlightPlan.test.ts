@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { MspResponse } from "../../src/js/msp";
 import MSPCodes from "../../src/js/msp/MSPCodes";
 
@@ -27,6 +27,9 @@ vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
 vi.mock("../../src/js/msp", () => ({ default: { send_cli_command: vi.fn(), promise: vi.fn() } }));
 vi.mock("../../src/js/msp/armedState", () => ({ readArmed: vi.fn(async () => false) }));
+// The store of the vehicle's mission, which a write to the flight controller marks as possibly outdated.
+const markPossiblyOutdated = vi.hoisted(() => vi.fn());
+vi.mock("../../src/stores/mavlinkMission", () => ({ useMavlinkMissionStore: () => ({ markPossiblyOutdated }) }));
 // Keep the import graph light: useMspCliSession imports the connection session.
 vi.mock("../../src/js/connection_session", () => ({
     prepareRebootReconnect: vi.fn(() => ({ schedule: vi.fn(), cancel: vi.fn() })),
@@ -51,6 +54,7 @@ async function loadFlightPlan() {
     vi.mocked(MSP.promise).mockReset().mockResolvedValue(SAVED);
     vi.mocked(readArmed).mockReset().mockResolvedValue(false);
     vi.mocked(exitAndReconnect).mockClear();
+    markPossiblyOutdated.mockClear();
     const { gui_log } = await import("../../src/js/gui_log");
     return {
         ...module,
@@ -461,7 +465,7 @@ describe("useFlightPlan", () => {
 
         expect(plan.waypoints.value[0].vertRate).toBeUndefined();
         expect(plan.waypoints.value[0].yawBehaviour).toBeUndefined();
-        expect(plan.waypoints.value[1].pattern).toBe("circle");
+        expect(plan.waypoints.value[1].pattern).toBe("orbit");
     });
 
     describe("the save on the FC", () => {
@@ -482,14 +486,13 @@ describe("useFlightPlan", () => {
             return { ...loaded, steps, plan };
         }
 
-        const failsWith = (key: string) => ({ saveFailureMessage: key });
-
         it("writes the EEPROM after the waypoints, and does not reboot the FC", async () => {
             const { plan, steps, exitAndReconnect, guiLog } = await planWithCli();
 
-            await plan.saveToFC();
+            expect(await plan.saveToFC()).toBe(true);
 
             expect(steps).toEqual(["waypoint clear", expect.stringMatching(/^waypoint insert 0 /), "EEPROM"]);
+            expect(plan.fcOutcome.value).toEqual({ ok: true, text: "flightPlanSavedToFC" });
             expect(exitAndReconnect).not.toHaveBeenCalled();
             expect(guiLog).toHaveBeenCalledWith("flightPlanSavedToFC");
         });
@@ -497,7 +500,7 @@ describe("useFlightPlan", () => {
         it("writes the EEPROM after a clear", async () => {
             const { plan, MSP, steps, exitAndReconnect, guiLog } = await planWithCli();
 
-            await plan.clearOnFC();
+            expect(await plan.clearOnFC()).toBe(true);
 
             expect(steps).toEqual(["waypoint clear", "EEPROM"]);
             // A command to an FC that does not answer times out, and does not hold the CLI queue.
@@ -511,10 +514,12 @@ describe("useFlightPlan", () => {
         });
 
         it.each(["saveToFC", "clearOnFC"] as const)("%s sends nothing to an armed FC", async (action) => {
-            const { plan, steps, readArmed, exitAndReconnect } = await planWithCli();
+            const { plan, steps, readArmed, exitAndReconnect, guiLog } = await planWithCli();
             readArmed.mockResolvedValue(true);
 
-            await expect(plan[action]()).rejects.toMatchObject(failsWith("flightPlanFCArmed"));
+            expect(await plan[action]()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCArmed" });
+            expect(guiLog).toHaveBeenCalledWith("flightPlanFCArmed");
 
             expect(steps).toEqual([]);
             expect(exitAndReconnect).not.toHaveBeenCalled();
@@ -523,10 +528,12 @@ describe("useFlightPlan", () => {
         it.each(["saveToFC", "clearOnFC"] as const)(
             "%s sends nothing when the armed state is unknown",
             async (action) => {
-                const { plan, steps, readArmed, exitAndReconnect } = await planWithCli();
+                const { plan, steps, readArmed, exitAndReconnect, guiLog } = await planWithCli();
                 readArmed.mockRejectedValue(new Error("Timed out"));
 
-                await expect(plan[action]()).rejects.toMatchObject(failsWith("flightPlanFCStateUnknown"));
+                expect(await plan[action]()).toBe(false);
+                expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCStateUnknown" });
+                expect(guiLog).toHaveBeenCalledWith("flightPlanFCStateUnknown");
 
                 expect(steps).toEqual([]);
                 expect(exitAndReconnect).not.toHaveBeenCalled();
@@ -541,7 +548,9 @@ describe("useFlightPlan", () => {
             const { plan, MSP, exitAndReconnect, guiLog } = await planWithCli();
             MSP.promise.mockImplementation(reply);
 
-            await expect(plan.saveToFC()).rejects.toMatchObject(failsWith("flightPlanFCSaveReverted"));
+            expect(await plan.saveToFC()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCSaveReverted" });
+            expect(guiLog).toHaveBeenCalledWith("flightPlanFCSaveReverted");
 
             expect(exitAndReconnect).toHaveBeenCalledTimes(1);
             expect(guiLog).not.toHaveBeenCalledWith("flightPlanSavedToFC");
@@ -555,7 +564,9 @@ describe("useFlightPlan", () => {
             const cancelled = new MspCancelledError();
             MSP.promise.mockRejectedValue(cancelled);
 
-            await expect(plan.saveToFC()).rejects.toBe(cancelled);
+            // No failure to report: the write was sent, and the tab that asked is gone.
+            expect(await plan.saveToFC()).toBe(false);
+            expect(plan.fcOutcome.value).toBeNull();
 
             expect(exitAndReconnect).not.toHaveBeenCalled();
         });
@@ -572,7 +583,9 @@ describe("useFlightPlan", () => {
                 callback?.(refused ? ["###ERROR IN waypoint: INVALID INDEX"] : ["Waypoints cleared"], null);
             });
 
-            await expect(plan.saveToFC()).rejects.toMatchObject(failsWith("flightPlanFCSaveReverted"));
+            expect(await plan.saveToFC()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCSaveReverted" });
+            expect(guiLog).toHaveBeenCalledWith("flightPlanFCSaveReverted");
 
             expect(sent).toHaveLength(2);
             expect(MSP.promise).not.toHaveBeenCalled();
@@ -582,12 +595,14 @@ describe("useFlightPlan", () => {
 
         // `waypoint clear` fails. The FC RAM can have changed, so the clear must not be saved.
         it("does not save when the clear fails", async () => {
-            const { plan, MSP, exitAndReconnect } = await planWithCli();
+            const { plan, MSP, exitAndReconnect, guiLog } = await planWithCli();
             MSP.send_cli_command.mockImplementation((_command, callback) => {
                 callback?.([], new Error("Timed out"));
             });
 
-            await expect(plan.clearOnFC()).rejects.toMatchObject(failsWith("flightPlanFCClearReverted"));
+            expect(await plan.clearOnFC()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCClearReverted" });
+            expect(guiLog).toHaveBeenCalledWith("flightPlanFCClearReverted");
 
             expect(exitAndReconnect).toHaveBeenCalledTimes(1);
             expect(MSP.promise).not.toHaveBeenCalled();
@@ -595,15 +610,116 @@ describe("useFlightPlan", () => {
 
         // The port closed during the upload. `exit` cannot reach the FC: send none.
         it("does not send exit when the port closed during the upload", async () => {
-            const { plan, MSP, exitAndReconnect } = await planWithCli();
+            const { plan, MSP, exitAndReconnect, guiLog } = await planWithCli();
             MSP.send_cli_command.mockImplementation((_command, callback) => {
                 callback?.([], Object.assign(new Error("Serial connection closed"), { connectionClosed: true }));
             });
 
-            await expect(plan.saveToFC()).rejects.toMatchObject(failsWith("flightPlanFCSaveError"));
+            expect(await plan.saveToFC()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCSaveError" });
+            expect(guiLog).toHaveBeenCalledWith("flightPlanFCSaveError");
 
             expect(exitAndReconnect).not.toHaveBeenCalled();
             expect(MSP.promise).not.toHaveBeenCalled();
+        });
+
+        // The CLI commands of a save stay queued when the tab is left; the tab that is opened again
+        // must not send a second exchange in between them.
+        it("runs one exchange at a time and says which one, to every user of the plan", async () => {
+            const { plan, MSP, useFlightPlan } = await planWithCli();
+            const answers: (() => void)[] = [];
+            MSP.send_cli_command.mockImplementation((_command, callback) => {
+                answers.push(() => callback?.(["ok"]));
+            });
+            const flush = () => new Promise((resolve) => setTimeout(resolve));
+
+            const saving = plan.saveToFC();
+            await flush();
+            // What a tab mounted later sees.
+            const later = useFlightPlan();
+            expect(later.fcExchange.value).toBe("save");
+
+            expect(await later.loadFromFC()).toBe(false);
+            expect(await later.clearOnFC()).toBe(false);
+            expect(await later.saveToFC()).toBe(false);
+            expect(answers).toHaveLength(1);
+
+            while (answers.length > 0) {
+                answers.shift()?.();
+                await flush();
+            }
+            expect(await saving).toBe(true);
+            expect(later.fcExchange.value).toBeNull();
+            expect(MSP.send_cli_command.mock.calls.map(([command]) => command)).toEqual([
+                "waypoint clear",
+                expect.stringMatching(/^waypoint insert 0 /),
+            ]);
+        });
+
+        it("marks the mission read over MAVLink as possibly outdated after a write, also a failed one", async () => {
+            const { plan, readArmed } = await planWithCli();
+
+            await plan.loadFromFC();
+            expect(markPossiblyOutdated).not.toHaveBeenCalled();
+
+            await plan.saveToFC();
+            expect(markPossiblyOutdated).toHaveBeenCalledTimes(1);
+            await plan.clearOnFC();
+            expect(markPossiblyOutdated).toHaveBeenCalledTimes(2);
+
+            readArmed.mockResolvedValue(true);
+            expect(await plan.saveToFC()).toBe(false);
+            expect(markPossiblyOutdated).toHaveBeenCalledTimes(3);
+        });
+    });
+
+    describe("the plan in the app's storage", () => {
+        const stored = (waypoints: object[]) =>
+            localStorage.setItem(
+                "flightPlans",
+                JSON.stringify({
+                    flightPlans: { currentPlan: { name: "x", waypoints, createdAt: "x", updatedAt: "x" } },
+                }),
+            );
+
+        // Earlier versions offered "Circle" beside "Orbit"; the firmware has one orbit.
+        it("reads a stored circle hold as an orbit", async () => {
+            const { useFlightPlan } = await loadFlightPlan();
+            stored([
+                { uid: "a", type: "hold", pattern: "circle", order: 0 },
+                { uid: "b", type: "hold", pattern: "figure8", order: 1 },
+            ]);
+
+            const plan = useFlightPlan();
+            plan.loadPlan();
+
+            expect(plan.waypoints.value.map((wp) => wp.pattern)).toEqual(["orbit", "figure8"]);
+        });
+
+        it("a new hold starts as an orbit", async () => {
+            const { defaultPatternFor } = await loadFlightPlan();
+            expect(defaultPatternFor("hold")).toBe("orbit");
+            expect(defaultPatternFor("flyover")).toBe("none");
+        });
+
+        it("keeps for the tab that the stored plan could not be read, until a plan is stored", async () => {
+            const { useFlightPlan, guiLog } = await loadFlightPlan();
+            const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+            onTestFinished(() => quiet.mockRestore());
+            localStorage.setItem(
+                "flightPlans",
+                JSON.stringify({ flightPlans: { currentPlan: { waypoints: "none" } } }),
+            );
+
+            const plan = useFlightPlan();
+            plan.loadPlan();
+
+            expect(plan.waypoints.value).toEqual([]);
+            expect(plan.storageError.value).toBe("flightPlanLoadError");
+            expect(guiLog).toHaveBeenCalledWith("flightPlanLoadError");
+
+            plan.addWaypoint({ type: "flyover" });
+            expect(plan.storageError.value).toBeNull();
         });
     });
 });

@@ -33,12 +33,13 @@
                     }}
                 </span>
             </div>
-            <!-- Always there, so that a screen reader is told when the lookup starts, ends or fails. -->
+            <!-- A lookup starts with every edit that changes a leg, so its start is shown and not told. -->
+            <p v-if="isFetchingElevation" class="text-sm text-muted" data-testid="elevation-ground-loading">
+                {{ $t("flightPlanGroundLoading") }}
+            </p>
+            <!-- Always there, so that a screen reader is told when a lookup fails. -->
             <output class="block text-sm text-muted" data-testid="elevation-ground-state">
-                <span v-if="isFetchingElevation" data-testid="elevation-ground-loading">
-                    {{ $t("flightPlanGroundLoading") }}
-                </span>
-                <span v-else-if="groundLookupFailed" data-testid="elevation-ground-unavailable">
+                <span v-if="!isFetchingElevation && groundLookupFailed" data-testid="elevation-ground-unavailable">
                     {{ $t("flightPlanGroundUnavailable") }}
                 </span>
             </output>
@@ -165,7 +166,7 @@
                             :cy="point.y"
                             :r="point.uid === selectedWaypointUid ? 5 : 3"
                             :class="['waypoint-marker', { selected: point.uid === selectedWaypointUid }]"
-                            @click="handleWaypointClick(point.uid)"
+                            @click="selectWaypoint(point.uid)"
                             @mouseenter="handleMarkerHover(point)"
                         />
                         <text
@@ -220,7 +221,8 @@ import UiBox from "@/components/elements/UiBox.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
 import { METERS_TO_FEET } from "@/js/utils/common";
-import { HOURS_UNIT, MINUTES_UNIT } from "@/js/flight_plan_limits";
+import { getDistance } from "ol/sphere";
+import { HOURS_UNIT, METERS_TO_NAUTICAL_MILES, MINUTES_UNIT } from "@/js/flight_plan_limits";
 
 interface LatLon {
     lat: number;
@@ -323,22 +325,9 @@ const MAX_SAMPLES_PER_SEGMENT = 50; // Maximum samples between waypoints
 // Generate cache key for a segment between two waypoints
 const getSegmentKey = (fromUid: string, toUid: string) => `${fromUid}-${toUid}`;
 
-// Conversion constants
-const METERS_TO_NAUTICAL_MILES = 1 / 1852;
-
-// Calculate distance between two points using Haversine formula
-const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) => {
-    const R = 6371000; // Earth's radius in meters
-    const φ1 = (lat1 * Math.PI) / 180;
-    const φ2 = (lat2 * Math.PI) / 180;
-    const Δφ = ((lat2 - lat1) * Math.PI) / 180;
-    const Δλ = ((lon2 - lon1) * Math.PI) / 180;
-
-    const a = Math.sin(Δφ / 2) * Math.sin(Δφ / 2) + Math.cos(φ1) * Math.cos(φ2) * Math.sin(Δλ / 2) * Math.sin(Δλ / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-
-    return R * c; // Distance in meters
-};
+/** Metres between two positions, along the great circle. */
+const calculateDistance = (lat1: number, lon1: number, lat2: number, lon2: number) =>
+    getDistance([lon1, lat1], [lon2, lat2]);
 
 // Interpolate a point along a great circle path
 // fraction is between 0 (start) and 1 (end)
@@ -535,92 +524,34 @@ const scaledProfilePoints = computed(() => {
     }));
 });
 
-// Calculate SVG path for elevation line
-const linePath = computed(() => {
-    if (scaledProfilePoints.value.length === 0) {
+interface ChartPoint {
+    x: number;
+    y: number;
+}
+
+/** An SVG path through the points; empty for none. */
+const linePathOf = (points: ChartPoint[]) =>
+    points.map((point, index) => `${index === 0 ? "M" : "L"} ${point.x} ${point.y}`).join(" ");
+
+/** The path through the points, closed along the chart's bottom edge. */
+const areaPathOf = (points: ChartPoint[]) => {
+    if (points.length === 0) {
         return "";
     }
-
-    const pathParts = scaledProfilePoints.value.map((point, index) => {
-        const command = index === 0 ? "M" : "L";
-        return `${command} ${point.x} ${point.y}`;
-    });
-
-    return pathParts.join(" ");
-});
-
-// Calculate SVG path for area fill
-const areaPath = computed(() => {
-    if (scaledProfilePoints.value.length === 0) {
-        return "";
-    }
-
     const baseY = chartHeight - padding.bottom;
-    const points = scaledProfilePoints.value;
-
-    const topPath = points
-        .map((point, index) => {
-            const command = index === 0 ? "M" : "L";
-            return `${command} ${point.x} ${point.y}`;
-        })
-        .join(" ");
-
-    const bottomPath = [`L ${points[points.length - 1].x} ${baseY}`, `L ${points[0].x} ${baseY}`, "Z"].join(" ");
-
-    return `${topPath} ${bottomPath}`;
-});
-
-// Calculate SVG path for terrain line using sampled elevations
-const terrainLinePath = computed(() => {
-    if (terrainSamples.value.length === 0) {
-        return "";
-    }
-
-    const points = terrainSamples.value.map((sample) => {
-        return {
-            x: scaleX(sample.distance),
-            y: scaleY(sample.elevation),
-        };
-    });
-
-    const pathParts = points.map((point, index) => {
-        const command = index === 0 ? "M" : "L";
-        return `${command} ${point.x} ${point.y}`;
-    });
-
-    return pathParts.join(" ");
-});
-
-// Calculate SVG path for terrain area fill using sampled elevations
-const terrainAreaPath = computed(() => {
-    if (terrainSamples.value.length === 0) {
-        return "";
-    }
-
-    const baseY = chartHeight - padding.bottom;
-    const points = terrainSamples.value.map((sample) => {
-        return {
-            x: scaleX(sample.distance),
-            y: scaleY(sample.elevation),
-        };
-    });
-
-    const topPath = points
-        .map((point, index) => {
-            const command = index === 0 ? "M" : "L";
-            return `${command} ${point.x} ${point.y}`;
-        })
-        .join(" ");
-
-    const bottomPath = [`L ${points[points.length - 1].x} ${baseY}`, `L ${points[0].x} ${baseY}`, "Z"].join(" ");
-
-    return `${topPath} ${bottomPath}`;
-});
-
-// Event handlers
-const handleWaypointClick = (uid: string) => {
-    selectWaypoint(uid);
+    return `${linePathOf(points)} L ${points[points.length - 1].x} ${baseY} L ${points[0].x} ${baseY} Z`;
 };
+
+// The route's line and the fill below it
+const linePath = computed(() => linePathOf(scaledProfilePoints.value));
+const areaPath = computed(() => areaPathOf(scaledProfilePoints.value));
+
+// The ground's line and fill, from the sampled elevations
+const terrainPoints = computed(() =>
+    terrainSamples.value.map((sample) => ({ x: scaleX(sample.distance), y: scaleY(sample.elevation) })),
+);
+const terrainLinePath = computed(() => linePathOf(terrainPoints.value));
+const terrainAreaPath = computed(() => areaPathOf(terrainPoints.value));
 
 /** The waypoint whose figures the chart shows: the hovered one, or else the selected one. */
 const detailPoint = computed<ScaledProfilePoint | null>(
@@ -979,9 +910,10 @@ watch(
         opacity: 0.2;
     }
 
+    /* The ground's lines lie under the route's fill and on the ground's fill: this step keeps 3:1 on both. */
     .terrain-line {
         fill: none;
-        stroke: var(--surface-700);
+        stroke: var(--surface-800);
         stroke-width: 1.5;
     }
 
@@ -1033,7 +965,7 @@ watch(
     }
 
     .ground-line {
-        stroke: var(--surface-700);
+        stroke: var(--surface-800);
         stroke-width: 1;
         stroke-dasharray: 4, 2;
     }

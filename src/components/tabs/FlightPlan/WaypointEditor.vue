@@ -122,7 +122,7 @@
         </form>
 
         <template #footer>
-            <div class="flex gap-2 justify-end">
+            <div class="flex flex-wrap gap-2 justify-end">
                 <UButton variant="soft" color="neutral" @click="handleCancel">
                     {{ $t("cancel") }}
                 </UButton>
@@ -144,6 +144,8 @@ import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import {
     COORDINATE_DECIMALS,
     COORDINATE_FORMAT,
+    DEFAULT_ALTITUDE_FT,
+    DEFAULT_SPEED_KTS,
     MAX_ALTITUDE_FT,
     MAX_DURATION_MIN,
     MAX_SPEED_KTS,
@@ -182,8 +184,6 @@ const {
 } = useFlightPlanUnits();
 
 // Defaults and limits are defined in feet / knots (the stored units) and shown in the selected unit.
-const DEFAULT_ALTITUDE_FT = 400;
-const DEFAULT_SPEED_KTS = 10;
 const DEFAULT_HOLD_MIN = 1;
 const DURATION_FORMAT = { maximumFractionDigits: 2, useGrouping: false };
 const roundCoordinate = (degrees: number) => Number(degrees.toFixed(COORDINATE_DECIMALS));
@@ -314,7 +314,6 @@ const typeItems = computed(() => [
 
 const patternItems = computed(() => [
     { label: t("flightPlanPatternNone"), value: "none" },
-    { label: t("flightPlanPatternCircle"), value: "circle" },
     { label: t("flightPlanPatternFigure8"), value: "figure8" },
     { label: t("flightPlanPatternOrbit"), value: "orbit" },
 ]);
@@ -427,7 +426,7 @@ watch(
             } else {
                 resetForm();
             }
-        } else if (!isOpen && wasOpen) {
+        } else if (wasOpen) {
             // Dialog closed, clear any existing timeout before scheduling new one
             if (closeResetTimeoutId !== null) {
                 clearTimeout(closeResetTimeoutId);
@@ -496,15 +495,6 @@ const buildPayload = () => {
             return { ...base, speed: form.speed };
         case "rtl":
             return base;
-        case "hold":
-            return {
-                ...base,
-                ...positionForSave(),
-                altitude: altitudeForSave(),
-                speed: speedForSave(),
-                duration: durationForSave(),
-                pattern: form.pattern,
-            };
         default:
             return {
                 ...base,
@@ -512,6 +502,8 @@ const buildPayload = () => {
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
                 duration: durationForSave(),
+                // Only a hold has a pattern to choose.
+                pattern: form.type === "hold" ? form.pattern : base.pattern,
             };
     }
 };
@@ -543,8 +535,6 @@ const handleSave = () => {
         return;
     }
 
-    // Each modifier type uses just one storage slot; zero the rest so the CLI
-    // round-trip and FC executor only see meaningful values for that type.
     const payload = buildPayload();
 
     const success = editMode.value ? updateWaypoint(editingWaypointUid.value, payload) : addWaypoint(payload);
@@ -564,7 +554,7 @@ const handleCancel = () => {
 
 <style lang="less">
 .editor-form {
-    /* Never wider than the dialog: a fixed minimum made a narrow screen scroll sideways. */
+    /* Never wider than the dialog. */
     min-width: min(25rem, 100%);
 }
 </style>
