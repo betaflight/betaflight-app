@@ -1,51 +1,42 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import { favoritePresets } from "../../src/components/tabs/presets/FavoritePresets";
 import { usePresetsStore } from "../../src/stores/presets";
-
-const settings = {
-    MetadataTypes: {
-        STRING_ARRAY: "STRING_ARRAY",
-        STRING: "STRING",
-        FILE_PATH: "FILE_PATH",
-        FILE_PATH_ARRAY: "FILE_PATH_ARRAY",
-        BOOLEAN: "BOOLEAN",
-        PARSER: "PARSER",
-    },
-    presetsFileMetadata: {
-        description: { type: "STRING_ARRAY" },
-        discussion: { type: "STRING" },
-        warning: { type: "STRING" },
-        disclaimer: { type: "STRING" },
-        include_warning: { type: "FILE_PATH_ARRAY" },
-        include_disclaimer: { type: "FILE_PATH_ARRAY" },
-        force_options_review: { type: "BOOLEAN" },
-        parser: { type: "PARSER" },
-    },
-    MetapropertyDirective: "#$",
-    OptionsDirectives: {
-        OPTION_DIRECTIVE: "option",
-        BEGIN_OPTION_DIRECTIVE: "option begin",
-        END_OPTION_DIRECTIVE: "option end",
-        BEGIN_OPTION_GROUP_DIRECTIVE: "option group begin",
-        END_OPTION_GROUP_DIRECTIVE: "option group end",
-        OPTION_CHECKED: "selected",
-        OPTION_UNCHECKED: "cleared",
-        EXCLUSIVE_OPTION_GROUP: "exclusive",
-    },
-    PresetStatusEnum: ["OFFICIAL", "COMMUNITY", "EXPERIMENTAL"],
-};
+import PresetsWebsiteRepo from "../../src/components/tabs/presets/PresetsRepoIndexed/PresetsWebsiteRepo";
+import type { PresetsIndex } from "../../src/components/tabs/presets/PresetsRepoIndexed/PresetsRepoIndexed";
+import { presetsIndexSettings } from "./presetsIndexSettings";
 
 function mockFetchImplementation() {
-    return vi.fn().mockImplementation((url) => {
+    return vi.fn((url: string) => {
         if (url.endsWith("index.json")) {
             return Promise.resolve({
-                json: () =>
+                json: (): Promise<PresetsIndex> =>
                     Promise.resolve({
                         majorVersion: 1,
                         minorVersion: 0,
-                        settings,
+                        settings: presetsIndexSettings,
                         uniqueValues: {
                             category: ["Frames"],
                             keywords: ["freestyle"],
@@ -74,10 +65,10 @@ function mockFetchImplementation() {
                 text: () =>
                     Promise.resolve(`#$ description: Demo preset
 #$ parser: MARKED
-#$ option begin selected: Option A
+#$ option begin (checked): Option A
 set foo = on
 #$ option end
-#$ option begin cleared: Option B
+#$ option begin (unchecked): Option B
 set bar = on
 #$ option end`),
             });
@@ -87,18 +78,20 @@ set bar = on
     });
 }
 
-let fcStore;
-
 describe("usePresetsStore", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
-        fcStore = useFlightControllerStore();
+        const fcStore = useFlightControllerStore();
         localStorage.clear();
         favoritePresets.loadFromStorage();
         fcStore.config.flightControllerVersion = "4.5.1";
-        vi.restoreAllMocks();
         vi.spyOn(console, "error").mockImplementation(() => {});
         vi.stubGlobal("fetch", mockFetchImplementation());
+    });
+
+    afterEach(() => {
+        vi.unstubAllGlobals();
+        vi.restoreAllMocks();
     });
 
     it("loads repositories, preselects firmware filters, and opens preset details", async () => {
@@ -116,7 +109,7 @@ describe("usePresetsStore", () => {
         await store.openPresetDetails(preset, repository);
 
         expect(store.detailsState.loading).toBe(false);
-        expect(store.selectedPreset.title).toBe("Preset A");
+        expect(store.selectedPreset?.title).toBe("Preset A");
         expect(store.detailsState.selectedOptionIds).toEqual(["0"]);
         expect(store.selectedPresetOptionLabels).toEqual(["Option A"]);
         expect(store.selectedPresetCliStrings).toEqual(["set foo = on"]);
@@ -196,33 +189,31 @@ describe("usePresetsStore", () => {
 
     it("ignores stale preset-details responses when a newer preset is opened", async () => {
         const store = usePresetsStore();
-        const resolvers = new Map();
-        const repository = {
-            getPresetOnlineLink: (preset) => `https://example.com/${preset.hash}.txt`,
-            removeUncheckedOptions: (strings) => strings,
-            loadPreset: vi.fn(
-                (preset) =>
-                    new Promise((resolve) => {
-                        resolvers.set(preset.hash, () => {
-                            preset.originalPresetCliStrings = [`set ${preset.hash} = on`];
-                            preset.options = [{ name: `Option ${preset.hash.toUpperCase()}`, checked: true }];
-                            resolve();
-                        });
-                    }),
-            ),
-        };
+        const finishLoad: (() => void)[] = [];
+        const repository = new PresetsWebsiteRepo("https://example.com/", false, "Test");
+        await repository.loadIndex();
+        vi.spyOn(repository, "loadPreset").mockImplementation(
+            (preset) =>
+                new Promise<void>((resolve) => {
+                    finishLoad.push(() => {
+                        preset.originalPresetCliStrings = [`set ${preset.hash} = on`];
+                        preset.options = [{ name: `Option ${preset.hash?.toUpperCase()}`, checked: true }];
+                        resolve();
+                    });
+                }),
+        );
         const presetA = { hash: "a", fullPath: "preset-a.txt", title: "Preset A" };
         const presetB = { hash: "b", fullPath: "preset-b.txt", title: "Preset B" };
 
         const openPresetA = store.openPresetDetails(presetA, repository);
         const openPresetB = store.openPresetDetails(presetB, repository);
 
-        resolvers.get("b")();
+        finishLoad[1]();
         await openPresetB;
-        resolvers.get("a")();
+        finishLoad[0]();
         await openPresetA;
 
-        expect(store.selectedPreset.title).toBe("Preset B");
+        expect(store.selectedPreset?.title).toBe("Preset B");
         expect(store.selectedPresetCliStrings).toEqual(["set b = on"]);
         expect(store.detailsState.selectedOptionIds).toEqual(["0"]);
         expect(store.selectedPresetOptionLabels).toEqual(["Option B"]);
