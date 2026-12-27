@@ -758,6 +758,22 @@ describe("cancelling", () => {
         expect(uploader.uploading.value).toBe(false);
     });
 
+    it.each([
+        ["the account check", userApi.getLogs],
+        ["the upload request", userApi.uploadLog],
+    ])("settles a cancelled upload while %s never answers", async (_stage, stalled) => {
+        userApi.getLogs.mockResolvedValue({ logs: [], used: 0 });
+        stalled.mockReturnValueOnce(new Promise(() => {}));
+
+        const result = uploader.upload(logBlob(), "log.bbl", { roomConfirmed: true });
+        await vi.waitFor(() => expect(stalled).toHaveBeenCalledTimes(1));
+        uploader.cancel();
+
+        await expect(result).resolves.toBeNull();
+        expect(uploader.uploading.value).toBe(false);
+        expect(guiLog).not.toHaveBeenCalled();
+    });
+
     it("keeps the newest list when an older reload answers last", async () => {
         const older = deferred<CloudLogList>();
         const newer = deferred<CloudLogList>();

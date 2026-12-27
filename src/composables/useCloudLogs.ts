@@ -117,6 +117,10 @@ export function useCloudLogUpload() {
         busy = true;
         const operation = new AbortController();
         controller = operation;
+        const cancelled = new Promise<never>((_resolve, reject) => {
+            operation.signal.addEventListener("abort", () => reject(operation.signal.reason));
+        });
+        cancelled.catch(() => {});
         progress.value = 0;
         uploading.value = roomConfirmed;
         try {
@@ -130,7 +134,7 @@ export function useCloudLogUpload() {
             }
 
             const api = loginManager.getUserApi();
-            const before = await api.getLogs();
+            const before = await Promise.race([cancelled, api.getLogs()]);
             if (!roomConfirmed && !(await confirmRoom(before))) {
                 return null;
             }
@@ -139,19 +143,22 @@ export function useCloudLogUpload() {
             }
 
             uploading.value = true;
-            const log = await api.uploadLog(file, name, {
-                onProgress: (fraction) => {
-                    progress.value = Math.round(fraction * 100);
-                },
-                signal: operation.signal,
-            });
+            const log = await Promise.race([
+                cancelled,
+                api.uploadLog(file, name, {
+                    onProgress: (fraction) => {
+                        progress.value = Math.round(fraction * 100);
+                    },
+                    signal: operation.signal,
+                }),
+            ]);
             const duplicate = (before.logs ?? []).some((existing) => existing.id === log.id);
             gui_log(
                 i18n.getMessage(duplicate ? "cloudLogAlreadyUploaded" : "cloudLogUploadSuccess", { name: log.name }),
             );
             return { log, duplicate };
         } catch (error) {
-            if (!isAbort(error)) {
+            if (!operation.signal.aborted) {
                 gui_log(`${i18n.getMessage("cloudLogUploadFailed")}: ${describeCloudLogError(error)}`);
             }
             return null;
