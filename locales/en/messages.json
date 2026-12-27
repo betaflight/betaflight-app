@@ -10078,7 +10078,8 @@
         "message": "Craft: last known position."
     },
     "mavlinkCraftAge": {
-        "message": "It is {{age}} s old."
+        "message": "It is {{age}} s old.",
+        "description": "Shown after mavlinkCraftLastKnown; it is the last known position of the craft."
     },
     "mavlinkGuidedClearedLinkClosed": {
         "message": "The link closed, so the craft, the mission and the target were cleared."
@@ -10087,10 +10088,10 @@
         "message": "Another vehicle answers on the link, or this one came back after a silence and may be another aircraft. The craft, the mission and the target were cleared."
     },
     "mavlinkGuidedOnGround": {
-        "message": "Go to and Orbit are off: the vehicle reports that it is on the ground."
+        "message": "Go to target and Orbit target are unavailable: the vehicle reports that it is on the ground."
     },
     "mavlinkGuidedInAir": {
-        "message": "Take off is off: the vehicle reports that it is in the air."
+        "message": "Take off is unavailable: the vehicle reports that it is in the air."
     },
     "mavlinkGuidedConfirmDistance": {
         "message": "Distance from the craft: {{distance}} m."
@@ -10207,7 +10208,7 @@
         "message": "The mission could not be read from the vehicle."
     },
     "mavlinkMissionPossiblyOutdated": {
-        "message": "The plan was saved or cleared over USB/MSP since this mission was read, so it may be outdated."
+        "message": "The plan was saved or cleared over USB/MSP since this mission was read, so the mission listed here may be outdated."
     },
     "mavlinkMissionNoId": {
         "message": "This vehicle reports no mission id, so a change may go undetected."
@@ -10261,7 +10262,7 @@
         "message": "Read mission (MAVLink)"
     },
     "mavlinkMissionUpload": {
-        "message": "Upload plan (MAVLink, {{count}})"
+        "message": "Upload plan (MAVLink, waypoints: {{count}})"
     },
     "mavlinkMissionClear": {
         "message": "Clear mission (MAVLink)"
@@ -10333,7 +10334,7 @@
         "message": "Item {{item}} was left out: this editor has no waypoint for {{command}}."
     },
     "mavlinkPlanUnreadableFrame": {
-        "message": "Item {{item}} was left out: its altitude is not given from mean sea level ({{frame}})."
+        "message": "Item {{item}} was left out: its altitude is not measured from mean sea level ({{frame}})."
     },
     "mavlinkPlanUnreadablePosition": {
         "message": "Item {{item}} was left out: its position is out of range."

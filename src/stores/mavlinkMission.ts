@@ -94,10 +94,11 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     const vehicleTotal = ref<number | null>(null);
     const vehicleMissionId = ref(0);
     /**
-     * The mission id the vehicle reported when what is known here was settled: when the last read of any
-     * kind ended, and since then each id reported while the mission read is the vehicle's. Null before
-     * either. An automatic read is for another id than this one, so that a read that failed, or that did
-     * not end the difference, is not repeated for the same id.
+     * The mission id that what is known here answers for: the id the vehicle reported when the last read
+     * of any kind started, and since then each id reported while the mission read is the vehicle's. Null
+     * before a read. An automatic read is for another id than this one, so that a read that failed, or
+     * that did not end the difference, is not repeated for the same id, and a mission that changed while
+     * it was read is read again.
      */
     const readForMissionId = ref<number | null>(null);
 
@@ -125,8 +126,12 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             currentSeq.value = frame.fields.seq;
             vehicleTotal.value = missionTotal(frame.fields.total, frame.fields.mission_state);
             vehicleMissionId.value = frame.fields.mission_id;
-            if (!stale.value && !readFailed.value) {
+            if (items.value !== null && !stale.value && !readFailed.value) {
                 readForMissionId.value = vehicleMissionId.value;
+                // The id is a hash of the stored plan: the same id after a save is the same mission.
+                if (vehicleMissionId.value !== 0) {
+                    possiblyOutdated.value = false;
+                }
             }
         }
     });
@@ -188,13 +193,20 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         }
     }
 
-    /** Publishes a mission read from the vehicle. `marks` is the count of marks when its read started. */
-    function publish(read: MissionItem[], missionId: number, marks: number): void {
+    /** What a read answers for: the marks and the reported mission id as they were when it started. */
+    interface ReadStart {
+        marks: number;
+        missionId: number;
+    }
+    const readStart = (): ReadStart => ({ marks: outdatedMarks, missionId: vehicleMissionId.value });
+
+    /** Publishes a mission read from the vehicle. */
+    function publish(read: MissionItem[], missionId: number, { marks, missionId: readFor }: ReadStart): void {
         items.value = read;
         loadedMissionId.value = missionId;
         readAt.value = Date.now();
         readFailed.value = false;
-        readForMissionId.value = vehicleMissionId.value;
+        readForMissionId.value = readFor;
         // A plan written after the read started is not in what was read.
         if (marks === outdatedMarks) {
             possiblyOutdated.value = false;
@@ -206,8 +218,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      * before the transfer is over, so that nothing waiting for `busy` sees the state of before the read.
      */
     async function download(): Promise<boolean> {
-        const marks = outdatedMarks;
         const read = await run(async (c) => {
+            const start = readStart();
             const result = await c.download();
             // A read the vehicle change cancelled says nothing about the vehicle now selected.
             if (c !== client) {
@@ -215,10 +227,10 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             }
             if (!result.items) {
                 readFailed.value = true;
-                readForMissionId.value = vehicleMissionId.value;
+                readForMissionId.value = start.missionId;
                 return false;
             }
-            publish(result.items, result.missionId, marks);
+            publish(result.items, result.missionId, start);
             return true;
         });
         return read === true;
@@ -258,15 +270,15 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
                 return { result: upload.result, losses: intended.losses, differences: [], verified: false };
             }
 
-            const marks = outdatedMarks;
+            const start = readStart();
             const kept = await c.download();
             if (c === client) {
                 if (kept.items) {
-                    publish(kept.items, kept.missionId, marks);
+                    publish(kept.items, kept.missionId, start);
                 } else {
                     // The vehicle has the new mission, and what is listed here is the old one.
                     readFailed.value = true;
-                    readForMissionId.value = vehicleMissionId.value;
+                    readForMissionId.value = start.missionId;
                 }
             }
             return {
@@ -287,11 +299,11 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
 
     /** Clears the stored mission. Resolves with the MAV_MISSION_RESULT, or null with no answer. */
     async function clear(): Promise<number | null> {
-        const marks = outdatedMarks;
         return run(async (c) => {
+            const start = readStart();
             const result = await c.clear();
             if (c === client && result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
-                publish([], 0, marks);
+                publish([], 0, start);
             }
             return result;
         });

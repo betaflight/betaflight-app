@@ -48,15 +48,23 @@ export const useMavlinkPlanReadStore = defineStore("mavlinkPlanRead", () => {
     const applied = shallowRef<{ read: PlanRead; planLoads: number } | null>(null);
     /**
      * The read that is the plan in the editor, for the notice in Plan. It is over when another plan was
-     * loaded or the plan was cleared; edits keep it, as what the read left out is still left out.
+     * loaded or the plan became empty; other edits keep it, as what the read left out is still left out.
      */
     const loaded = computed(() => {
         const last = applied.value;
-        if (!last || last.planLoads !== plan.planLoads.value) {
-            return null;
-        }
-        return last.read.waypoints.length > 0 && plan.waypoints.value.length === 0 ? null : last.read;
+        return last && last.planLoads === plan.planLoads.value ? last.read : null;
     });
+    // A plan that was cleared, or lost its last waypoint, is no longer the one that was read; what is
+    // planned next starts from nothing.
+    watch(
+        () => plan.waypoints.value.length === 0,
+        (empty) => {
+            if (empty) {
+                applied.value = null;
+            }
+        },
+        { flush: "sync" },
+    );
     /** The vehicle whose first mission was considered for the automatic load. */
     let consideredFor: number | null = null;
 

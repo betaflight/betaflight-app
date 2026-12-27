@@ -34,12 +34,13 @@ export interface MissionAutoReadOptions {
  * Reads the vehicle's mission when a vehicle connects, and again when its mission id changes, as ground
  * stations do (QGroundControl reads the plan when a vehicle becomes active, after its parameters). A read
  * that failed, or that did not end the difference, is not repeated until the id changes or the user asks.
- * Call it once, where the MAVLink panels are hosted.
+ * Call it once, where the MAVLink panels are hosted: each time that host is opened, the vehicle's mission
+ * is read once more.
  */
 export function useMavlinkMissionAutoRead(options: MissionAutoReadOptions): void {
     const mavlink = useMavlinkStore();
     const mission = useMavlinkMissionStore();
-    /** The vehicle that had its first read. */
+    /** The vehicle that had its first read since this host was opened. */
     let readVehicle: number | null = null;
 
     watch(

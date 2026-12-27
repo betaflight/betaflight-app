@@ -193,7 +193,13 @@ If not, see <http://www.gnu.org/licenses/>.
                     >
                         {{ $t("mavlinkGuidedReadFirst") }}
                     </UButton>
-                    <UButton color="warning" data-testid="mavlink-guided-confirm" @click="confirm">
+                    <!-- Not while the read that was asked for runs: its result belongs in the answer. -->
+                    <UButton
+                        color="warning"
+                        :disabled="offerRead && mission.busy"
+                        data-testid="mavlink-guided-confirm"
+                        @click="confirm"
+                    >
                         {{ confirmTitle }}
                     </UButton>
                 </div>

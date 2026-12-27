@@ -21,6 +21,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mount } from "@vue/test-utils";
 import { defineComponent, nextTick, ref } from "vue";
+import InputNumber from "@nuxt/ui/components/InputNumber.vue";
 import WaypointEditor from "@/components/tabs/FlightPlan/WaypointEditor.vue";
 import { useDisplayUnits } from "@/composables/useDisplayUnits";
 
@@ -136,6 +137,40 @@ describe("waypoint editing when display units change", () => {
         const shown = wrapper.findAll("input").map((input) => Number((input.element as HTMLInputElement).value));
         expect(shown).toContain(0.17);
         expect(shown).not.toContain(tenSeconds);
+
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ duration: tenSeconds }));
+        wrapper.unmount();
+    });
+
+    it("does not change a duration finer than the field's step when the field is only passed through", async () => {
+        const tenSeconds = 100 / 600;
+        const wrapper = mount(WaypointEditor, {
+            attachTo: document.body,
+            global: {
+                mocks: { $t: (key: string) => key },
+                // The real number input: it is the one that would snap a value to its step on blur.
+                stubs: { Dialog, SettingRow: Row, UInputNumber: InputNumber, USelect: true, UButton: Button },
+            },
+        });
+        editingWaypointUid.value = "wp";
+        editingWaypoint.value = {
+            latitude: 1,
+            longitude: 2,
+            altitude: 400,
+            speed: 10,
+            type: "hold",
+            duration: tenSeconds,
+            pattern: "circle",
+        };
+        showEditorDialog.value = true;
+        await nextTick();
+        const duration = wrapper.find('input[aria-label="flightPlanDurationAria"]');
+        expect((duration.element as HTMLInputElement).value).toBe("0.17");
+        await duration.trigger("focus");
+        await duration.trigger("blur");
+        await nextTick();
+        expect((duration.element as HTMLInputElement).value).toBe("0.17");
 
         await wrapper.find("form").trigger("submit");
         expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ duration: tenSeconds }));

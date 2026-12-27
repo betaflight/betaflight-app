@@ -80,6 +80,14 @@ function formatDistance(meters: number): string {
     return `${(meters / 1000).toFixed(2)}km`;
 }
 
+/**
+ * A duration in minutes as it is shown. One read from a vehicle keeps its resolution of 0.1 s in storage;
+ * at most two decimals of a minute are shown.
+ */
+export function roundMinutes(minutes: number): number {
+    return Number(minutes.toFixed(2));
+}
+
 export function useFlightPlanUnits() {
     return {
         unitSystem,

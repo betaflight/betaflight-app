@@ -26,6 +26,8 @@
                     {{ $t("flightPlanFCUnsupported") }}
                 </p>
 
+                <MavlinkPlanLoadedNotice />
+
                 <!-- Top row: Map and Waypoint List (stretch to matching heights) -->
                 <div class="grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-4">
                     <FlightPlanMap />
@@ -127,6 +129,7 @@ import ElevationProfile from "./FlightPlan/ElevationProfile.vue";
 import SubtabNav from "@/components/elements/SubtabNav.vue";
 import MavlinkLinkPanel from "./mavlink/MavlinkLinkPanel.vue";
 import MavlinkMissionPanel from "./mavlink/MavlinkMissionPanel.vue";
+import MavlinkPlanLoadedNotice from "./mavlink/MavlinkPlanLoadedNotice.vue";
 import MavlinkVehicleMission from "./mavlink/MavlinkVehicleMission.vue";
 import MavlinkGuidedPanel from "./mavlink/MavlinkGuidedPanel.vue";
 import MavlinkControlPanel from "./mavlink/MavlinkControlPanel.vue";

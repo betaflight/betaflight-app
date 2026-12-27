@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { flushPromises, shallowMount, type VueWrapper } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import { computed, defineComponent, h, ref } from "vue";
@@ -90,6 +90,7 @@ import MavlinkParamsPanel from "../../src/components/tabs/mavlink/MavlinkParamsP
 import MavlinkControlPanel from "../../src/components/tabs/mavlink/MavlinkControlPanel.vue";
 import MavlinkGuidedPanel from "../../src/components/tabs/mavlink/MavlinkGuidedPanel.vue";
 import MavlinkMissionPanel from "../../src/components/tabs/mavlink/MavlinkMissionPanel.vue";
+import MavlinkPlanLoadedNotice from "../../src/components/tabs/mavlink/MavlinkPlanLoadedNotice.vue";
 import MavlinkVehicleMission from "../../src/components/tabs/mavlink/MavlinkVehicleMission.vue";
 import { useMavlinkMissionAutoRead } from "../../src/composables/useMavlinkMissionAutoRead";
 import { useConnectionStore } from "../../src/stores/connection";
@@ -176,6 +177,7 @@ describe("MavlinkLinkPanel", () => {
 
     it("says in words whether a vehicle answers on the link", async () => {
         vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
         const transport = new FakeTransport();
         const mavlink = useMavlinkStore();
         mavlink.setLinkOptions({
@@ -1079,7 +1081,7 @@ describe("MavlinkMissionPanel", () => {
 
     it("says what a load without a question brought in and left out, until dismissed", async () => {
         const planRead = useMavlinkPlanReadStore();
-        const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
+        const wrapper = shallowMount(MavlinkPlanLoadedNotice, missionMountOptions);
         expect(wrapper.find('[data-testid="mavlink-plan-loaded"]').exists()).toBe(false);
 
         // A mission with one item, which cannot be read, loads as a vehicle's first mission.
@@ -1495,6 +1497,7 @@ describe("useMavlinkMissionAutoRead", () => {
     it("does not repeat a read that failed until the mission id changes", async () => {
         download.mockImplementation(() => {
             mission.readFailed = true;
+            mission.readForMissionId = mission.vehicleMissionId;
             return Promise.resolve(false);
         });
         settingsSettled.value = true;

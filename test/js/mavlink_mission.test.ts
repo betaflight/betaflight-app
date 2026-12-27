@@ -545,6 +545,14 @@ describe("missionItemsToPlan", () => {
         expect(missionItemsToPlan(items).waypoints.map((w) => w.type)).toEqual(["flyover", "hold"]);
     });
 
+    it("caps a waypoint's speed at the maximum velocity for the orbit period, as the firmware does", () => {
+        // 10 m radius, 1 m/s maximum: 0.1 rad/s, also for a waypoint at 5 m/s. 2π / 0.1 = 62.8 s.
+        const slow = { holdRadiusCm: 1000, maxVelocityCmS: 100 };
+        expect(orbitPeriodDs(500, slow)).toBe(628);
+        expect(orbitPeriodDs(0, slow)).toBe(628);
+        expect(orbitPeriodDs(100, slow)).toBe(628);
+    });
+
     it("converts an orbit's turns at the radius the item gives", () => {
         // At 2 kn (103 cm/s) a 20 m orbit takes far longer than a 2 m one, which turns at the rate cap.
         const wide = { holdRadiusCm: 2000, maxVelocityCmS: 500 };

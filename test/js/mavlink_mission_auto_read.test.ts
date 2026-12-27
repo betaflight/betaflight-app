@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { defineComponent, ref } from "vue";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
@@ -142,10 +142,8 @@ describe("the automatic mission read with the mission store", () => {
         vehicle.ignore.MISSION_REQUEST_LIST = 1;
         transport.receive(vehicleHeartbeat());
         reportMission();
+        await vi.waitFor(() => expect(mission.readFailed).toBe(true));
         await settle();
-        await new Promise((resolve) => setTimeout(resolve, 60));
-        await settle();
-        expect(mission.readFailed).toBe(true);
         expect(reads()).toBe(1);
 
         reportMission();
@@ -157,6 +155,45 @@ describe("the automatic mission read with the mission store", () => {
         await settle();
         expect(reads()).toBe(2);
         expect(mission.readFailed).toBe(false);
+    });
+
+    it("reads the mission that replaced the one a failed read was for", async () => {
+        mission.setClientOptions({ timeoutMs: 20, attempts: 1 });
+        await mavlink.disconnect();
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        vehicle.received.length = 0;
+        // The read of the first mission gets no answer, as when a save over MSP cancels it; the vehicle
+        // reports the saved mission before the read gives up.
+        vehicle.ignore.MISSION_REQUEST_LIST = 1;
+        transport.receive(vehicleHeartbeat());
+        reportMission();
+        await settle();
+        expect(reads()).toBe(1);
+        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        reportMission();
+
+        await vi.waitFor(() => expect(reads()).toBe(2));
+        await settle();
+        expect(mission.readFailed).toBe(false);
+        expect(mission.loadedMissionId).toBe(vehicle.missionId());
+    });
+
+    it("drops the mark of a save over MSP when the vehicle reports the mission that was read", async () => {
+        mission.markPossiblyOutdated();
+        expect(mission.possiblyOutdated).toBe(true);
+        reportMission();
+        expect(mission.possiblyOutdated).toBe(false);
+        expect(reads()).toBe(1);
+    });
+
+    it("keeps the mark of a save over MSP while the vehicle reports no mission id", async () => {
+        vehicle.missionRoundTrip = false;
+        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        await mission.download();
+        expect(mission.loadedMissionId).toBe(0);
+        mission.markPossiblyOutdated();
+        reportMission();
+        expect(mission.possiblyOutdated).toBe(true);
     });
 
     it("clears the mark of a save over MSP with the read that follows it", async () => {

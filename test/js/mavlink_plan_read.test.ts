@@ -163,8 +163,10 @@ describe("useMavlinkPlanReadStore", () => {
             expect(planRead.loaded).toBeNull();
         });
 
-        it("is over when the plan was cleared", () => {
+        it("is over when the plan was cleared, also for the plan made next", () => {
             flightPlan.waypoints = [];
+            expect(planRead.loaded).toBeNull();
+            flightPlan.waypoints = [wp()];
             expect(planRead.loaded).toBeNull();
         });
 

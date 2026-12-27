@@ -73,10 +73,13 @@
                 />
             </SettingRow>
 
+            <!-- No snapping to the step: a duration read from a vehicle is finer than 0.1 min, and passing
+                 through the field must not change it. -->
             <SettingRow v-if="showDuration" :label="durationLabel" fullWidth>
                 <UInputNumber
                     v-model="form.duration"
                     :step="0.1"
+                    :step-snapping="false"
                     :min="0"
                     :max="60"
                     :aria-label="durationAriaLabel"
@@ -115,6 +118,7 @@ import Dialog from "@/components/elements/Dialog.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import {
+    roundMinutes,
     useFlightPlanUnits,
     altitudeToUnit,
     altitudeFromUnit,
@@ -173,8 +177,6 @@ const form = reactive({
 // The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
 // stored value as-is instead of the rounded display value, so opening and saving never drifts it.
 let loadedWaypoint: Waypoint | null = null;
-// A duration read from a vehicle keeps its resolution of 0.1 s; show at most two decimals of a minute.
-const roundDuration = (minutes: number) => Number(minutes.toFixed(2));
 let convertedAltitude: { shown: number; stored: number } | null = null;
 let convertedSpeed: { shown: number; stored: number } | null = null;
 watch(
@@ -254,7 +256,7 @@ watch(editingWaypoint, (waypoint) => {
         form.altitude = roundAltitude(waypoint.altitude);
         form.speed = waypoint.type === "yaw_rate" ? waypoint.speed : roundSpeed(waypoint.speed);
         form.type = waypoint.type;
-        form.duration = roundDuration(waypoint.duration);
+        form.duration = roundMinutes(waypoint.duration);
         form.pattern = waypoint.pattern;
     }
 });
@@ -325,9 +327,7 @@ watch(
 
 // A duration that was not changed keeps the value it was stored with.
 const durationForSave = () =>
-    loadedWaypoint && form.duration === roundDuration(loadedWaypoint.duration)
-        ? loadedWaypoint.duration
-        : form.duration;
+    loadedWaypoint && form.duration === roundMinutes(loadedWaypoint.duration) ? loadedWaypoint.duration : form.duration;
 
 // Display-unit form values → stored feet / knots.
 const altitudeForSave = () => {

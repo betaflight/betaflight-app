@@ -82,7 +82,9 @@ const WITHOUT_SPEED = new Set(["alt_change", "delay", "rtl"]);
 /** The firmware's orbit period in deciseconds, which converts a hold's duration to turns and back. */
 export function orbitPeriodDs(speedCmS: number, settings: OrbitSettings): number {
     const radiusM = settings.holdRadiusCm / 100;
-    const cruiseMps = Math.max((speedCmS > 0 ? speedCmS : settings.maxVelocityCmS) / 100, FP_MIN_CRUISE_MPS);
+    // A waypoint's speed is capped at the maximum velocity (flight_plan_nav.c, cruiseMpsForSpeed).
+    const cappedCmS = speedCmS > 0 ? Math.min(speedCmS, settings.maxVelocityCmS) : settings.maxVelocityCmS;
+    const cruiseMps = Math.max(cappedCmS / 100, FP_MIN_CRUISE_MPS);
     const rateRads = Math.min(cruiseMps, radiusM * FP_PATTERN_MAX_RATE_RADS) / radiusM;
     return Math.min(Math.round((10 * 2 * Math.PI) / rateRads), 0xffff);
 }

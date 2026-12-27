@@ -44,7 +44,7 @@
                             {{ $t("flightPlanTypeAltChange") }} → {{ formatAltitude(waypoint.altitude) }} AMSL
                         </template>
                         <template v-else-if="waypoint.type === 'delay'">
-                            {{ $t("flightPlanTypeDelay") }}: {{ formatMinutes(waypoint.duration) }}min
+                            {{ $t("flightPlanTypeDelay") }}: {{ roundMinutes(waypoint.duration) }}min
                         </template>
                         <template v-else-if="waypoint.type === 'yaw_rate'">
                             {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }}°/s
@@ -56,7 +56,7 @@
                             {{ formatAltitude(waypoint.altitude) }} AMSL - {{ formatSpeed(waypoint.speed) }} -
                             {{ getWaypointTypeLabel(waypoint.type) }}
                             <span v-if="waypoint.type === 'hold'" class="hold-details">
-                                ({{ formatMinutes(waypoint.duration) }}min, {{ getPatternLabel(waypoint.pattern) }})
+                                ({{ roundMinutes(waypoint.duration) }}min, {{ getPatternLabel(waypoint.pattern) }})
                             </span>
                         </template>
                     </div>
@@ -105,7 +105,7 @@ import { onScopeDispose, ref } from "vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { useFlightPlan } from "@/composables/useFlightPlan";
-import { useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
+import { roundMinutes, useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
 import { i18n } from "@/js/localization";
 
 const {
@@ -121,8 +121,6 @@ const {
     hasWaypointPosition,
 } = useFlightPlan();
 const { formatAltitude, formatSpeed } = useFlightPlanUnits();
-// A duration read from a vehicle keeps its resolution of 0.1 s; show at most two decimals of a minute.
-const formatMinutes = (minutes: number) => Number(minutes.toFixed(2));
 
 const showDeleteDialog = ref(false);
 const waypointToDelete = ref<string | null>(null);
