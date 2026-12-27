@@ -646,11 +646,12 @@ describe("usePreflight NOTAM provider change", () => {
 
     it("drops an FAA request still in flight when switching to OpenAIP without a key", async () => {
         let resolveFaa: (items: NotamItem[]) => void = () => {};
-        vi.spyOn(faa, "fetchFromFaa").mockReturnValue(new Promise((resolve) => (resolveFaa = resolve)));
+        const request = vi.spyOn(faa, "fetchFromFaa").mockReturnValue(new Promise((resolve) => (resolveFaa = resolve)));
         const pending = preflight.fetchNotams(40, -100);
 
         preflight.notamSettings.provider = "openaip";
         await preflight.applyNotamSettings();
+        expect(request.mock.calls[0][4]?.aborted).toBe(true);
         resolveFaa([faaItem()]);
         await pending;
 

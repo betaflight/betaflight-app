@@ -1411,7 +1411,6 @@ export default defineComponent({
             teardown: teardownMapViewport,
         } = useMapViewport(mapContainerRef, () => mapInstance.value?.map);
         const activeLayer = ref<MapLayer>("street");
-        let isUnmounted = false;
         const geolocationController = new AbortController();
         const detectingLocation = ref(false);
         const locationError = ref<string | null>(null);
@@ -1654,7 +1653,7 @@ export default defineComponent({
         const showIpConsent = ref(false);
 
         async function detectLocation() {
-            if (isUnmounted || detectingLocation.value) {
+            if (geolocationController.signal.aborted || detectingLocation.value) {
                 return;
             }
             detectingLocation.value = true;
@@ -1662,15 +1661,12 @@ export default defineComponent({
             showIpConsent.value = false;
             try {
                 await preflight.useGeolocation(geolocationController.signal);
-                if (isUnmounted) {
-                    return;
-                }
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
                 updateMapPosition();
             } catch (err) {
-                if (isUnmounted) {
+                if (geolocationController.signal.aborted) {
                     return;
                 }
                 if (err instanceof Error && err.message === preflight.IP_CONSENT_NEEDED) {
@@ -1679,14 +1675,14 @@ export default defineComponent({
                     locationError.value = i18n.getMessage("preflightGeolocationFailed");
                 }
             } finally {
-                if (!isUnmounted) {
+                if (!geolocationController.signal.aborted) {
                     detectingLocation.value = false;
                 }
             }
         }
 
         async function allowIpGeolocation() {
-            if (isUnmounted || detectingLocation.value) {
+            if (geolocationController.signal.aborted || detectingLocation.value) {
                 return;
             }
             preflight.setIpGeolocationConsent(true);
@@ -1695,20 +1691,17 @@ export default defineComponent({
             locationError.value = null;
             try {
                 await preflight.useIpGeolocationFallback(geolocationController.signal);
-                if (isUnmounted) {
-                    return;
-                }
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
                 updateMapPosition();
             } catch {
-                if (isUnmounted) {
+                if (geolocationController.signal.aborted) {
                     return;
                 }
                 locationError.value = i18n.getMessage("preflightGeolocationFailed");
             } finally {
-                if (!isUnmounted) {
+                if (!geolocationController.signal.aborted) {
                     detectingLocation.value = false;
                 }
             }
@@ -2161,7 +2154,6 @@ export default defineComponent({
         });
 
         onUnmounted(() => {
-            isUnmounted = true;
             geolocationController.abort();
             teardownMapViewport();
             if (mapInstance.value?.destroy) {

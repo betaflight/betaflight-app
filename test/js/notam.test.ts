@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
     classifyFromQcode,
@@ -8,7 +29,7 @@ import {
     kmToNm,
     type NotamItem,
 } from "../../src/js/notam/index";
-import { extractNotam } from "../../src/js/notam/faa";
+import { extractNotam, fetchFromFaa } from "../../src/js/notam/faa";
 import {
     normalise as normaliseOpenAip,
     formatAlt,
@@ -774,5 +795,38 @@ describe("OpenAIP fetchFromOpenAip", () => {
         } finally {
             vi.useRealTimers();
         }
+    });
+});
+
+describe("fetchFromFaa cancellation", () => {
+    afterEach(() => {
+        vi.unstubAllGlobals();
+    });
+
+    it("does not start a cancelled request", async () => {
+        const fetch = vi.fn();
+        vi.stubGlobal("fetch", fetch);
+        const signal = AbortSignal.abort();
+        await expect(fetchFromFaa(40, -100, 10, "id:key", signal)).rejects.toBe(signal.reason);
+        expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("aborts the FAA transport while reading the response body", async () => {
+        const caller = new AbortController();
+        const reason = new Error("tab closed");
+        let transport: AbortSignal | undefined;
+        vi.stubGlobal("fetch", async (_url: string, { signal }: { signal: AbortSignal }) => {
+            transport = signal;
+            return {
+                ok: true,
+                async json() {
+                    caller.abort(reason);
+                    signal.throwIfAborted();
+                    return { items: [] };
+                },
+            };
+        });
+        await expect(fetchFromFaa(40, -100, 10, "id:key", caller.signal)).rejects.toBe(reason);
+        expect(transport?.aborted).toBe(true);
     });
 });

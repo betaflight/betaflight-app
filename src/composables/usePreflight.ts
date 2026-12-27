@@ -1154,7 +1154,7 @@ async function fetchNotams(lat: number, lon: number): Promise<void> {
         let items: NotamItem[] = [];
         switch (notamSettings.provider) {
             case "faa":
-                items = await fetchFromFaa(lat, lon, radiusNm, notamSettings.faaApiKey);
+                items = await fetchFromFaa(lat, lon, radiusNm, notamSettings.faaApiKey, controller.signal);
                 break;
             case "openaip":
                 items = await fetchFromOpenAip(

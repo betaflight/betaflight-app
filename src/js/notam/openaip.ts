@@ -272,7 +272,8 @@ type PendingCountry = {
 
 // Per country for the session. Keyed by country only: the data is the same for every API key.
 const countryCache = new Map<string, CachedCountry>();
-// Requests in flight, so a refresh while loading joins them instead of fetching again. Keyed by
+// Requests in flight, shared by lookups that overlap. The Pre-Flight tab cancels its old lookup
+// before it starts a new one, so it fetches a country that is still loading again. Keyed by
 // country and API key, so a lookup with a corrected key never joins one made with the old key.
 const pendingCountries = new Map<string, PendingCountry>();
 
