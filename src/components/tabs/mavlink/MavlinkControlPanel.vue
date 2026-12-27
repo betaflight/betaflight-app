@@ -31,7 +31,9 @@ If not, see <http://www.gnu.org/licenses/>.
                 {{ control.currentMode.name }}
             </UBadge>
         </template>
-        <p v-if="!mavlink.vehicle" class="text-sm text-muted">{{ $t("mavlinkNotConnected") }}</p>
+        <p v-if="mavlink.noVehicleNote" class="text-sm text-muted" data-testid="mavlink-control-no-vehicle">
+            {{ $t(mavlink.noVehicleNote) }}
+        </p>
         <template v-else>
             <SettingRow :label="$t('mavlinkFlightMode')">
                 <USelect
@@ -49,25 +51,17 @@ If not, see <http://www.gnu.org/licenses/>.
             </SettingRow>
 
             <div class="flex gap-2 justify-end">
+                <!-- One button that is Arm or Disarm: two that replace each other would take the keyboard's
+                     focus away with the one that was pressed. -->
                 <UButton
-                    v-if="!mavlink.armed"
-                    variant="soft"
-                    :disabled="!ready"
-                    :loading="isRunning('mavlinkArm')"
-                    data-testid="mavlink-arm"
-                    @click="ask('arm')"
+                    :variant="armButton.variant"
+                    :color="armButton.color"
+                    :disabled="armButton.disabled"
+                    :loading="isRunning(armButton.label)"
+                    :data-testid="`mavlink-${armButton.action}`"
+                    @click="ask(armButton.action)"
                 >
-                    {{ $t("mavlinkArm") }}
-                </UButton>
-                <UButton
-                    v-else
-                    color="error"
-                    :disabled="!mavlink.vehicleAlive"
-                    :loading="isRunning('mavlinkDisarm')"
-                    data-testid="mavlink-disarm"
-                    @click="ask('disarm')"
-                >
-                    {{ $t("mavlinkDisarm") }}
+                    {{ $t(armButton.label) }}
                 </UButton>
                 <UButton
                     variant="soft"
@@ -90,6 +84,22 @@ If not, see <http://www.gnu.org/licenses/>.
                 data-testid="mavlink-arm-msp-note"
             >
                 {{ $t(mspConnected ? "mavlinkArmMspConnected" : "mavlinkArmMspHelp") }}
+            </p>
+
+            <!-- Why a control is off, where its own state does not show it. -->
+            <p
+                v-if="control.modesComplete && modeItems.length === 0"
+                class="text-sm text-muted"
+                data-testid="mavlink-no-modes"
+            >
+                {{ $t("mavlinkNoModes") }}
+            </p>
+            <p
+                v-if="mavlink.vehicleAlive && !mavlink.armed"
+                class="text-sm text-muted"
+                data-testid="mavlink-rtl-needs-armed"
+            >
+                {{ $t("mavlinkReturnToLaunchNeedsArmed") }}
             </p>
 
             <output v-if="outcome" :class="['block text-sm', outcome.ok ? 'text-muted' : 'text-error']">
@@ -138,6 +148,18 @@ const { busy, outcome, run, isRunning } = useMavlinkCommandOutcome();
 const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<Action>();
 /** Nothing is sent to a vehicle that has gone silent, as in the Guided flight box. */
 const ready = computed(() => mavlink.vehicleAlive && !busy.value);
+/** Disarm is never held back by a command that is still waiting: it replaces it. */
+const armButton = computed(() =>
+    mavlink.armed
+        ? ({
+              action: "disarm",
+              label: "mavlinkDisarm",
+              variant: "solid",
+              color: "error",
+              disabled: !mavlink.vehicleAlive,
+          } as const)
+        : ({ action: "arm", label: "mavlinkArm", variant: "soft", color: "primary", disabled: !ready.value } as const),
+);
 
 const modeItems = computed(() => control.selectableModes.map((m) => ({ label: m.name, value: m.customMode })));
 

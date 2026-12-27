@@ -70,23 +70,18 @@ If not, see <http://www.gnu.org/licenses/>.
             </output>
 
             <div class="flex justify-end ms-auto">
+                <!-- One button that is Connect or Disconnect: two that replace each other would take the
+                     keyboard's focus away with the one that was pressed. The state beside it says
+                     "Connecting…"; the button shows progress and keeps its name. -->
                 <UButton
-                    v-if="!connected"
+                    :color="connected ? 'neutral' : 'primary'"
+                    :variant="connected ? 'soft' : 'solid'"
                     :loading="connecting"
-                    :disabled="!targetSupported"
-                    data-testid="mavlink-connect"
-                    @click="connect"
+                    :disabled="!connected && !targetSupported"
+                    :data-testid="connected ? 'mavlink-disconnect' : 'mavlink-connect'"
+                    @click="connected ? requestDisconnect() : connect()"
                 >
-                    {{ connecting ? $t("mavlinkConnecting") : $t("mavlinkConnect") }}
-                </UButton>
-                <UButton
-                    v-else
-                    color="neutral"
-                    variant="soft"
-                    data-testid="mavlink-disconnect"
-                    @click="requestDisconnect"
-                >
-                    {{ $t("mavlinkDisconnect") }}
+                    {{ connected ? $t("mavlinkDisconnect") : $t("mavlinkConnect") }}
                 </UButton>
             </div>
         </div>
@@ -149,11 +144,8 @@ const stateKey = computed(() => {
     if (connecting.value) {
         return "mavlinkConnecting";
     }
-    if (!connected.value) {
-        return "mavlinkNotConnected";
-    }
-    if (!mavlink.vehicle) {
-        return "mavlinkNoVehicle";
+    if (mavlink.noVehicleNote) {
+        return mavlink.noVehicleNote;
     }
     return mavlink.vehicleAlive ? "mavlinkLinkVehicleConnected" : "mavlinkVehicleLost";
 });

@@ -237,6 +237,17 @@ export class FakeVehicle {
     dropMissionItems = new Set<number>();
     /** How many of the acknowledgements that end an upload are lost on the way to the ground station. */
     loseUploadAcks = 0;
+    /** Uploaded MISSION_ITEM_INT seqs lost on the way to the vehicle, the first time they are sent. */
+    dropUploadedItems = new Set<number>();
+    /** The vehicle's requests for these seqs of an upload are lost, the first time. */
+    dropUploadRequests = new Set<number>();
+    /**
+     * Asks again for the item of an upload it waits for, as the firmware does: every 1.5 s, five times, and
+     * then ends the upload. Off by default, since it leaves a timer running while an upload is open.
+     */
+    retryUploads = false;
+    private uploadRetry: ReturnType<typeof setTimeout> | undefined;
+    private uploadRetries = 0;
     private incoming: MissionItemFields[] = [];
     private incomingCount = 0;
 
@@ -261,8 +272,24 @@ export class FakeVehicle {
         });
     }
 
-    private requestItem(seq: number): void {
-        this.reply("MISSION_REQUEST_INT", { target_system: 255, target_component: 190, seq, mission_type: 0 });
+    private requestItem(seq: number, retry = false): void {
+        clearTimeout(this.uploadRetry);
+        if (!retry) {
+            this.uploadRetries = 0;
+        }
+        if (this.retryUploads) {
+            this.uploadRetry = setTimeout(() => {
+                if (this.uploadRetries++ >= 5) {
+                    this.incomingCount = 0;
+                    this.missionAck(MAV_MISSION_RESULT.MAV_MISSION_OPERATION_CANCELLED);
+                } else {
+                    this.requestItem(seq, true);
+                }
+            }, 1500);
+        }
+        if (!this.dropUploadRequests.delete(seq)) {
+            this.reply("MISSION_REQUEST_INT", { target_system: 255, target_component: 190, seq, mission_type: 0 });
+        }
     }
 
     // The mission protocol, as telemetry/mavlink_mission.c runs it.
@@ -316,7 +343,17 @@ export class FakeVehicle {
             this.uploadAck();
             return;
         }
+        if (this.incomingCount === 0 || this.incoming.length === this.incomingCount) {
+            return;
+        }
+        if (this.dropUploadedItems.delete(seq)) {
+            return;
+        }
+        // An item it already has, or one further on: the firmware ends the upload.
         if (seq !== this.incoming.length) {
+            clearTimeout(this.uploadRetry);
+            this.incomingCount = 0;
+            this.missionAck(MAV_MISSION_RESULT.MAV_MISSION_INVALID_SEQUENCE);
             return;
         }
         if (!this.missionRoundTrip && command === MAV_CMD.DO_CHANGE_SPEED) {
@@ -327,6 +364,7 @@ export class FakeVehicle {
         if (this.incoming.length < this.incomingCount) {
             this.requestItem(this.incoming.length);
         } else {
+            clearTimeout(this.uploadRetry);
             this.mission = this.incoming;
             this.uploadAck();
         }

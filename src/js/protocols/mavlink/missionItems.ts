@@ -19,7 +19,13 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { FEET_TO_CM, KNOTS_TO_CMS, MINUTES_TO_DECISECONDS, MIN_ALTITUDE_FT } from "../../flight_plan_limits";
+import {
+    FEET_TO_CM,
+    KNOTS_TO_CMS,
+    MINUTES_TO_DECISECONDS,
+    MIN_ALTITUDE_FT,
+    isModifierWaypointType,
+} from "../../flight_plan_limits";
 import { MAV_CMD, MAV_FRAME, SPEED_TYPE } from "./definitions";
 
 /** The MISSION_ITEM_INT fields a mission is made of. x and y are degrees * 1e7. */
@@ -37,9 +43,6 @@ export interface MissionItem {
 }
 
 /** A Flight Plan tab waypoint, in that tab's units (see useFlightPlan). */
-/** Waypoint types that change how the next leg is flown and fly none themselves (flight_plan_nav.c). */
-const MODIFIER_TYPES = new Set(["alt_change", "delay", "yaw_rate"]);
-
 export interface PlanWaypoint {
     latitude: number;
     longitude: number;
@@ -149,7 +152,7 @@ export function planToMissionItems(
         // The mission protocol has no field for either: the firmware stores its defaults (mavlink_mission.c).
         // Both belong to the leg to a waypoint: a modifier (a delay, say) flies none, and may still carry
         // the values of the type it was changed from.
-        const fliesLeg = !MODIFIER_TYPES.has(wp.type);
+        const fliesLeg = !isModifierWaypointType(wp.type);
         if (fliesLeg && Number.isFinite(wp.vertRate) && Math.round(wp.vertRate!) > 0) {
             losses.push({ waypoint: index, kind: "vertRate" });
         }

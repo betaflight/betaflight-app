@@ -31,7 +31,7 @@ export interface CommandOutcome {
 }
 
 /**
- * Runs vehicle commands and words the flight controller's answer for the user. The outcome shown is the
+ * Runs vehicle commands and words the vehicle's answer for the user. The outcome shown is the
  * newest command's: an urgent command can be sent while another one waits, and the older one's answer
  * must not be read as the newer one's.
  */

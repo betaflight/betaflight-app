@@ -20,7 +20,7 @@
  */
 
 /*
- * A flight plan's units and limits. The Flight Plan tab keeps feet, knots and minutes; the firmware
+ * A flight plan's units, limits and kinds of waypoint. The Flight Plan tab keeps feet, knots and minutes; the firmware
  * stores centimetres, cm/s and deciseconds; the user sees feet or metres, and mph or km/h.
  */
 
@@ -40,6 +40,14 @@ export const MAX_ALTITUDE_FT = 50000;
 export const MAX_SPEED_KTS = 500;
 /** The firmware stores a duration in deciseconds as uint16_t: about 109 minutes. */
 export const MAX_DURATION_MIN = 0xffff / MINUTES_TO_DECISECONDS;
+
+/**
+ * Waypoint types that change how the next leg is flown and fly none themselves: they have no position
+ * (flight_plan_nav.c drains them onto the next positional waypoint).
+ */
+const MODIFIER_TYPES: ReadonlySet<string> = new Set(["alt_change", "delay", "yaw_rate"]);
+export const isModifierWaypointType = (type: string | undefined): boolean =>
+    type !== undefined && MODIFIER_TYPES.has(type);
 
 /** A position is stored and sent with 7 decimals of a degree, and shown with as many. */
 export const COORDINATE_DECIMALS = 7;

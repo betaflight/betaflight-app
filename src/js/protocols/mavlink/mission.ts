@@ -28,6 +28,15 @@ export interface MissionClientOptions {
     /** How long to wait for the vehicle before asking again. */
     timeoutMs?: number;
     attempts?: number;
+    /**
+     * How long an upload waits for the vehicle's next request once it has asked for an item. The vehicle
+     * asks again by itself: Betaflight every 1.5 s, five times, and then ends the upload with an
+     * acknowledgement. The default outlasts that, so a frame lost in either direction costs time and not
+     * the upload.
+     */
+    uploadIdleMs?: number;
+    /** This ground station's ids. With them, a reply that names another recipient is not taken. */
+    self?: ParamTarget | null;
 }
 
 export interface MissionDownload {
@@ -51,6 +60,8 @@ const MISSION = MAV_MISSION_TYPE.MISSION;
 export class MavlinkMissionClient {
     private readonly timeoutMs: number;
     private readonly attempts: number;
+    private readonly uploadIdleMs: number;
+    private readonly self: ParamTarget | null;
     private readonly waiters = new Set<Waiter>();
     private busy: Promise<unknown> = Promise.resolve();
     /** Ends the transfer in progress as unanswered; run by dispose(). */
@@ -64,16 +75,36 @@ export class MavlinkMissionClient {
     ) {
         this.timeoutMs = options.timeoutMs ?? 1500;
         this.attempts = options.attempts ?? 3;
+        this.uploadIdleMs = options.uploadIdleMs ?? 10000;
+        this.self = options.self ?? null;
     }
 
-    /** Feed every frame from the link. Frames from other systems are ignored. */
+    /**
+     * Feed every frame from the link. Frames from other systems are ignored, and so are the vehicle's
+     * replies to another ground station on the same link: they would be taken for the answers to ours.
+     */
     handleFrame(frame: AnyMavlinkFrame): void {
-        if (frame.sysid !== this.target.sysid || frame.compid !== this.target.compid) {
+        if (frame.sysid !== this.target.sysid || frame.compid !== this.target.compid || !this.addressedToUs(frame)) {
             return;
         }
         for (const waiter of this.waiters) {
             waiter(frame);
         }
+    }
+
+    /** A frame that names a recipient names us; a frame without one, or with 0, is for everyone. */
+    private addressedToUs(frame: AnyMavlinkFrame): boolean {
+        if (this.self === null) {
+            return true;
+        }
+        const { target_system: system, target_component: component } = frame.fields as {
+            target_system?: number;
+            target_component?: number;
+        };
+        return (
+            (system === undefined || system === 0 || system === this.self.sysid) &&
+            (component === undefined || component === 0 || component === this.self.compid)
+        );
     }
 
     /** Ends the transfer in progress and any queued ones as unanswered, and sends nothing more. */
@@ -144,12 +175,15 @@ export class MavlinkMissionClient {
                     let requested = false;
                     /** How often the last item went out; 0 until it is asked for. */
                     let lastItemSends = 0;
+                    /** The item sent last and when, to tell a request that crossed it from a new one. */
+                    let sent = { seq: -1, at: 0 };
                     const sendCount = () => {
                         attempt++;
                         void this.send("MISSION_COUNT", { count: items.length, mission_type: MISSION, opaque_id: 0 });
                         exchange.after(onTimeout);
                     };
                     const sendItem = (seq: number) => {
+                        sent = { seq, at: performance.now() };
                         void this.send("MISSION_ITEM_INT", {
                             ...items[seq],
                             seq,
@@ -157,18 +191,25 @@ export class MavlinkMissionClient {
                             autocontinue: 1,
                             mission_type: MISSION,
                         });
-                        exchange.after(onTimeout);
+                        // After the last item the acknowledgement is due, and is asked for again below.
+                        // After any other, the vehicle asks for the next one, and again when a frame was
+                        // lost: that is waited for.
+                        exchange.after(onTimeout, seq === items.length - 1 ? this.timeoutMs : this.uploadIdleMs);
                     };
                     const onTimeout = () => {
                         // Before the first request the count may have been lost. After the last item,
                         // silence can mean that the acknowledgement was lost: the vehicle has stored the
-                        // mission and waits for nothing, and repeats its answer when the last item comes
-                        // again. Anywhere else the vehicle asks again on its own, and silence means it has gone.
+                        // mission and waits for nothing, and Betaflight repeats the acknowledgement when
+                        // the last item comes again. Then the vehicle is given the time in which it asks
+                        // again by itself (the last item may be what was lost), and after that it has gone.
                         if (!requested && attempt < this.attempts) {
                             sendCount();
                         } else if (lastItemSends > 0 && lastItemSends < this.attempts) {
                             lastItemSends++;
                             sendItem(items.length - 1);
+                        } else if (lastItemSends === this.attempts) {
+                            lastItemSends++;
+                            exchange.after(onTimeout, this.uploadIdleMs);
                         } else {
                             exchange.finish({ result: null, missionId: 0 });
                         }
@@ -176,13 +217,24 @@ export class MavlinkMissionClient {
                     const exchange = this.exchange<MissionUpload>(resolve, { result: null, missionId: 0 }, (frame) => {
                         if (frame.name === "MISSION_REQUEST_INT" && frame.fields.mission_type === MISSION) {
                             const seq = frame.fields.seq;
-                            if (items[seq]) {
+                            // A request for the item that has just gone out crossed it: the count went
+                            // twice and so did the vehicle's first request, or the item was sent again
+                            // for a lost acknowledgement. Betaflight ends the upload when an item it
+                            // already has comes once more. A vehicle that lost the item asks again only
+                            // after its own timeout, which is longer than this.
+                            const crossed = seq === sent.seq && performance.now() - sent.at < this.timeoutMs / 2;
+                            if (items[seq] && !crossed) {
                                 requested = true;
                                 lastItemSends = seq === items.length - 1 ? 1 : 0;
                                 sendItem(seq);
                             }
                         } else if (frame.name === "MISSION_ACK" && frame.fields.mission_type === MISSION) {
-                            exchange.finish({ result: frame.fields.type, missionId: frame.fields.opaque_id });
+                            // "Accepted" before the last item went out is not about this upload: it is the
+                            // late answer to a clear or an upload before it.
+                            const early = frame.fields.type === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
+                            if (items.length === 0 || lastItemSends > 0 || !early) {
+                                exchange.finish({ result: frame.fields.type, missionId: frame.fields.opaque_id });
+                            }
                         }
                     });
                     sendCount();
@@ -272,9 +324,9 @@ export class MavlinkMissionClient {
         return {
             finish,
             /** Runs `then` after the timeout, in place of any timeout set before. */
-            after: (then: () => void) => {
+            after: (then: () => void, delayMs = this.timeoutMs) => {
                 clearTimeout(timer);
-                timer = setTimeout(then, this.timeoutMs);
+                timer = setTimeout(then, delayMs);
             },
         };
     }

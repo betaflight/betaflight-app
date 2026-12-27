@@ -10,31 +10,49 @@
                 </span>
                 <span class="stat">
                     <strong>{{ $t("flightPlanMinAlt") }}:</strong> {{ formatAltitude(minAltitude) }}
+                    {{ $t("flightPlanAmsl") }}
                 </span>
                 <span class="stat">
                     <strong>{{ $t("flightPlanMaxAlt") }}:</strong> {{ formatAltitude(maxAltitude) }}
+                    {{ $t("flightPlanAmsl") }}
                 </span>
                 <span class="stat">
                     <strong>{{ $t("flightPlanGroundElev") }}:</strong>
-                    {{ groundKnown ? formatAltitude(groundElevation) : $t("mavlinkNoData") }}
+                    {{
+                        groundKnown
+                            ? `${formatAltitude(groundElevation)} ${$t("flightPlanAmsl")}`
+                            : $t("flightPlanNoValue")
+                    }}
                 </span>
                 <span class="stat">
                     <strong>{{ $t("flightPlanMaxGroundElev") }}:</strong>
-                    {{ groundKnown ? formatAltitude(maxGroundElevation) : $t("mavlinkNoData") }}
+                    {{
+                        groundKnown
+                            ? `${formatAltitude(maxGroundElevation)} ${$t("flightPlanAmsl")}`
+                            : $t("flightPlanNoValue")
+                    }}
                 </span>
             </div>
-            <p v-if="groundLookupFailed" class="text-sm text-muted" data-testid="elevation-ground-unavailable">
+            <p v-if="isFetchingElevation" class="text-sm text-muted" data-testid="elevation-ground-loading">
+                {{ $t("flightPlanGroundLoading") }}
+            </p>
+            <p v-else-if="groundLookupFailed" class="text-sm text-muted" data-testid="elevation-ground-unavailable">
                 {{ $t("flightPlanGroundUnavailable") }}
             </p>
 
-            <div class="profile-chart-container">
+            <!-- It scrolls sideways on a narrow screen, with the arrow keys too: a keyboard stop with a name. -->
+            <div
+                class="profile-chart-container"
+                role="group"
+                tabindex="0"
+                :aria-label="$t('flightPlanElevationChartScroll')"
+                data-testid="elevation-chart-scroll"
+            >
                 <svg
-                    ref="chartSvg"
                     :viewBox="`0 0 ${chartWidth} ${chartHeight}`"
                     class="profile-chart"
                     role="img"
                     :aria-label="$t('flightPlanElevationChartLabel')"
-                    @mousemove="handleMouseMove"
                     @mouseleave="handleMouseLeave"
                 >
                     <!-- Y-axis grid lines and labels -->
@@ -75,7 +93,7 @@
                             v-for="(point, index) in scaledProfilePoints"
                             :key="`x-label-${index}`"
                             :x="point.x"
-                            :y="chartHeight - padding.bottom + 15"
+                            :y="chartHeight - padding.bottom + 18"
                             class="axis-label"
                             text-anchor="middle"
                         >
@@ -143,23 +161,23 @@
                             :r="point.uid === selectedWaypointUid ? 5 : 3"
                             :class="['waypoint-marker', { selected: point.uid === selectedWaypointUid }]"
                             @click="handleWaypointClick(point.uid)"
-                            @mouseenter="handleMarkerHover(point, index)"
+                            @mouseenter="handleMarkerHover(point)"
                         />
                         <text
                             v-for="(point, index) in scaledProfilePoints"
                             :key="`label-${index}`"
                             :x="point.x"
-                            :y="point.y - 8"
+                            :y="point.y - 10"
                             class="waypoint-label"
                             text-anchor="middle"
                         >
-                            WP{{ point.order + 1 }}
+                            {{ waypointLabel(point) }}
                         </text>
                     </g>
 
                     <!-- The figures of the waypoint under the pointer, or else of the selected one: a waypoint
                          can be selected from the list with the keyboard and on the chart by touch. -->
-                    <g v-if="detailPoint && detailBox" data-testid="elevation-detail" class="hover-tooltip">
+                    <g v-if="detailPoint && detailBox" data-testid="elevation-detail">
                         <rect
                             :x="detailBox.x"
                             :y="detailBox.y"
@@ -181,6 +199,8 @@
                     </g>
                 </svg>
             </div>
+            <!-- The chart is one image to a screen reader: the selected waypoint's figures, in text. -->
+            <p v-if="selectedText" class="sr-only" data-testid="elevation-selected-text">{{ selectedText }}</p>
         </template>
 
         <div v-else class="no-waypoints">
@@ -226,8 +246,9 @@ interface CachedSegment {
 
 interface SegmentToFetch {
     key: string;
-    fromWp: Waypoint;
-    toWp: Waypoint;
+    /** Copies: a waypoint moved while the lookup runs must not give its new place to the old samples. */
+    fromPos: LatLon;
+    toPos: LatLon;
     segmentDistance: number;
     startDistance: number;
 }
@@ -251,25 +272,24 @@ interface ScaledProfilePoint {
     y: number;
 }
 
-type HoveredPoint = ScaledProfilePoint & { index: number; tooltipX: number; tooltipY: number };
-
 const { t } = useTranslation();
-const { positionalWaypoints, sortedWaypoints, selectedWaypointUid, selectWaypoint } = useFlightPlan();
+const { positionalWaypoints, sortedWaypoints, selectedWaypointUid, selectWaypoint, hasWaypointPosition } =
+    useFlightPlan();
 const { altitudeUnit, altitudeToDisplay, altitudeFromDisplay, formatAltitude, formatDistance } = useFlightPlanUnits();
 // Modifier waypoints (lat/lon = 0) would otherwise skew distance and altitude.
 const waypoints = positionalWaypoints;
 
-const chartSvg = ref<SVGSVGElement | null>(null);
-const hoveredPoint = ref<HoveredPoint | null>(null);
+const hoveredPoint = ref<ScaledProfilePoint | null>(null);
 
-// Chart dimensions (50% smaller)
+// Chart dimensions, in units of the svg. The chart is never drawn smaller than one pixel per unit
+// (.profile-chart), so the font sizes below are at least that many pixels.
 const chartWidth = 800;
-const chartHeight = 150;
+const chartHeight = 190;
 const padding = {
-    top: 20,
-    right: 20,
-    bottom: 35,
-    left: 45,
+    top: 28,
+    right: 28,
+    bottom: 40,
+    left: 58,
 };
 
 // Ground elevation in feet AMSL (fetched from API)
@@ -406,27 +426,41 @@ const maxGroundElevation = computed(() => {
     return Math.round(Math.max(...terrainSamples.value.map((sample) => sample.elevation)));
 });
 
-// Total flight time: each leg at the speed of the waypoint it flies to, as the firmware flies it
-// (flight_plan_nav.c, legCruiseMpsFor), plus the time the plan holds, waits and stays. A waypoint with
-// speed 0 is flown at the vehicle's default speed, which the plan does not know: no time is given then.
+// Total flight time, as the firmware flies the plan (flight_plan_nav.c): each leg at the speed of the
+// waypoint it flies to (legCruiseMpsFor), plus the time a waypoint holds or stays. A delay is not added
+// to that: it slows the leg after it so that the leg takes at least the delay (legCruiseCapMps). A
+// waypoint with speed 0 is flown at the vehicle's default speed, which the plan does not know: no time
+// is given then.
 const totalFlightTime = computed(() => {
-    let hours = 0;
-    for (let i = 1; i < waypoints.value.length; i++) {
-        const from = waypoints.value[i - 1];
-        const to = waypoints.value[i];
-        if (!(to.speed > 0)) {
-            return t("flightPlanFlightTimeDefaultSpeed");
+    let minutes = 0;
+    let delay = 0;
+    let from: Waypoint | null = null;
+    for (const wp of sortedWaypoints.value) {
+        const wait = wp.duration > 0 ? wp.duration : 0;
+        if (wp.type === "delay") {
+            delay += wait;
+            continue;
         }
-        const distanceNM =
-            calculateDistance(from.latitude, from.longitude, to.latitude, to.longitude) * METERS_TO_NAUTICAL_MILES;
-        hours += distanceNM / to.speed;
+        if (!hasWaypointPosition(wp.type)) {
+            continue;
+        }
+        if (from) {
+            if (!(wp.speed > 0)) {
+                return t("flightPlanFlightTimeDefaultSpeed");
+            }
+            const distanceNM =
+                calculateDistance(from.latitude, from.longitude, wp.latitude, wp.longitude) * METERS_TO_NAUTICAL_MILES;
+            minutes += Math.max((distanceNM / wp.speed) * 60, delay);
+        }
+        delay = 0;
+        minutes += wait;
+        from = wp;
     }
-    const waitMinutes = sortedWaypoints.value.reduce((sum, wp) => sum + (wp.duration > 0 ? wp.duration : 0), 0);
-    const minutes = Math.round(hours * 60 + waitMinutes);
-    if (minutes < 1) {
-        return waypoints.value.length < 2 && waitMinutes === 0 ? "0 min" : "< 1 min";
+    const rounded = Math.round(minutes);
+    if (rounded < 1) {
+        return minutes > 0 ? "< 1 min" : "0 min";
     }
-    return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
+    return rounded < 60 ? `${rounded} min` : `${Math.floor(rounded / 60)} h ${rounded % 60} min`;
 });
 
 // Combined maximum for y-axis scaling (considers both flight path and terrain)
@@ -574,17 +608,17 @@ const handleWaypointClick = (uid: string) => {
 };
 
 /** The waypoint whose figures the chart shows: the hovered one, or else the selected one. */
-const detailPoint = computed<HoveredPoint | null>(() => {
-    if (hoveredPoint.value) {
-        return hoveredPoint.value;
-    }
-    const index = scaledProfilePoints.value.findIndex((point) => point.uid === selectedWaypointUid.value);
-    const point = scaledProfilePoints.value[index];
-    return point ? { ...point, index, tooltipX: point.x, tooltipY: point.y } : null;
-});
+const detailPoint = computed<ScaledProfilePoint | null>(
+    () =>
+        hoveredPoint.value ??
+        scaledProfilePoints.value.find((point) => point.uid === selectedWaypointUid.value) ??
+        null,
+);
+/** A waypoint's short name on the chart, numbered as in the list. */
+const waypointLabel = (point: ScaledProfilePoint) => t("flightPlanWaypointShort", { number: point.order + 1 });
 
 /** The box of figures: its size, and where its lines of text sit in it. */
-const DETAIL_BOX = { width: 100, height: 44, gap: 10, firstLine: 13, lineHeight: 13 };
+const DETAIL_BOX = { width: 130, height: 54, gap: 10, firstLine: 16, lineHeight: 15 };
 /**
  * Where the figures are drawn: above their marker and clear of it, below it when there is no room
  * above, and inside the chart at either end.
@@ -594,29 +628,26 @@ const detailBox = computed(() => {
     if (!point) {
         return null;
     }
-    const above = point.tooltipY - DETAIL_BOX.gap - DETAIL_BOX.height;
+    const above = point.y - DETAIL_BOX.gap - DETAIL_BOX.height;
     return {
-        x: Math.min(Math.max(point.tooltipX - DETAIL_BOX.width / 2, 0), chartWidth - DETAIL_BOX.width),
-        y: above >= 0 ? above : point.tooltipY + DETAIL_BOX.gap,
-        lines: [
-            `WP${point.order + 1}`,
-            `${t("flightPlanAlt")}: ${formatAltitude(point.altitude)}`,
-            `${t("flightPlanDist")}: ${formatDistance(point.distance)}`,
-        ],
+        x: Math.min(Math.max(point.x - DETAIL_BOX.width / 2, 0), chartWidth - DETAIL_BOX.width),
+        y: above >= 0 ? above : point.y + DETAIL_BOX.gap,
+        lines: detailLines(point),
     };
 });
+/** A waypoint's figures: its name, altitude and distance along the route. */
+const detailLines = (point: ScaledProfilePoint) => [
+    waypointLabel(point),
+    `${t("flightPlanAlt")}: ${formatAltitude(point.altitude)}`,
+    `${t("flightPlanDist")}: ${formatDistance(point.distance)}`,
+];
+const selectedText = computed(() => {
+    const selected = scaledProfilePoints.value.find((point) => point.uid === selectedWaypointUid.value);
+    return selected ? detailLines(selected).join(", ") : "";
+});
 
-const handleMarkerHover = (point: ScaledProfilePoint, index: number) => {
-    hoveredPoint.value = {
-        ...point,
-        index,
-        tooltipX: point.x,
-        tooltipY: point.y,
-    };
-};
-
-const handleMouseMove = () => {
-    // Keep current hover if over a marker
+const handleMarkerHover = (point: ScaledProfilePoint) => {
+    hoveredPoint.value = point;
 };
 
 const handleMouseLeave = () => {
@@ -658,8 +689,8 @@ const partitionSegments = () => {
         if (hasSegmentMoved(segmentKey, fromPos, toPos)) {
             segmentsToFetch.push({
                 key: segmentKey,
-                fromWp: prevWp,
-                toWp: wp,
+                fromPos,
+                toPos,
                 segmentDistance,
                 startDistance: cumulativeDistance,
             });
@@ -690,18 +721,18 @@ const generateSegmentSamples = (segmentsToFetch: SegmentToFetch[]) => {
         );
 
         samplesToFetch.push({
-            latitude: segment.fromWp.latitude,
-            longitude: segment.fromWp.longitude,
+            latitude: segment.fromPos.lat,
+            longitude: segment.fromPos.lon,
             relativeDistance: 0,
         });
 
         for (let j = 1; j <= numSamples; j++) {
             const fraction = j / (numSamples + 1);
             const point = interpolatePoint(
-                segment.fromWp.latitude,
-                segment.fromWp.longitude,
-                segment.toWp.latitude,
-                segment.toWp.longitude,
+                segment.fromPos.lat,
+                segment.fromPos.lon,
+                segment.toPos.lat,
+                segment.toPos.lon,
                 fraction,
             );
             samplesToFetch.push({
@@ -712,8 +743,8 @@ const generateSegmentSamples = (segmentsToFetch: SegmentToFetch[]) => {
         }
 
         samplesToFetch.push({
-            latitude: segment.toWp.latitude,
-            longitude: segment.toWp.longitude,
+            latitude: segment.toPos.lat,
+            longitude: segment.toPos.lon,
             relativeDistance: segment.segmentDistance,
         });
         segmentSampleRanges.push({ segment, startIdx, endIdx: samplesToFetch.length });
@@ -789,8 +820,8 @@ const cacheAndMergeSamples = (
 
         segmentCache.value.set(segment.key, {
             samples: segmentSamples,
-            fromPos: { lat: segment.fromWp.latitude, lon: segment.fromWp.longitude },
-            toPos: { lat: segment.toWp.latitude, lon: segment.toWp.longitude },
+            fromPos: segment.fromPos,
+            toPos: segment.toPos,
         });
     }
 
@@ -879,7 +910,14 @@ watch(
         overflow-x: auto;
     }
 
-    /* Not narrower than its text stays readable at: a narrow screen scrolls the chart sideways. */
+    /* Drawn inside: the box around the chart would cut a ring outside it. */
+    .profile-chart-container:focus-visible {
+        outline: none;
+        box-shadow: inset 0 0 0 2px var(--ui-border-inverted);
+    }
+
+    /* Never smaller than one pixel per unit of the svg, which keeps its text at the 11 px it is set in:
+       a narrow screen scrolls the chart sideways. */
     .profile-chart {
         width: 100%;
         min-width: 50rem;
@@ -902,7 +940,7 @@ watch(
 
     .axis-label {
         fill: var(--text);
-        font-size: 8px;
+        font-size: 11px;
         font-family: sans-serif;
     }
 
@@ -959,7 +997,7 @@ watch(
 
     .waypoint-label {
         fill: var(--text);
-        font-size: 7px;
+        font-size: 11px;
         font-weight: bold;
         pointer-events: none;
         font-family: sans-serif;
@@ -974,7 +1012,7 @@ watch(
 
     .ground-label {
         fill: var(--surface-900);
-        font-size: 7px;
+        font-size: 11px;
         font-family: sans-serif;
         font-weight: bold;
     }
@@ -989,7 +1027,7 @@ watch(
     /* In the text colour: the error colour is too dim for small text on a dark background. */
     .max-ground-label {
         fill: var(--surface-900);
-        font-size: 7px;
+        font-size: 11px;
         font-family: sans-serif;
         font-weight: bold;
     }
@@ -1003,7 +1041,7 @@ watch(
 
     .tooltip-text {
         fill: var(--surface-50);
-        font-size: 8px;
+        font-size: 11px;
         font-family: sans-serif;
         pointer-events: none;
     }

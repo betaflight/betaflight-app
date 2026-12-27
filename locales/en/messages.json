@@ -3376,8 +3376,13 @@
     "flightPlanAddWaypoint": {
         "message": "Add Waypoint"
     },
-    "flightPlanEditWaypoint": {
-        "message": "Edit Waypoint"
+    "flightPlanAddWaypointTitle": {
+        "message": "Add waypoint",
+        "description": "Title of the dialog that adds a waypoint"
+    },
+    "flightPlanEditWaypointTitle": {
+        "message": "Edit waypoint",
+        "description": "Title of the dialog that edits a waypoint"
     },
     "flightPlanLatitude": {
         "message": "Latitude <span class=\"units\">°</span>"
@@ -3403,6 +3408,13 @@
         "message": "Speed <span class=\"units\">{{unit}}</span>",
         "description": "Waypoint editor label. {{unit}} is the selected speed unit: mph or km/h"
     },
+    "flightPlanSpeedDefault": {
+        "message": "default speed",
+        "description": "Shown in the waypoint list in place of a speed, for a waypoint whose speed is 0"
+    },
+    "flightPlanSpeedDefaultHint": {
+        "message": "0 flies the leg to this waypoint at the default speed."
+    },
     "flightPlanSpeedAria": {
         "message": "Speed {{unit}}",
         "description": "Plain-text aria-label variant of flightPlanSpeedWithUnit for screen readers. {{unit}} is mph or km/h"
@@ -3417,7 +3429,7 @@
         "message": "Fly By"
     },
     "flightPlanTypeHold": {
-        "message": "Fly Hold"
+        "message": "Hold"
     },
     "flightPlanTypeLand": {
         "message": "Land"
@@ -3463,7 +3475,7 @@
         "message": "Yaw Rate <span class=\"units\">°/s</span>"
     },
     "flightPlanYawRateAria": {
-        "message": "Yaw Rate in degrees per second",
+        "message": "Yaw Rate °/s",
         "description": "Plain-text aria-label variant of flightPlanYawRate for screen readers"
     },
     "flightPlanPattern": {
@@ -3488,7 +3500,7 @@
         "message": "Click to add waypoints. Drag waypoint markers to move them."
     },
     "flightPlanLoading": {
-        "message": "Please wait..."
+        "message": "Please wait…"
     },
     "flightPlanClearPlan": {
         "message": "Clear plan"
@@ -3511,7 +3523,7 @@
         "description": "Name of the Flight Plan tab's view for flying over a MAVLink link: telemetry and guided flight"
     },
     "flightPlanFCUnsupported": {
-        "message": "This firmware was built without flight plan support, so the plan can't be loaded from or saved to the flight controller over USB/MSP."
+        "message": "This firmware was built without flight plan support, so the plan cannot be loaded from or saved to the flight controller over USB/MSP."
     },
     "flightPlanLoadedFromFC": {
         "message": "Flight plan loaded from the flight controller."
@@ -3541,22 +3553,22 @@
         "message": "Flight plan cleared on the flight controller."
     },
     "flightPlanLoadError": {
-        "message": "Failed to load flight plan"
+        "message": "Failed to load the flight plan."
     },
     "flightPlanSaveError": {
-        "message": "Failed to save flight plan"
+        "message": "Failed to save the flight plan."
     },
     "flightPlanInvalidLatitude": {
-        "message": "Invalid latitude (must be between -90 and 90)"
+        "message": "Invalid latitude (must be between -90 and 90)."
     },
     "flightPlanInvalidLongitude": {
-        "message": "Invalid longitude (must be between -180 and 180)"
+        "message": "Invalid longitude (must be between -180 and 180)."
     },
     "flightPlanInvalidDuration": {
-        "message": "Invalid duration (must be zero or positive)"
+        "message": "Invalid duration (must be zero or positive)."
     },
     "flightPlanInvalidYawRate": {
-        "message": "Invalid yaw rate (must be zero or positive)"
+        "message": "Invalid yaw rate (must be zero or positive)."
     },
     "flightPlanDeleteWaypointTitle": {
         "message": "Delete waypoint"
@@ -3565,13 +3577,13 @@
         "message": "Delete waypoint {{number}}? This cannot be undone."
     },
     "flightPlanConfirmClear": {
-        "message": "Are you sure you want to clear all waypoints? This action cannot be undone."
+        "message": "Clear the plan? This cannot be undone."
     },
     "flightPlanConfirmClearFC": {
         "message": "The plan stored on the flight controller is cleared too, over USB/MSP."
     },
     "flightPlanAltitudeTooLow": {
-        "message": "Invalid altitude (must be {{limit}} {{unit}} AMSL or higher)"
+        "message": "Invalid altitude (must be {{limit}} {{unit}} AMSL or higher)."
     },
     "flightPlanAmsl": {
         "message": "AMSL",
@@ -3583,22 +3595,36 @@
     },
     "flightPlanDwell": {
         "message": "stays {{duration}} {{unit}}",
-        "description": "Waypoint list detail: how long the vehicle stays at a waypoint before it flies on. {{minutes}} is a number of minutes"
+        "description": "Waypoint list detail: how long the vehicle stays at a waypoint before it flies on. {{duration}} is a number of minutes, {{unit}} the unit symbol min"
     },
     "flightPlanLoadReplaceBody": {
         "message": "Replace the plan (waypoints: {{current}}) with the one stored on the flight controller? If none is stored there, the plan is emptied."
     },
     "flightPlanFCNotConnected": {
-        "message": "Load from FC and Save to FC need a flight controller connected over USB/MSP. Until then the plan is kept in this app."
+        "message": "Loading the plan from the flight controller and saving it there need a connection to it over USB/MSP. Until then the plan is kept in this app."
     },
     "flightPlanMapKeyboard": {
         "message": "With the keyboard: add and edit waypoints in the list. With the focus on the map, the arrow keys move it and + and - zoom."
     },
     "flightPlanElevationChartLabel": {
-        "message": "Elevation profile: the altitude of each waypoint along the route, and the ground below it where known. The figures are above the chart and in the waypoint list."
+        "message": "Elevation profile: the altitude of each waypoint along the route, and the ground below it where known. The altitudes are also above the chart and in the waypoint list; the figures of the selected waypoint follow the chart."
+    },
+    "flightPlanElevationChartScroll": {
+        "message": "Elevation chart, scrolls sideways"
     },
     "flightPlanGroundUnavailable": {
         "message": "The ground elevation could not be looked up, so no ground is shown."
+    },
+    "flightPlanGroundLoading": {
+        "message": "Looking up the ground elevation…"
+    },
+    "flightPlanNoValue": {
+        "message": "—",
+        "description": "Shown in place of a figure that is not known"
+    },
+    "flightPlanWaypointShort": {
+        "message": "WP{{number}}",
+        "description": "Short name of a waypoint on the elevation chart: WP is an abbreviation of waypoint, {{number}} its number in the list"
     },
     "flightPlanFlightTimeDefaultSpeed": {
         "message": "not known (a waypoint is flown at the vehicle's default speed)"
@@ -3637,7 +3663,7 @@
         "message": "Load flight plan from flight controller?"
     },
     "flightPlanLoadPromptBody": {
-        "message": "Replace the current flight plan with the one stored on the flight controller? \"Keep current\" keeps your plan, so you can save it to the flight controller."
+        "message": "Replace the current flight plan with the one stored on the flight controller? If you keep the current plan, you can save it to the flight controller."
     },
     "flightPlanKeepLocal": {
         "message": "Keep current"
@@ -3658,10 +3684,10 @@
         "message": "Max Altitude"
     },
     "flightPlanNoWaypointsForProfile": {
-        "message": "Add waypoints to see the elevation profile"
+        "message": "Add waypoints to see the elevation profile."
     },
     "flightPlanGroundElev": {
-        "message": "Ground Elev"
+        "message": "Avg Ground Elev"
     },
     "flightPlanMaxGroundElev": {
         "message": "Max Ground Elev"
@@ -9782,7 +9808,7 @@
         "message": "Connect to a port that runs MAVLink telemetry (set one in the Ports tab), a telemetry radio, or SITL's UART2. The MSP connection stays as it is."
     },
     "mavlinkTarget": {
-        "message": "Port or address"
+        "message": "Port or Address"
     },
     "mavlinkTargetHelp": {
         "message": "A serial port, tcp://host:port (desktop and Android app only), or ws://host:port."
@@ -9794,7 +9820,7 @@
         "message": "Add a serial port"
     },
     "mavlinkBaudRate": {
-        "message": "Baud rate"
+        "message": "Baud Rate"
     },
     "mavlinkConnect": {
         "message": "Connect"
@@ -9806,10 +9832,10 @@
         "message": "Disconnect"
     },
     "mavlinkTcpUnsupported": {
-        "message": "This target cannot be opened here. A browser has no raw TCP connection. A browser without Web Serial has no serial port. Use a ws:// bridge, or the desktop or Android app."
+        "message": "This target cannot be opened here. Enter a serial port, tcp://host:port or ws://host:port. A browser cannot open tcp://, and needs Web Serial for a serial port: use a ws:// bridge there, or the desktop or Android app."
     },
     "mavlinkConnectFailed": {
-        "message": "Could not open {{target}}."
+        "message": "Could not open {{target}}. Check that the port is free, or that the address answers."
     },
     "mavlinkGcsFailsafeWarning": {
         "message": "GCS-loss failsafe is on. If this link drops or you disconnect while flying, the flight controller runs its GCS-loss action."
@@ -9845,10 +9871,10 @@
         "message": "Other ({{id}})"
     },
     "mavlinkFirmwareVersion": {
-        "message": "Firmware version"
+        "message": "Firmware Version"
     },
     "mavlinkSystemId": {
-        "message": "System / component ID"
+        "message": "System / Component ID"
     },
     "mavlinkSystemStatus": {
         "message": "State"
@@ -9863,7 +9889,7 @@
         "message": "Disarmed"
     },
     "mavlinkParamsProtocol": {
-        "message": "Parameter protocol"
+        "message": "Parameter Protocol"
     },
     "mavlinkYes": {
         "message": "Yes"
@@ -9881,7 +9907,7 @@
         "message": "Telemetry"
     },
     "mavlinkAttitude": {
-        "message": "Roll / pitch / yaw"
+        "message": "Roll / Pitch / Yaw"
     },
     "mavlinkBattery": {
         "message": "Battery"
@@ -9896,13 +9922,13 @@
         "message": "{{fix}}, {{sats}} satellites"
     },
     "mavlinkHud": {
-        "message": "Altitude / speed / heading / throttle"
+        "message": "Altitude / Speed / Heading / Throttle"
     },
     "mavlinkHudValues": {
         "message": "{{alt}} m AMSL, {{speed}} m/s, {{heading}}°, {{throttle}} %"
     },
     "mavlinkRatesTitle": {
-        "message": "Message rates"
+        "message": "Message Rates"
     },
     "mavlinkRatesHelp": {
         "message": "How often each message arrives from the vehicle, measured over the last second."
@@ -9917,7 +9943,7 @@
         "message": "Rate"
     },
     "mavlinkStatusTextTitle": {
-        "message": "Messages from the vehicle"
+        "message": "Messages From the Vehicle"
     },
     "mavlinkParamsTitle": {
         "message": "Settings"
@@ -9956,10 +9982,13 @@
         "message": "MAVLink settings saved."
     },
     "mavlinkParamsSaveFailed": {
-        "message": "The flight controller did not save the MAVLink settings. It refuses while armed."
+        "message": "The flight controller refused to save the MAVLink settings. It does not save while it is armed."
+    },
+    "mavlinkParamsSaveTimeout": {
+        "message": "The flight controller did not answer the request to save the MAVLink settings."
     },
     "mavlinkParamRejected": {
-        "message": "The flight controller refused this value for {{id}}."
+        "message": "The value for {{id}} was refused."
     },
     "mavlinkParamTimeout": {
         "message": "No answer for {{id}}."
@@ -9968,7 +9997,7 @@
         "message": "CLI setting: {{name}}"
     },
     "mavlinkParamGroupGcs": {
-        "message": "Ground station"
+        "message": "Ground Station"
     },
     "mavlinkParamGroupAutopilot": {
         "message": "Autopilot"
@@ -9977,64 +10006,64 @@
         "message": "Waypoints"
     },
     "mavlinkParamGroupStreamRate": {
-        "message": "Telemetry stream rates (Hz)"
+        "message": "Telemetry Stream Rates (Hz)"
     },
     "mavlinkParamGroupOther": {
         "message": "Other"
     },
     "mavlinkParam_GCS_SYSID": {
-        "message": "Ground station system ID (0: the first one seen)"
+        "message": "Ground Station System ID (0: The First One Seen)"
     },
     "mavlinkParam_GCS_FS_TIMEOUT": {
-        "message": "GCS-loss timeout (s)"
+        "message": "GCS-Loss Timeout (s)"
     },
     "mavlinkParam_GCS_FS_ACTION": {
-        "message": "GCS-loss action"
+        "message": "GCS-Loss Action"
     },
     "mavlinkParam_AP_MAX_VEL": {
-        "message": "Maximum velocity (cm/s)"
+        "message": "Maximum Velocity (cm/s)"
     },
     "mavlinkParam_AP_MAX_ANGLE": {
-        "message": "Maximum angle (°)"
+        "message": "Maximum Angle (°)"
     },
     "mavlinkParam_AP_HOVER_THR": {
-        "message": "Hover throttle"
+        "message": "Hover Throttle"
     },
     "mavlinkParam_AP_LAND_ALT": {
-        "message": "Landing altitude (m)"
+        "message": "Landing Altitude (m)"
     },
     "mavlinkParam_AP_LAND_RATE": {
-        "message": "Landing descent rate (cm/s)"
+        "message": "Landing Descent Rate (cm/s)"
     },
     "mavlinkParam_AP_MIN_NAV_ALT": {
-        "message": "Minimum navigation altitude (m)"
+        "message": "Minimum Navigation Altitude (m)"
     },
     "mavlinkParam_AP_YAW_MODE": {
-        "message": "Yaw mode"
+        "message": "Yaw Mode"
     },
     "mavlinkParam_AP_RX_LOSS": {
-        "message": "Receiver-loss policy"
+        "message": "Receiver-Loss Policy"
     },
     "mavlinkParam_AP_MAX_DIST": {
-        "message": "Maximum distance from home (m)"
+        "message": "Maximum Distance From Home (m)"
     },
     "mavlinkParam_AP_FENCE_ACTION": {
-        "message": "Geofence action"
+        "message": "Geofence Action"
     },
     "mavlinkParam_WP_RADIUS": {
-        "message": "Waypoint arrival radius (cm)"
+        "message": "Waypoint Arrival Radius (cm)"
     },
     "mavlinkParam_WP_HOLD_RADIUS": {
-        "message": "Waypoint hold radius (cm)"
+        "message": "Waypoint Hold Radius (cm)"
     },
     "mavlinkParam_WP_ORBIT_RADIUS": {
-        "message": "Hold orbit radius (cm)"
+        "message": "Hold Orbit Radius (cm)"
     },
     "mavlinkParam_SR_EXT_STAT": {
-        "message": "Extended status"
+        "message": "Extended Status"
     },
     "mavlinkParam_SR_RC_CHAN": {
-        "message": "RC channels"
+        "message": "RC Channels"
     },
     "mavlinkParam_SR_POS": {
         "message": "Position"
@@ -10046,19 +10075,22 @@
         "message": "HUD"
     },
     "mavlinkParam_SR_EXTRA3": {
-        "message": "Battery and system"
+        "message": "Battery and System"
     },
     "mavlinkControlTitle": {
         "message": "Control"
     },
     "mavlinkControlHelp": {
-        "message": "Commands sent over the MAVLink link. The flight controller decides whether to act on them, and refuses what its arming and safety checks don't allow."
+        "message": "Commands sent over the MAVLink link. The vehicle decides whether to act on them, and refuses what its arming and safety checks do not allow."
     },
     "mavlinkFlightMode": {
-        "message": "Flight mode"
+        "message": "Flight Mode"
     },
     "mavlinkModeUnknown": {
         "message": "Unknown"
+    },
+    "mavlinkNoModes": {
+        "message": "The vehicle reported no flight modes, so none can be chosen here."
     },
     "mavlinkArm": {
         "message": "Arm"
@@ -10068,6 +10100,9 @@
     },
     "mavlinkReturnToLaunch": {
         "message": "Return to launch"
+    },
+    "mavlinkReturnToLaunchNeedsArmed": {
+        "message": "Return to launch is available while the vehicle is armed."
     },
     "mavlinkArmConfirm": {
         "message": "Arm the flight controller from here? Remove the propellers on the bench. The motors can spin once it is armed."
@@ -10110,16 +10145,19 @@
         "description": "The outcome of a vehicle command: the name of the command as on its button, then what the vehicle answered"
     },
     "mavlinkGuidedTitle": {
-        "message": "Guided flight"
+        "message": "Guided Flight"
     },
     "mavlinkGuidedHelp": {
-        "message": "Click the map to pick a target, then send the vehicle there. Altitudes are above the home point, so the flight controller needs a home fix. It refuses what its arming and navigation checks don't allow."
+        "message": "Click the map to pick a target, then send the vehicle there. Altitudes are above the home point, so the vehicle needs a home fix. It refuses what its arming and navigation checks do not allow."
     },
     "mavlinkGuidedMapLabel": {
         "message": "Map of the vehicle, its mission and the target"
     },
     "mavlinkGuidedMapLegend": {
         "message": "Numbered circles: the mission as last read; the larger one is the current item. H: the home point. Diamond: the target. Pin: the vehicle."
+    },
+    "mavlinkGuidedMapKeyboard": {
+        "message": "With the focus on the map, the arrow keys move it and + and - zoom."
     },
     "mavlinkGuidedPickTarget": {
         "message": "Click the map, or enter a latitude and longitude, to pick a target."
@@ -10143,10 +10181,10 @@
         "message": "Start mission needs a mission on the vehicle."
     },
     "mavlinkGuidedLatitude": {
-        "message": "Target latitude (°)"
+        "message": "Target Latitude (°)"
     },
     "mavlinkGuidedLongitude": {
-        "message": "Target longitude (°)"
+        "message": "Target Longitude (°)"
     },
     "mavlinkGuidedTarget": {
         "message": "Target: {{lat}}, {{lon}}"
@@ -10211,7 +10249,7 @@
         "message": "Read mission first"
     },
     "mavlinkGuidedAltitude": {
-        "message": "Altitude (m above home)"
+        "message": "Altitude (m Above Home)"
     },
     "mavlinkGuidedAltitudeHelp": {
         "message": "For Take off, the height to climb to. For Go to target and Orbit target, leave it empty to keep the current altitude."
@@ -10220,10 +10258,10 @@
         "message": "Speed (m/s)"
     },
     "mavlinkGuidedSpeedHelp": {
-        "message": "Leave it empty for the flight controller's default speed."
+        "message": "Leave it empty for the vehicle's default speed."
     },
     "mavlinkGuidedOrbitRadius": {
-        "message": "Orbit radius (m)"
+        "message": "Orbit Radius (m)"
     },
     "mavlinkGuidedTakeoff": {
         "message": "Take off"
@@ -10271,13 +10309,13 @@
         "message": "Start the mission stored on the flight controller from the beginning?"
     },
     "mavlinkTakeoffUnsupported": {
-        "message": "This firmware was built without remote arming, so it can't take off on command."
+        "message": "This firmware was built without remote arming, so it cannot take off on command."
     },
     "mavlinkMissionTitle": {
         "message": "Mission"
     },
     "mavlinkMissionPlanHelp": {
-        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission that \"Save to FC (USB/MSP)\" writes. Reading the mission loads it into the plan above, and asks first when that replaces waypoints. Uploading sends the plan above over the MAVLink link."
+        "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission that Save to FC (USB/MSP) writes. Reading the mission loads it into the plan above, and asks first when that replaces waypoints. Uploading sends the plan above over the MAVLink link."
     },
     "mavlinkMissionNotRead": {
         "message": "Not read yet."
@@ -10286,7 +10324,7 @@
         "message": "The flight controller has no mission."
     },
     "mavlinkMissionUnsupported": {
-        "message": "This vehicle reports no MAVLink mission support, so its mission can't be read, changed or started over this link."
+        "message": "This vehicle reports no MAVLink mission support, so its mission cannot be read, changed or started over this link."
     },
     "mavlinkMissionStale": {
         "message": "The mission on the flight controller changed since it was read here. Read it again."
@@ -10307,7 +10345,7 @@
         "message": "Current item: {{seq}} of {{total}}."
     },
     "mavlinkVehicleMissionHelp": {
-        "message": "The mission stored on the vehicle, as last read over MAVLink. It is read when a vehicle connects and when the vehicle reports that its mission changed. Change it in the Plan view."
+        "message": "The mission stored on the flight controller, as last read over MAVLink. It is read when a vehicle connects and when the vehicle reports that its mission changed. Change it in the Plan view."
     },
     "mavlinkMissionPauseFirst": {
         "message": "The vehicle is flying its mission and does not accept a change to it meanwhile. Pause the mission first."
@@ -10322,7 +10360,7 @@
         "message": "Item"
     },
     "mavlinkMissionItemNumber": {
-        "message": "Item number"
+        "message": "Item Number"
     },
     "mavlinkMissionValue": {
         "message": "Value"
@@ -10334,7 +10372,7 @@
         "message": "Speed"
     },
     "mavlinkMissionYawSpeed": {
-        "message": "Yaw and speed",
+        "message": "Yaw and Speed",
         "description": "Name of the MAVLink mission item NAV_SET_YAW_SPEED"
     },
     "mavlinkMissionSpeedValue": {
@@ -10388,7 +10426,7 @@
         "message": "Mission cleared."
     },
     "mavlinkMissionDenied": {
-        "message": "The flight controller refused: it doesn't change the mission while flying it."
+        "message": "The flight controller refused: it does not change the mission while flying it."
     },
     "mavlinkMissionNoSpace": {
         "message": "The flight controller has no room for this many waypoints."
@@ -10400,7 +10438,7 @@
         "message": "The flight controller refused to clear the mission ({{reason}})."
     },
     "mavlinkGuidedNoMission": {
-        "message": "Not started: the flight controller no longer reports a mission."
+        "message": "Not started: the vehicle no longer reports a mission."
     },
     "mavlinkMissionNothingToSend": {
         "message": "Not uploaded: MAVLink can carry none of the plan's waypoints. The mission on the flight controller is unchanged."
@@ -10418,7 +10456,7 @@
         "message": "Waypoint {{waypoint}}: the vehicle's hold radius and maximum velocity were not read, so the turns of this orbit are worked out with the firmware's defaults and its duration may differ."
     },
     "mavlinkMissionLossStationDuration": {
-        "message": "Waypoint {{waypoint}}: MAVLink has no time to stay for a land or takeoff waypoint, so it is sent without it."
+        "message": "Waypoint {{waypoint}}: MAVLink has no time to stay for a Land or Take Off waypoint, so it is sent without it."
     },
     "mavlinkMissionLossYawRate": {
         "message": "Waypoint {{waypoint}}: MAVLink has no Yaw Rate Cap, so it is not sent."
@@ -10451,7 +10489,7 @@
         "message": "Dismiss"
     },
     "mavlinkPlanReadLimits": {
-        "message": "MAVLink does not report a waypoint's climb and descent rate, its yaw behaviour, or how long a land or takeoff waypoint stays. It reads a Figure-8 as a plain hold, and leaves out Yaw Rate Cap waypoints. If the mission had any of these, saving this plan to the flight controller removes them."
+        "message": "MAVLink does not report a waypoint's climb and descent rate, its yaw behaviour, or how long a Land or Take Off waypoint stays. It reads a Figure-8 as a plain hold, and leaves out Yaw Rate Cap waypoints. If the mission had any of these, saving this plan to the flight controller removes them."
     },
     "mavlinkPlanUnreadableCommand": {
         "message": "Item {{item}} was left out: this editor has no waypoint for {{command}}."
@@ -10493,6 +10531,6 @@
         "message": "Waypoint {{waypoint}}: its altitude was not kept."
     },
     "mavlinkMissionDiffExtra": {
-        "message": "Item {{waypoint}}: the flight controller has an item that wasn't sent."
+        "message": "Item {{waypoint}}: the flight controller has an item that was not sent."
     }
 }

@@ -178,16 +178,23 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
                 client = new MavlinkMissionClient(
                     link,
                     { sysid: vehicle.sysid, compid: vehicle.compid },
-                    clientOptions,
+                    { ...clientOptions, self: { sysid: link.sysid, compid: link.compid } },
                 );
             }
         },
         { immediate: true, flush: "sync" },
     );
 
-    /** The firmware's orbit timing, from its settings when they have been read. */
+    /**
+     * A setting of this vehicle. A list read over the CLI is the board's on the MSP connection, which need
+     * not be the aircraft on this link: its values are not taken for the vehicle's.
+     */
+    const vehicleSetting = (id: string) =>
+        params.loadedFrom === "mavlink" ? params.params.find((p) => p.id === id)?.value : undefined;
+
+    /** The firmware's orbit timing, from the vehicle's settings when they have been read. */
     function orbitSettings(): OrbitSettings {
-        const value = (id: string) => params.params.find((p) => p.id === id)?.value;
+        const value = vehicleSetting;
         return {
             holdRadiusCm: value("WP_HOLD_RADIUS") ?? DEFAULT_ORBIT_SETTINGS.holdRadiusCm,
             maxVelocityCmS: value("AP_MAX_VEL") ?? DEFAULT_ORBIT_SETTINGS.maxVelocityCmS,
@@ -196,7 +203,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
 
     /** Both orbit settings were read from the vehicle; otherwise orbitSettings() gives the firmware's defaults. */
     function orbitSettingsKnown(): boolean {
-        return ["WP_HOLD_RADIUS", "AP_MAX_VEL"].every((id) => params.params.some((p) => p.id === id));
+        return ["WP_HOLD_RADIUS", "AP_MAX_VEL"].every((id) => vehicleSetting(id) !== undefined);
     }
 
     /**
@@ -267,6 +274,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     async function download(): Promise<boolean> {
         // What an earlier clear or upload reported is about the mission before this read.
         lastClear.value = null;
+        lastUpload.value = null;
         reads.value++;
         const read = await run(async (c) => {
             const start = readStart();

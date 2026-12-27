@@ -55,7 +55,7 @@ If not, see <http://www.gnu.org/licenses/>.
                         v-if="param.options"
                         :model-value="param.value"
                         :items="param.options.map((name, value) => ({ label: name, value }))"
-                        :disabled="busy"
+                        :disabled="fieldsOff"
                         size="xs"
                         class="min-w-40"
                         :aria-label="label(param.id)"
@@ -66,7 +66,7 @@ If not, see <http://www.gnu.org/licenses/>.
                         :model-value="param.value"
                         :min="param.min ?? undefined"
                         :max="param.max ?? undefined"
-                        :disabled="busy"
+                        :disabled="fieldsOff"
                         size="xs"
                         orientation="vertical"
                         class="w-40"
@@ -81,8 +81,16 @@ If not, see <http://www.gnu.org/licenses/>.
             </SettingRow>
         </div>
 
-        <div class="flex gap-2 justify-end items-center">
-            <span v-if="params.unsaved" class="text-sm text-muted">{{ $t("mavlinkParamsUnsaved") }}</span>
+        <div class="flex flex-wrap gap-2 justify-end items-center">
+            <!-- How the last save ended; the log, which has it too, is not always on screen. -->
+            <output
+                v-if="saveOutcome"
+                :class="['text-sm', saveOutcome.ok ? 'text-muted' : 'text-error']"
+                data-testid="mavlink-params-save-outcome"
+            >
+                {{ saveOutcome.text }}
+            </output>
+            <span v-else-if="params.unsaved" class="text-sm text-muted">{{ $t("mavlinkParamsUnsaved") }}</span>
             <UButton
                 variant="soft"
                 :disabled="!params.backend"
@@ -105,7 +113,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, reactive, ref } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
@@ -134,6 +142,11 @@ const groups = computed(() => {
 const pending = ref(0);
 const saving = ref(false);
 const busy = computed(() => pending.value > 0 || saving.value || params.loading);
+/**
+ * The fields stay on while a value is written: a field that is turned off loses the keyboard's focus,
+ * in the middle of stepping its value. They are off while the list is read or saved, which no field starts.
+ */
+const fieldsOff = computed(() => saving.value || params.loading);
 const rowErrors = reactive<Record<string, string>>({});
 
 /** A setting's translated label, or its MAVLink id for one this version doesn't know. */
@@ -154,6 +167,7 @@ function failure(id: string, result: ParamWriteResult): string {
 
 async function write(id: string, value: number): Promise<void> {
     delete rowErrors[id];
+    saveOutcome.value = null;
     pending.value++;
     try {
         const result = await params.set(id, value);
@@ -165,11 +179,28 @@ async function write(id: string, value: number): Promise<void> {
     }
 }
 
+/** How the last save ended, until a setting changes or the list is read again. */
+const saveOutcome = ref<{ ok: boolean; text: string } | null>(null);
+watch(
+    () => params.loading,
+    () => (saveOutcome.value = null),
+);
+/** Why a save failed, as far as its result tells. */
+function saveFailure(result: Extract<ParamWriteResult, { ok: false }>): string {
+    if (result.reason === "timeout") {
+        return t("mavlinkParamsSaveTimeout");
+    }
+    return result.reason === "unavailable" ? t("mavlinkParamsBackendChanged") : t("mavlinkParamsSaveFailed");
+}
+
 async function save(): Promise<void> {
     saving.value = true;
+    saveOutcome.value = null;
     try {
         const result = await params.save();
-        gui_log(result.ok ? t("mavlinkParamsSaved") : t("mavlinkParamsSaveFailed"));
+        const text = result.ok ? t("mavlinkParamsSaved") : saveFailure(result);
+        saveOutcome.value = { ok: result.ok, text };
+        gui_log(text);
     } finally {
         saving.value = false;
     }

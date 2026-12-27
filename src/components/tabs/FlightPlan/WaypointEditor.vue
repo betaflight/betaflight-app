@@ -1,5 +1,8 @@
 <template>
-    <Dialog v-model="showEditorDialog" :title="editMode ? $t('flightPlanEditWaypoint') : $t('flightPlanAddWaypoint')">
+    <Dialog
+        v-model="showEditorDialog"
+        :title="editMode ? $t('flightPlanEditWaypointTitle') : $t('flightPlanAddWaypointTitle')"
+    >
         <form
             :id="formId"
             ref="formElement"
@@ -68,8 +71,13 @@
                     :max="maxSpeed"
                     required
                     :aria-label="speedAriaLabel"
+                    :aria-describedby="speedHintId"
                     class="w-48"
                 />
+                <!-- 0 is stored as "no speed given": said here, as the list and the flight time say it. -->
+                <p :id="speedHintId" class="text-xs text-muted mt-1" data-testid="waypoint-speed-hint">
+                    {{ $t("flightPlanSpeedDefaultHint") }}
+                </p>
             </SettingRow>
 
             <SettingRow v-if="showYawRate" :label="$t('flightPlanYawRate')" fullWidth>
@@ -128,7 +136,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, computed, watch, ref, useId } from "vue";
+import { reactive, computed, watch, ref, useId, onBeforeUnmount } from "vue";
 import { useTranslation } from "i18next-vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
@@ -184,6 +192,7 @@ const maxDuration = roundMinutes(MAX_DURATION_MIN);
 // Form element ref for validation
 const formElement = ref<HTMLFormElement | null>(null);
 const formId = useId();
+const speedHintId = useId();
 
 // Timeout ID for delayed reset to prevent race conditions on quick reopen
 let closeResetTimeoutId: ReturnType<typeof setTimeout> | null = null;
@@ -208,6 +217,17 @@ const form = reactive({
 // point before the flight goes on (a fly-over or fly-by there, a land before its descent, a takeoff
 // after its climb). Both are the waypoint's duration.
 const lastsItsDuration = (type: string) => type === "hold" || type === "delay";
+// What a type keeps in the altitude and speed slots. A type that does not use a slot stores 0 there,
+// which is not a value to carry over to a type that does.
+const usesAltitude = (type: string) => hasWaypointPosition(type) || type === "alt_change";
+const speedSlot = (type: string): "speed" | "yawRate" | null => {
+    if (type === "yaw_rate") {
+        return "yawRate";
+    }
+    return hasWaypointPosition(type) ? "speed" : null;
+};
+/** The speed slot as the form shows it: a yaw rate as stored, a speed in the display unit. */
+const speedSlotValue = (type: string, stored: number) => (type === "yaw_rate" ? stored : roundSpeed(stored));
 const canStay = (type: string) => type === "flyover" || type === "flyby" || type === "land" || type === "takeoff";
 
 // The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
@@ -244,6 +264,18 @@ watch(
         // comes back when the type returns to the hold that was loaded.
         if (type === "hold" && previous !== "hold") {
             form.pattern = loadedWaypoint?.type === "hold" ? loadedWaypoint.pattern : defaultPatternFor("hold");
+        }
+        // The speed slot is a speed for one kind of type and a yaw rate cap for another: a number of the
+        // one is not carried into the other. It starts from the stored value when the type goes back to
+        // the kind that was loaded, else from the default: the default speed, or no cap (0).
+        const slot = speedSlot(type);
+        if (slot && slot !== speedSlot(previous)) {
+            const fresh = slot === "speed" ? roundSpeed(DEFAULT_SPEED_KTS) : 0;
+            form.speed =
+                loadedWaypoint && speedSlot(loadedWaypoint.type) === slot
+                    ? speedSlotValue(type, loadedWaypoint.speed)
+                    : fresh;
+            convertedSpeed = null;
         }
         clearValidationError();
     },
@@ -307,19 +339,37 @@ const durationAriaLabel = computed(() => t(DURATION_ARIA_KEYS[durationKey.value]
 // Fills the form from the waypoint being edited: when it is chosen, and each time the dialog opens for it.
 const fillForm = (waypoint: Waypoint | null | undefined) => {
     if (waypoint) {
-        form.latitude = roundCoordinate(waypoint.latitude);
-        form.longitude = roundCoordinate(waypoint.longitude);
+        // A waypoint without a position, altitude or speed stores zeros in their place. Those are not
+        // shown as values: if the type is changed to one that has them, the position has to be given
+        // and the altitude and speed start from their defaults, as for a new waypoint.
+        const positioned = hasWaypointPosition(waypoint.type);
+        form.latitude = positioned ? roundCoordinate(waypoint.latitude) : null;
+        form.longitude = positioned ? roundCoordinate(waypoint.longitude) : null;
         loadedWaypoint = { ...waypoint };
+        // Set first: the watcher of the type then finds the slots of this waypoint in the form.
+        form.type = waypoint.type;
         convertedAltitude = null;
         convertedSpeed = null;
-        form.altitude = roundAltitude(waypoint.altitude);
-        form.speed = waypoint.type === "yaw_rate" ? waypoint.speed : roundSpeed(waypoint.speed);
-        form.type = waypoint.type;
+        form.altitude = roundAltitude(usesAltitude(waypoint.type) ? waypoint.altitude : DEFAULT_ALTITUDE_FT);
+        form.speed = speedSlot(waypoint.type)
+            ? speedSlotValue(waypoint.type, waypoint.speed)
+            : roundSpeed(DEFAULT_SPEED_KTS);
         form.duration = roundMinutes(waypoint.duration);
         form.pattern = waypoint.pattern;
     }
 };
-watch(editingWaypoint, fillForm);
+
+// The editor's state outlives this component (the plan is shared by the app). When the tab goes while
+// the dialog is open, such as on a disconnect, the dialog is closed with it: left open, it would come
+// back with an empty form over the waypoint that was being edited.
+onBeforeUnmount(() => {
+    if (closeResetTimeoutId !== null) {
+        clearTimeout(closeResetTimeoutId);
+        closeResetTimeoutId = null;
+    }
+    showEditorDialog.value = false;
+    cancelEdit();
+});
 
 // A unit change can come from the global options while the editor is open.
 watch(

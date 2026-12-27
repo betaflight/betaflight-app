@@ -35,7 +35,7 @@
                 <!-- Top row: Map and Waypoint List (stretch to matching heights) -->
                 <div class="grid grid-cols-1 xl:grid-cols-[1.15fr_1fr] gap-4">
                     <FlightPlanMap />
-                    <WaypointList />
+                    <WaypointList ref="waypointList" />
                 </div>
 
                 <!-- Full-width Elevation Profile -->
@@ -46,6 +46,14 @@
                 <!-- Bottom toolbar: the MSP transfer, which belongs to the plan. With no flight controller
                      the plan is only in this app, and Clear plan has nothing to clear when it is empty. -->
                 <div class="content_toolbar toolbar_fixed_bottom">
+                    <!-- How the last load, save or clear ended: here, where it was asked for. -->
+                    <output
+                        v-if="fcOutcome"
+                        :class="['w-full max-w-md ms-auto text-sm text-end', fcOutcome.ok ? '' : 'text-error']"
+                        data-testid="flight-plan-fc-outcome"
+                    >
+                        {{ fcOutcome.text }}
+                    </output>
                     <UButton
                         variant="soft"
                         color="error"
@@ -142,11 +150,7 @@
                     >
                         {{ $t(loadAsked ? "mavlinkPlanKeep" : "flightPlanKeepLocal") }}
                     </UButton>
-                    <UButton
-                        :color="loadAsked ? 'warning' : 'primary'"
-                        data-testid="flight-plan-load-confirm"
-                        @click="confirmLoadFromFC"
-                    >
+                    <UButton color="primary" data-testid="flight-plan-load-confirm" @click="confirmLoadFromFC">
                         {{ $t(loadAsked ? "mavlinkPlanReplace" : "flightPlanLoadFromFC") }}
                     </UButton>
                 </div>
@@ -215,22 +219,23 @@ const mavlinkMission = useMavlinkMissionStore();
  * also when the attempt failed part-way.
  */
 function writeToFC(write: () => Promise<void>, progress: Ref<boolean> = isWriting): Promise<boolean> {
-    // Marked before the save is over for the automatic read, which waits for it: a read that starts after
-    // the write answers for the plan as written, and clears the mark.
     progress.value = true;
     return runSave(async () => {
         try {
             await write();
         } finally {
+            // Marked before runSave is over, which the automatic read waits for: a read that starts
+            // after the write answers for the plan as written, and clears the mark.
             mavlinkMission.markPossiblyOutdated();
         }
     }).finally(() => (progress.value = false));
 }
 
-const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();
+const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints, fcOutcome, clearFCOutcome } = useFlightPlan();
 const connectionStore = useConnectionStore();
 const { hasBuildOption } = useBuildOptions();
 const showClearDialog = ref(false);
+const waypointList = ref<InstanceType<typeof WaypointList> | null>(null);
 /**
  * The load prompt was opened by Load from FC, not by the tab finding a plan on both sides. It is kept
  * after the answer: the dialog words itself by it while it closes.
@@ -273,6 +278,8 @@ const load = () => {
 };
 
 onMounted(async () => {
+    // What an earlier visit to the tab ended with is not news now.
+    clearFCOutcome();
     loadPlan();
     localPlanLoaded.value = true;
 
@@ -317,6 +324,8 @@ const confirmClear = async () => {
         return;
     }
     clearPlan();
+    // The Clear button is off now, with nothing left to clear: the list takes the keyboard and says it.
+    await waypointList.value?.planCleared();
 };
 
 const confirmLoadFromFC = async () => {

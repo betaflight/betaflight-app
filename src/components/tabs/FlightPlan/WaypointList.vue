@@ -13,7 +13,7 @@
         </div>
 
         <UiBox type="neutral" highlight class="mb-3" v-if="!waypoints.length">
-            <p v-html="$t('flightPlanNoWaypoints')"></p>
+            <p>{{ $t("flightPlanNoWaypoints") }}</p>
         </UiBox>
         <!-- A row is selected with its button and moved with the arrow buttons, so the keyboard and a
              screen reader can do what a click and a drag do. -->
@@ -43,6 +43,7 @@
                     class="waypoint-info"
                     :aria-current="selectedWaypointUid === waypoint.uid ? 'true' : undefined"
                     data-testid="waypoint-select"
+                    data-action="select"
                     @click.stop="selectWaypoint(waypoint.uid)"
                 >
                     <span class="sr-only">{{ waypoint.order + 1 }}.</span>
@@ -72,7 +73,7 @@
                         </template>
                         <template v-else>
                             {{ formatAltitude(waypoint.altitude) }} {{ $t("flightPlanAmsl") }} ·
-                            {{ formatSpeed(waypoint.speed) }} ·
+                            {{ speedText(waypoint.speed) }} ·
                             {{ getWaypointTypeLabel(waypoint.type) }}
                             <span v-if="waypoint.type === 'hold'" class="hold-details">
                                 · {{ roundMinutes(waypoint.duration) }} {{ $t("flightPlanMinutesUnit") }} ·
@@ -103,13 +104,14 @@
                             :disabled="action.disabled"
                             :aria-label="action.label"
                             :data-testid="`waypoint-${action.name}`"
+                            :data-action="action.name"
                             @click.stop="action.run()"
                         />
                     </UTooltip>
                 </div>
             </li>
         </ol>
-        <!-- What a move or a delete did, for a screen reader: the rows themselves only change place. -->
+        <!-- What a move, a delete or a clear did, for a screen reader: the rows themselves only change place. -->
         <output class="sr-only" aria-live="polite" data-testid="waypoint-announcement">{{ announcement }}</output>
     </UiBox>
 
@@ -131,7 +133,7 @@
 </template>
 
 <script setup lang="ts">
-import { nextTick, onScopeDispose, ref } from "vue";
+import { nextTick, onScopeDispose, ref, watch } from "vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { useTranslation } from "i18next-vue";
@@ -142,6 +144,7 @@ import { COORDINATE_DECIMALS } from "@/js/flight_plan_limits";
 const {
     waypoints,
     sortedWaypoints,
+    planLoads,
     selectedWaypointUid,
     selectWaypoint,
     editWaypoint,
@@ -207,12 +210,38 @@ function rowActions(waypoint: Waypoint, index: number): RowAction[] {
 const listRef = ref<HTMLElement | null>(null);
 const addRef = ref<HTMLElement | null>(null);
 const announcement = ref("");
+/**
+ * Says what was done. The text is taken away first: a text that is the same as the last one, such as
+ * for the second "Waypoint 2 deleted.", would change nothing in the page and not be read out.
+ */
+async function announce(text: string): Promise<void> {
+    announcement.value = "";
+    await nextTick();
+    announcement.value = text;
+}
+// What was said of a plan that has since been replaced or emptied is not about this one.
+watch([planLoads, () => waypoints.value.length === 0], () => {
+    announcement.value = "";
+});
 
-/** A row's control by its test id, once the list is drawn again. */
-const rowControl = (uid: string, name: string) =>
+/** A speed of 0 is no speed: the waypoint is flown at the default speed, and the list says so. */
+const speedText = (speed: number) => (speed > 0 ? formatSpeed(speed) : t("flightPlanSpeedDefault"));
+
+/** A row's control by its action, once the list is drawn again. */
+const rowControl = (uid: string, action: string) =>
     [...(listRef.value?.querySelectorAll<HTMLElement>("li") ?? [])]
         .find((row) => row.dataset.uid === uid)
-        ?.querySelector<HTMLButtonElement>(`[data-testid="waypoint-${name}"]`);
+        ?.querySelector<HTMLButtonElement>(`[data-action="${action}"]`);
+
+/**
+ * The plan was cleared in the app alone, with the button that is off for an empty plan: said here, and
+ * the keyboard goes to the Add button, the one thing an empty list offers.
+ */
+async function planCleared(): Promise<void> {
+    await announce(t("flightPlanCleared"));
+    addRef.value?.querySelector<HTMLElement>("button")?.focus();
+}
+defineExpose({ planCleared });
 
 /**
  * Moves a waypoint and keeps the keyboard on the button that moved it: the row is put elsewhere in
@@ -224,8 +253,7 @@ async function move(waypoint: Waypoint, delta: -1 | 1): Promise<void> {
     if (!moveWaypoint(waypoint.uid, delta)) {
         return;
     }
-    announcement.value = t("flightPlanWaypointMoved", { from, to: from + delta });
-    await nextTick();
+    await announce(t("flightPlanWaypointMoved", { from, to: from + delta }));
     const pressed = rowControl(waypoint.uid, delta === -1 ? "up" : "down");
     (pressed?.disabled ? rowControl(waypoint.uid, delta === -1 ? "down" : "up") : pressed)?.focus();
 }
@@ -269,10 +297,9 @@ const confirmDelete = async () => {
     if (!removeWaypoint(uid)) {
         return;
     }
-    announcement.value = t("flightPlanWaypointDeleted", { number: deleteNumber.value });
     const next = sortedWaypoints.value[Math.min(index, sortedWaypoints.value.length - 1)];
     // After the dialog has given the focus back to where its button was.
-    await nextTick();
+    await announce(t("flightPlanWaypointDeleted", { number: deleteNumber.value }));
     setTimeout(() => {
         const target = next ? rowControl(next.uid, "select") : addRef.value?.querySelector<HTMLElement>("button");
         target?.focus();

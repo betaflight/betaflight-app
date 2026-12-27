@@ -186,7 +186,7 @@ describe("useFlightPlan", () => {
     });
 
     it("treats a missing type as positional", async () => {
-        const { isModifierWaypointType } = await loadFlightPlan();
+        const { isModifierWaypointType } = await import("../../src/js/flight_plan_limits");
 
         expect(isModifierWaypointType(undefined)).toBe(false);
         expect(isModifierWaypointType("delay")).toBe(true);

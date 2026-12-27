@@ -2,14 +2,21 @@
     <UiBox :title="$t('flightPlanMap')" type="neutral" collapsible class="flight-plan-map">
         <div ref="mapContainerRef" class="map-container">
             <!-- Focusable: with the focus on it, the arrow keys move the map and + and - zoom it. -->
-            <div ref="mapRef" class="map" role="region" tabindex="0" :aria-label="$t('flightPlanMap')"></div>
+            <div
+                ref="mapRef"
+                class="map"
+                role="region"
+                tabindex="0"
+                :aria-label="$t('flightPlanMap')"
+                :aria-describedby="instructionsId"
+            ></div>
             <div v-if="isLoading" class="map-loading" role="status">
                 <div class="loading-message">
                     {{ $t("flightPlanLoading") }}
                 </div>
             </div>
         </div>
-        <div class="map-instructions">
+        <div :id="instructionsId" class="map-instructions">
             <p>{{ $t("flightPlanMapInstructions") }}</p>
             <p>{{ $t("flightPlanMapKeyboard") }}</p>
         </div>
@@ -17,7 +24,9 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch, type Ref } from "vue";
+import { ref, useId, watch, type Ref } from "vue";
+
+const instructionsId = useId();
 import type { Coordinate } from "ol/coordinate";
 import MapBrowserEvent from "ol/MapBrowserEvent";
 import type { Layer } from "ol/layer";
@@ -118,8 +127,6 @@ const setupMapLayers = () => {
                 if (dragPanInteraction.value) {
                     dragPanInteraction.value.setActive(false);
                 }
-
-                console.log("Started dragging waypoint:", waypointUid);
             }
         }
     });
@@ -167,8 +174,6 @@ const setupMapLayers = () => {
                 const latitude = coords[1];
                 const longitude = coords[0];
 
-                console.log("Waypoint dragged to:", latitude, longitude);
-
                 // Update waypoint in state
                 updateWaypoint(draggingWaypointUid.value, {
                     latitude,
@@ -176,7 +181,6 @@ const setupMapLayers = () => {
                 });
             } else {
                 // It was just a click - select the waypoint
-                console.log("Waypoint clicked (not dragged):", draggingWaypointUid.value);
                 selectWaypoint(draggingWaypointUid.value);
 
                 // Reset the feature position since we didn't actually drag
@@ -208,7 +212,6 @@ const setupMapLayers = () => {
             const latitude = coords[1];
             const longitude = coords[0];
 
-            console.log("Map clicked at:", latitude, longitude);
             addWaypointAtLocation(latitude, longitude);
         }
     });
@@ -289,7 +292,6 @@ const updateMapFeatures = (autoFit = true) => {
     const waypointSource = waypointLayer.value?.getSource();
     const pathSource = pathLayer.value?.getSource();
     if (!waypointSource || !pathSource || !mapInstance.value) {
-        console.log("Layers not ready yet");
         return;
     }
 
@@ -300,11 +302,8 @@ const updateMapFeatures = (autoFit = true) => {
     const sorted = sortedWaypoints.value;
 
     if (!sorted.length) {
-        console.log("No waypoints to display");
         return;
     }
-
-    console.log(`Updating map with ${sorted.length} waypoints`);
 
     // Add markers for each waypoint with order numbers
     const coordinates: Coordinate[] = [];
@@ -373,7 +372,6 @@ const updateMapFeatures = (autoFit = true) => {
             geometry: new LineString(coordinates),
         });
         pathSource.addFeature(lineFeature);
-        console.log(`Drew path line connecting ${coordinates.length} waypoints`);
     }
 
     // Auto-fit map to show all waypoints (only if requested)
@@ -428,8 +426,6 @@ watch(
                 center: coord,
                 duration: moveDuration(),
             });
-
-            console.log("Map centered on selected waypoint:", selectedWaypoint.order + 1);
         }
     },
 );
@@ -447,7 +443,7 @@ watch(
     }
 
     /* The map's own outline is hidden under its tiles: the ring is drawn around its container. */
-    .map-container:focus-within:has(.map:focus-visible) {
+    .map-container:has(.map:focus-visible) {
         box-shadow: 0 0 0 2px var(--ui-border-inverted);
     }
 
@@ -464,6 +460,8 @@ watch(
         border: 1px solid var(--surface-500);
         background: var(--surface-100);
         position: relative;
+        /* Its "please wait" layer is above the map only, not above the page's fixed toolbar. */
+        isolation: isolate;
     }
 
     .map {

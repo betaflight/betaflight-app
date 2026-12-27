@@ -116,7 +116,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                     <UButton
                         v-if="!control.missionActive"
-                        :color="shown === 'clear' ? 'error' : 'warning'"
+                        :color="shown === 'clear' ? 'error' : 'primary'"
                         data-testid="mavlink-mission-confirm"
                         @click="confirm"
                     >
@@ -150,7 +150,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     <UButton variant="soft" color="neutral" data-testid="mavlink-plan-keep" @click="planRead.cancel()">
                         {{ $t("mavlinkPlanKeep") }}
                     </UButton>
-                    <UButton color="warning" data-testid="mavlink-plan-replace" @click="planRead.confirm()">
+                    <UButton data-testid="mavlink-plan-replace" @click="planRead.confirm()">
                         {{ $t("mavlinkPlanReplace") }}
                     </UButton>
                 </div>
@@ -193,7 +193,7 @@ const props = defineProps<{
     mspBusy?: boolean;
 }>();
 
-/** No transfer can start: one runs, the vehicle is silent or has no mission protocol, or MSP writes the plan. */
+/** No transfer can start: one runs, the vehicle is silent or has no mission protocol, or the plan is exchanged over MSP. */
 const unavailable = computed(
     () => mission.busy || mavlink.missionUnsupported || !mavlink.vehicleAlive || props.mspBusy === true,
 );
@@ -264,7 +264,8 @@ const NOTE_KEYS: Record<string, string> = {
     extra: "mavlinkMissionDiffExtra",
 };
 
-/** What the vehicle didn't keep, one line per waypoint and kind, numbered as in the waypoint list. */
+/** What the vehicle didn't keep, one line per waypoint and kind, numbered as in the waypoint list; an item that
+ * was not sent has no waypoint and carries its number in the mission list. */
 const notes = computed(() => {
     const value = report.value;
     if (!value) {

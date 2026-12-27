@@ -199,6 +199,19 @@ describe("MavlinkCommandClient", () => {
         expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0]);
     });
 
+    it("measures its waits by a clock that a change of the system time does not move", async () => {
+        vehicle.ignore.COMMAND_LONG = 1;
+        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
+        await vi.advanceTimersByTimeAsync(300);
+        // A time sync sets the wall clock back a minute while a pause has to go out.
+        vi.setSystemTime(Date.now() - 60_000);
+        vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
+        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
+        await resume;
+        await vi.advanceTimersByTimeAsync(3000);
+        expect((await pause).result).toBe(MAV_RESULT.ACCEPTED);
+    });
+
     it("keeps its usual number of sends for an urgent command after that extra one", async () => {
         vehicle.ignore.COMMAND_LONG = 10;
         const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);

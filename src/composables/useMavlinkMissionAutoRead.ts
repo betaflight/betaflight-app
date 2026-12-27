@@ -49,7 +49,7 @@ export function useMavlinkMissionAutoRead(options: MissionAutoReadOptions): void
             alive: mavlink.vehicleAlive,
             unsupported: mavlink.missionUnsupported,
             settled: options.settingsSettled.value,
-            // Compared again when a transfer, save or clear ends.
+            // Compared again when a transfer over MAVLink, or a load, save or clear over MSP, ends.
             busy: mission.busy || options.mspBusy.value,
             missionId: mission.vehicleMissionId,
             outdated: mission.stale || mission.readFailed,

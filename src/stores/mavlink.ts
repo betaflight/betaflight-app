@@ -93,6 +93,16 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     const vehicleAlive = computed(
         () => vehicle.value !== null && now.value - lastHeartbeatAt.value < HEARTBEAT_TIMEOUT_MS,
     );
+    /**
+     * Why there is no vehicle to show or command, as the key of its text, or null when there is one. An
+     * open link that has not heard a heartbeat yet is not "not connected": every panel says which it is.
+     */
+    const noVehicleNote = computed(() => {
+        if (status.value !== "connected") {
+            return "mavlinkNotConnected";
+        }
+        return vehicle.value === null ? "mavlinkNoVehicle" : null;
+    });
     const isBetaflight = computed(() => vehicle.value?.autopilot === MAV_AUTOPILOT.BETAFLIGHT);
     /** The vehicle's heartbeat says it is armed. */
     const armed = computed(() => vehicle.value !== null && (vehicle.value.baseMode & MAV_MODE_FLAG.SAFETY_ARMED) !== 0);
@@ -352,6 +362,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
         status,
         path,
         vehicle,
+        noVehicleNote,
         vehicleId,
         lastHeartbeatAt,
         autopilotVersion,

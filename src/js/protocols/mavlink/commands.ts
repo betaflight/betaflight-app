@@ -89,7 +89,8 @@ export class MavlinkCommandClient {
     /**
      * After a command was resent or superseded, an acknowledgement of an earlier send can still arrive
      * once the call is over; the next call for that command waits this long so it can't take that
-     * acknowledgement for its own.
+     * acknowledgement for its own. Times are performance.now(): the wall clock can step back (a time
+     * sync, a resume), and a quiet time measured by it would then last as long as the step.
      */
     private readonly quietUntil = new Map<number, number>();
     private readonly cancellers = new Set<(result: CommandResult) => void>();
@@ -226,7 +227,7 @@ export class MavlinkCommandClient {
         if (epoch !== this.epoch) {
             return SUPERSEDED;
         }
-        const quiet = (this.quietUntil.get(command) ?? 0) - Date.now();
+        const quiet = (this.quietUntil.get(command) ?? 0) - performance.now();
         if (quiet > 0) {
             await new Promise((resolve) => setTimeout(resolve, quiet));
         }
@@ -267,7 +268,7 @@ export class MavlinkCommandClient {
 
             let lastSentAt = 0;
             // The send that ends the ambiguous time comes on top of the usual number.
-            const ambiguous = () => Date.now() < ambiguousUntil;
+            const ambiguous = () => performance.now() < ambiguousUntil;
             const attempts = this.attempts + (ambiguous() ? 1 : 0);
             const finish = (result: CommandResult) => {
                 clearTimeout(timer);
@@ -280,7 +281,7 @@ export class MavlinkCommandClient {
                 resolve(result);
             };
             const sendOnce = () => {
-                lastSentAt = Date.now();
+                lastSentAt = performance.now();
                 void sendFrame(attempt);
                 attempt++;
                 const ambiguousFor = ambiguousUntil - lastSentAt;

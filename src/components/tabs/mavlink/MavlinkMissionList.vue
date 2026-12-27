@@ -20,7 +20,9 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <div class="flex flex-col gap-2">
-        <p v-if="!mavlink.vehicle" class="text-sm text-muted">{{ $t("mavlinkNotConnected") }}</p>
+        <p v-if="mavlink.noVehicleNote" class="text-sm text-muted" data-testid="mavlink-mission-no-vehicle">
+            {{ $t(mavlink.noVehicleNote) }}
+        </p>
         <p v-else-if="mavlink.missionUnsupported" class="text-sm text-muted" data-testid="mavlink-mission-unsupported">
             {{ $t("mavlinkMissionUnsupported") }}
         </p>

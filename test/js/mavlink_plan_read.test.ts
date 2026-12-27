@@ -180,6 +180,7 @@ describe("useMavlinkPlanReadStore", () => {
     it("converts for a fixed wing when the vehicle says it is one", async () => {
         const orbit = wp({ type: "hold", pattern: "orbit", duration: 2 });
         const params = useMavlinkParamsStore();
+        params.loadedFrom = "mavlink";
         params.params = [
             { id: "WP_HOLD_RADIUS", value: 200, type: 4, cliName: null, options: null, min: null, max: null },
             { id: "AP_MAX_VEL", value: 500, type: 4, cliName: null, options: null, min: null, max: null },

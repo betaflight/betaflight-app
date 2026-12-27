@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 
 import type { SerialProtocol } from "../../src/js/serial";
-import { MavlinkParser } from "../../src/js/protocols/mavlink/codec";
+import { encodeFrame, MavlinkParser } from "../../src/js/protocols/mavlink/codec";
 import {
     MAV_AUTOPILOT,
     MAV_CMD,
@@ -866,6 +866,112 @@ describe("MavlinkMissionClient", () => {
         expect(vehicle.received.filter((frame) => frame.name === "MISSION_COUNT")).toHaveLength(1);
     });
 
+    it.each([
+        ["an item", "dropUploadedItems", 1],
+        ["the vehicle's request for an item", "dropUploadRequests", 1],
+        ["the vehicle's request for the last item", "dropUploadRequests", 2],
+    ] as const)("finishes an upload when %s is lost on the way", async (_what, lost, seq) => {
+        // The vehicle asks again by itself after 1.5 s: the upload has to still be listening then.
+        vehicle.retryUploads = true;
+        vehicle[lost] = new Set([seq]);
+        const pending = client.upload(plan);
+        await vi.advanceTimersByTimeAsync(4000);
+        const upload = await pending;
+        expect(upload.result).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
+        expect(vehicle.mission).toEqual(asWire(plan));
+        expect(vehicle.received.filter((frame) => frame.name === "MISSION_COUNT")).toHaveLength(1);
+    });
+
+    it("reports the end of an upload that the vehicle gave up on", async () => {
+        vehicle.retryUploads = true;
+        vehicle.dropUploadedItems = new Set([1]);
+        const pending = client.upload(plan);
+        // Lost once more, each time the vehicle asks again.
+        const lose = setInterval(() => vehicle.dropUploadedItems.add(1), 100);
+        await vi.advanceTimersByTimeAsync(12000);
+        clearInterval(lose);
+        expect((await pending).result).toBe(MAV_MISSION_RESULT.MAV_MISSION_OPERATION_CANCELLED);
+    });
+
+    it("does not send an item twice when the count went twice and the vehicle asked twice", async () => {
+        // The vehicle's first request comes after the count was sent again, and a second one right behind
+        // it. A second copy of the item would end the upload as out of sequence.
+        const deliver = vehicle.deliver;
+        let held: Uint8Array[] | null = [];
+        vehicle.deliver = (bytes) => (held ? held.push(bytes) : deliver(bytes));
+        const pending = client.upload(plan);
+        await vi.advanceTimersByTimeAsync(1600);
+        expect(vehicle.received.filter((frame) => frame.name === "MISSION_COUNT")).toHaveLength(2);
+        const late = held;
+        held = null;
+        late.forEach(deliver);
+        await vi.advanceTimersByTimeAsync(200);
+        const upload = await pending;
+        expect(upload.result).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
+        expect(vehicle.mission).toEqual(asWire(plan));
+    });
+
+    it("does not take the late answer to a clear for the answer to the upload after it", async () => {
+        vehicle.mission = [...plan];
+        const deliver = vehicle.deliver;
+        const upload = client.upload(plan);
+        // An "accepted" from before this upload, before any of its items went out.
+        deliver(
+            encodeFrame(
+                "MISSION_ACK",
+                {
+                    target_system: 255,
+                    target_component: 190,
+                    type: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED,
+                    mission_type: 0,
+                    opaque_id: 0,
+                },
+                { sysid: 1, compid: 1, seq: 0 },
+            ),
+        );
+        await vi.advanceTimersByTimeAsync(200);
+        const result = await upload;
+        expect(result.missionId).toBe(vehicle.missionId());
+        const sentItems = vehicle.received.filter((frame) => frame.name === "MISSION_ITEM_INT");
+        expect(sentItems).toHaveLength(plan.length);
+    });
+
+    it("takes no reply that the vehicle addressed to another ground station", async () => {
+        const ours = new MavlinkMissionClient(
+            vehicle.sender,
+            { sysid: 1, compid: 1 },
+            { self: { sysid: 255, compid: 190 } },
+        );
+        const parser = new MavlinkParser();
+        const refusal = (system: number) =>
+            parser
+                .push(
+                    encodeFrame(
+                        "MISSION_ACK",
+                        {
+                            target_system: system,
+                            target_component: 190,
+                            type: MAV_MISSION_RESULT.MAV_MISSION_DENIED,
+                            mission_type: 0,
+                            opaque_id: 0,
+                        },
+                        { sysid: 1, compid: 1, seq: 0 },
+                    ),
+                )
+                .forEach((frame) => ours.handleFrame(frame));
+        // Nothing reaches the vehicle of this test: only the injected replies answer.
+        vehicle.ignore.MISSION_CLEAR_ALL = 9;
+        let answer: number | null | undefined;
+        void ours.clear().then((result) => (answer = result));
+        await vi.advanceTimersByTimeAsync(10);
+        refusal(254);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(answer).toBeUndefined();
+        refusal(255);
+        await vi.advanceTimersByTimeAsync(10);
+        expect(answer).toBe(MAV_MISSION_RESULT.MAV_MISSION_DENIED);
+    });
+
     it("gives up on an upload whose last item is never acknowledged", async () => {
         vehicle.loseUploadAcks = 99;
         const pending = client.upload(plan);
@@ -1197,6 +1303,13 @@ describe("useMavlinkMissionStore", () => {
 
         await mission.uploadPlan(plan);
         expect(mission.lastUpload).not.toBeNull();
+        // A later read may find another mission: the report of the upload is not about it.
+        const readAgain = mission.download();
+        expect(mission.lastUpload).toBeNull();
+        await readAgain;
+        expect(mission.lastUpload).toBeNull();
+
+        await mission.uploadPlan(plan);
         const uploading = mission.uploadPlan(plan);
         expect(mission.lastUpload).toBeNull();
         await uploading;
@@ -1211,6 +1324,11 @@ describe("useMavlinkMissionStore", () => {
             { id: "WP_HOLD_RADIUS", value: 1000, type: 4, cliName: null, options: null, min: null, max: null },
             { id: "AP_MAX_VEL", value: 500, type: 4, cliName: null, options: null, min: null, max: null },
         ];
+        // Read over the CLI, they are the settings of the board on the MSP connection, which need not be
+        // this vehicle: still a guess.
+        params.loadedFrom = "cli";
+        expect(mission.planAsItems([orbit]).losses).toEqual([{ waypoint: 0, kind: "orbitSettings" }]);
+        params.loadedFrom = "mavlink";
         expect(mission.planAsItems([orbit]).losses).toEqual([]);
         expect(mission.planAsItems([orbit]).items.at(-1)?.param3).toBe(10);
     });

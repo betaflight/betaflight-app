@@ -20,11 +20,14 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkStatusTitle')">
-        <p v-if="mavlink.status !== 'connected'" class="text-sm text-muted">{{ $t("mavlinkNotConnected") }}</p>
-        <p v-else-if="!vehicle" class="text-sm text-muted" data-testid="mavlink-waiting">
-            {{ $t("mavlinkNoVehicle") }}
+        <p
+            v-if="mavlink.noVehicleNote"
+            class="text-sm text-muted"
+            :data-testid="mavlink.status === 'connected' ? 'mavlink-waiting' : undefined"
+        >
+            {{ $t(mavlink.noVehicleNote) }}
         </p>
-        <template v-else>
+        <template v-else-if="vehicle">
             <UiBox v-if="!mavlink.vehicleAlive" role="alert" highlight>
                 <p class="text-sm">
                     {{ $t("mavlinkVehicleLost") }}

@@ -95,6 +95,15 @@ const GuidedStub = defineComponent({
     template: `<div class="guided" />`,
 });
 
+/** The list, as far as the tab uses it: it is told of a clear in the app alone. */
+const planCleared = vi.fn(async () => {});
+const WaypointListStub = defineComponent({
+    setup(_props, { expose }) {
+        expose({ planCleared });
+        return () => null;
+    },
+});
+
 const TooltipStub = defineComponent({ template: "<span><slot /></span>" });
 /** The waypoint list's own parts stand in for the Nuxt UI ones. */
 const listGlobal = {
@@ -132,7 +141,7 @@ async function mountTab({ withGlobalDialog = false } = {}) {
                 BaseTab: defineComponent({ template: "<div><slot /></div>" }),
                 WikiButton: true,
                 FlightPlanMap: true,
-                WaypointList: true,
+                WaypointList: WaypointListStub,
                 WaypointEditor: true,
                 ElevationProfile: true,
                 SubtabNav: SubtabNavStub,
@@ -168,7 +177,7 @@ async function triggerClearConfirm(wrapper: ReturnType<typeof mount>) {
     await flushPromises();
 }
 
-describe("FlightPlanTab clear flow", () => {
+describe("FlightPlanTab toolbar and waypoint list", () => {
     beforeEach(() => {
         localStorage.clear();
         connectionState.connectionValid = true;
@@ -197,7 +206,31 @@ describe("FlightPlanTab clear flow", () => {
         expect(plan.waypoints.value).toHaveLength(1);
         const stored = JSON.parse(localStorage.getItem("flightPlans") ?? "{}");
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
+        // Said in the tab, where the clear was asked for: the log is not always on screen.
+        const outcome = wrapper.find('[data-testid="flight-plan-fc-outcome"]');
+        expect(outcome.text()).toBe("flightPlanFCSaveReverted");
+        expect(outcome.classes()).toContain("text-error");
         wrapper.unmount();
+    });
+
+    it("says in the tab how a save to the flight controller ended, until the tab is opened again", async () => {
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            cb?.(["# ok"], null);
+        });
+        const { wrapper, plan } = await mountTab();
+        const outcome = () => wrapper.find('[data-testid="flight-plan-fc-outcome"]');
+        expect(outcome().exists()).toBe(false);
+
+        await wrapper.find('[data-testid="flight-plan-save"]').trigger("click");
+        await flushPromises();
+        expect(outcome().text()).toBe("flightPlanSavedToFC");
+        expect(outcome().classes()).not.toContain("text-error");
+        wrapper.unmount();
+
+        // The plan's state outlives the tab; what an earlier visit ended with is not news on the next.
+        expect(plan.fcOutcome.value).not.toBeNull();
+        plan.clearFCOutcome();
+        expect(plan.fcOutcome.value).toBeNull();
     });
 
     it("marks the mission read over MAVLink as possibly outdated after a clear on the FC, also a failed one", async () => {
@@ -322,6 +355,8 @@ describe("FlightPlanTab clear flow", () => {
 
         expect(sendCliCommandMock).not.toHaveBeenCalled();
         expect(plan.waypoints.value).toHaveLength(0);
+        // The Clear button is off for the empty plan: the list takes the keyboard and says what was done.
+        expect(planCleared).toHaveBeenCalledOnce();
         wrapper.unmount();
     });
 
@@ -425,6 +460,55 @@ describe("FlightPlanTab clear flow", () => {
         }
     });
 
+    it("announces a delete each time, also when its text is the same as the last one", async () => {
+        vi.useFakeTimers();
+        try {
+            const { wrapper } = await mountList(document.body);
+            const output = wrapper.find('[data-testid="waypoint-announcement"]');
+            const texts: string[] = [];
+            const seen = new MutationObserver(() => texts.push(output.text()));
+            seen.observe(output.element, { childList: true, characterData: true, subtree: true });
+            for (let i = 0; i < 2; i++) {
+                await wrapper.findAll('[data-testid="waypoint-delete"]')[1]!.trigger("click");
+                await wrapper
+                    .findAll(".dialog button")
+                    .find((b) => b.text().trim() === "delete")!
+                    .trigger("click");
+                await vi.runAllTimersAsync();
+            }
+            // Twice "Waypoint 2 deleted.": the text changed in between, or the second is not read out.
+            expect(texts.filter((text) => text === "flightPlanWaypointDeleted:2")).toHaveLength(2);
+            seen.disconnect();
+            wrapper.unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
+    it("says that the plan was cleared and takes the keyboard to Add, and forgets what it said of a plan that is gone", async () => {
+        vi.useFakeTimers();
+        try {
+            const { wrapper, plan } = await mountList(document.body);
+            const announcement = () => wrapper.find('[data-testid="waypoint-announcement"]').text();
+            await wrapper.findAll('[data-testid="waypoint-down"]')[0]!.trigger("click");
+            await vi.runAllTimersAsync();
+            expect(announcement()).toBe("flightPlanWaypointMoved:1>2");
+
+            // Cleared from outside the list, as after a clear on the flight controller: nothing stale stays.
+            plan.clearPlan();
+            await vi.runAllTimersAsync();
+            expect(announcement()).toBe("");
+
+            // Cleared in the app alone: the tab tells the list.
+            await (wrapper.vm as unknown as { planCleared: () => Promise<void> }).planCleared();
+            expect(announcement()).toBe("flightPlanCleared");
+            expect(document.activeElement).toBe(wrapper.find('[data-testid="waypoint-add"]').element);
+            wrapper.unmount();
+        } finally {
+            vi.useRealTimers();
+        }
+    });
+
     it("draws a selected row's buttons solid neutral, where soft ones would not stand out", async () => {
         const { wrapper, plan } = await mountList();
         const look = (row: number) => {
@@ -479,6 +563,17 @@ describe("FlightPlanTab clear flow", () => {
             "flightPlanEditWaypointNumber:2",
             "flightPlanDeleteWaypointNumber:2",
         ]);
+        wrapper.unmount();
+    });
+
+    it("lists a speed of 0 as the default speed, not as a speed of nothing", async () => {
+        const { wrapper, plan } = await mountList();
+        const first = plan.sortedWaypoints.value[0]!;
+        plan.updateWaypoint(first.uid, { ...first, speed: 0 });
+        await flushPromises();
+        const details = wrapper.findAll(".waypoint-details")[0]!.text();
+        expect(details).toContain("flightPlanSpeedDefault");
+        expect(details).not.toMatch(/\b0 (mph|km\/h|kn)/);
         wrapper.unmount();
     });
 

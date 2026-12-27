@@ -33,6 +33,7 @@ const editingWaypoint = ref<unknown>(null);
 const addWaypoint = vi.fn<(waypoint: { speed: number }) => boolean>(() => true);
 const updateWaypoint = vi.fn(() => true);
 const validationError = ref<string | null>(null);
+const cancelEdit = vi.fn();
 vi.mock("@/composables/useFlightPlan", () => ({
     useFlightPlan: () => ({
         showEditorDialog,
@@ -40,7 +41,7 @@ vi.mock("@/composables/useFlightPlan", () => ({
         editingWaypoint,
         addWaypoint,
         updateWaypoint,
-        cancelEdit: vi.fn(),
+        cancelEdit,
         defaultPatternFor: (type: string | undefined) => (type === "hold" ? "circle" : "none"),
         hasWaypointPosition: (type: string) => !["yaw_rate", "alt_change", "delay", "rtl"].includes(type),
         validationError,
@@ -69,7 +70,7 @@ function editor() {
     });
 }
 
-describe("waypoint editing when display units change", () => {
+describe("WaypointEditor", () => {
     beforeEach(() => {
         useDisplayUnits().setUnitSystem("imperial");
         showEditorDialog.value = false;
@@ -323,6 +324,74 @@ describe("waypoint editing when display units change", () => {
         await wrapper.find("form").trigger("submit");
         expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "hold", pattern: "circle" }));
         wrapper.unmount();
+    });
+
+    const setType = async (wrapper: ReturnType<typeof editor>, type: string) => {
+        wrapper
+            .findComponent<DefineComponent>(USelect as unknown as DefineComponent)
+            .vm.$emit("update:modelValue", type);
+        await nextTick();
+    };
+    const field = (wrapper: ReturnType<typeof editor>, name: string) =>
+        wrapper.find(`input[aria-label="${name}"]`).element as HTMLInputElement;
+
+    it.each(["rtl", "delay", "yaw_rate", "alt_change"])(
+        "asks for a position when a %s waypoint, which has none, is made one that has",
+        async (type) => {
+            // Such a waypoint stores zeros where it has no value: they are not a place, height or speed.
+            const wrapper = editor();
+            await open(stored({ latitude: 0, longitude: 0, altitude: 0, speed: 0, type }));
+            await setType(wrapper, "flyover");
+            expect(field(wrapper, "flightPlanLatitudeAria").value).toBe("");
+            expect(field(wrapper, "flightPlanLongitudeAria").value).toBe("");
+            expect(field(wrapper, "flightPlanSpeedAria").value).toBe("11.5");
+            if (type !== "alt_change") {
+                expect(field(wrapper, "flightPlanAltitudeAria").value).toBe("400");
+            }
+            await wrapper.find("form").trigger("submit");
+            expect(updateWaypoint).not.toHaveBeenCalled();
+            wrapper.unmount();
+        },
+    );
+
+    it("does not take a yaw rate for a speed, or a speed for a yaw rate, when the type changes", async () => {
+        const wrapper = editor();
+        await open(stored({ latitude: 0, longitude: 0, altitude: 0, speed: 90, type: "yaw_rate" }));
+        expect(field(wrapper, "flightPlanYawRateAria").value).toBe("90");
+        await setType(wrapper, "flyover");
+        expect(field(wrapper, "flightPlanSpeedAria").value).toBe("11.5");
+        // Back to what was stored.
+        await setType(wrapper, "yaw_rate");
+        expect(field(wrapper, "flightPlanYawRateAria").value).toBe("90");
+        wrapper.unmount();
+
+        // A flown waypoint made a yaw rate cap starts with no cap, not with its speed as a rate.
+        const other = editor();
+        await open(stored({ speed: 30 }));
+        await setType(other, "yaw_rate");
+        expect(field(other, "flightPlanYawRateAria").value).toBe("0");
+        await setType(other, "hold");
+        expect(field(other, "flightPlanSpeedAria").value).toBe("34.5");
+        other.unmount();
+    });
+
+    it("says by the speed field what a speed of 0 means", async () => {
+        const wrapper = editor();
+        await open(stored({}));
+        const hint = wrapper.find('[data-testid="waypoint-speed-hint"]');
+        expect(hint.text()).toBe("flightPlanSpeedDefaultHint");
+        expect(wrapper.find('input[aria-label="flightPlanSpeedAria"]').attributes("aria-describedby")).toBe(
+            hint.attributes("id"),
+        );
+        wrapper.unmount();
+    });
+
+    it("closes with the tab, so that it does not come back empty over the waypoint that was open", async () => {
+        const wrapper = editor();
+        await open(stored({ latitude: 12.5 }));
+        wrapper.unmount();
+        expect(showEditorDialog.value).toBe(false);
+        expect(cancelEdit).toHaveBeenCalled();
     });
 
     it("takes the reason for a refusal away once the form is changed", async () => {

@@ -31,6 +31,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     role="region"
                     tabindex="0"
                     :aria-label="$t('mavlinkGuidedMapLabel')"
+                    :aria-describedby="mapKeyboardId"
                     data-testid="mavlink-guided-map"
                 ></div>
                 <div v-if="isLoading" class="map-loading" role="status">{{ $t("flightPlanLoading") }}</div>
@@ -63,6 +64,9 @@ If not, see <http://www.gnu.org/licenses/>.
                 <p v-show="craftText" class="text-sm text-muted">
                     <output data-testid="mavlink-craft-state">{{ craftText }}</output>
                     <span v-if="craftAgeText" data-testid="mavlink-craft-age">{{ " " + craftAgeText }}</span>
+                </p>
+                <p :id="mapKeyboardId" class="text-sm text-muted" data-testid="mavlink-guided-map-keyboard">
+                    {{ $t("mavlinkGuidedMapKeyboard") }}
                 </p>
                 <!-- With a target, the two fields below show it. -->
                 <p v-if="!target" class="text-sm text-muted" data-testid="mavlink-guided-pick-target">
@@ -188,10 +192,14 @@ If not, see <http://www.gnu.org/licenses/>.
                 </div>
 
                 <!-- Why buttons are off: one reason for all of them, or the ones for single buttons. -->
-                <p v-if="blockedNote" class="text-sm text-muted" data-testid="mavlink-guided-no-vehicle">
+                <p v-if="blockedNote" class="text-sm text-muted" data-testid="mavlink-guided-blocked">
                     {{ $t(blockedNote) }}
                 </p>
-                <ul v-else class="text-sm text-muted flex flex-col gap-1" data-testid="mavlink-guided-notes">
+                <ul
+                    v-else-if="flightStateNote || buttonNotes.length > 0"
+                    class="text-sm text-muted flex flex-col gap-1"
+                    data-testid="mavlink-guided-notes"
+                >
                     <li v-if="flightStateNote" data-testid="mavlink-flight-state-note">{{ $t(flightStateNote) }}</li>
                     <li v-for="note in buttonNotes" :key="note">{{ $t(note) }}</li>
                 </ul>
@@ -251,7 +259,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, type Ref } from "vue";
+import { computed, ref, useId, watch, type Ref } from "vue";
 import { useTranslation } from "i18next-vue";
 import { Feature } from "ol";
 import type MapBrowserEvent from "ol/MapBrowserEvent";
@@ -272,7 +280,7 @@ import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore, type GuidedTarget } from "@/stores/mavlinkControl";
 import { useMavlinkTelemetryStore } from "@/stores/mavlinkTelemetry";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
-import { COORDINATE_FORMAT } from "@/js/flight_plan_limits";
+import { COORDINATE_DECIMALS, COORDINATE_FORMAT } from "@/js/flight_plan_limits";
 import { MAV_LANDED_STATE } from "@/js/protocols/mavlink/definitions";
 import { isPositionalItem } from "@/js/protocols/mavlink/missionItems";
 
@@ -468,7 +476,12 @@ function targetDetails(): ConfirmDetail[] {
     }
     const distance = distanceFromCraft(point);
     return [
-        { text: t("mavlinkGuidedTarget", { lat: point.lat.toFixed(7), lon: point.lon.toFixed(7) }) },
+        {
+            text: t("mavlinkGuidedTarget", {
+                lat: point.lat.toFixed(COORDINATE_DECIMALS),
+                lon: point.lon.toFixed(COORDINATE_DECIMALS),
+            }),
+        },
         {
             text:
                 distance === null
@@ -656,6 +669,7 @@ function updateHome(): void {
     place(homeFeature, telemetry.home);
 }
 
+const mapKeyboardId = useId();
 const { mapRef, mapContainerRef, isLoading } = useLocatedMap({ zoom: 17, onReady: setupLayers });
 
 // Another vehicle is centred on when it first reports a position. Synchronous, so a heartbeat and a first
@@ -679,7 +693,7 @@ watch(() => [mission.items, mission.currentSeq], updateMission);
 <style lang="less">
 .mavlink-guided {
     /* The map's own outline is hidden under its tiles: the ring is drawn around its container. */
-    .map-container:focus-within:has(.map:focus-visible) {
+    .map-container:has(.map:focus-visible) {
         box-shadow: 0 0 0 2px var(--ui-border-inverted);
     }
 
@@ -694,6 +708,8 @@ watch(() => [mission.items, mission.currentSeq], updateMission);
         border: 1px solid var(--surface-500);
         background: var(--surface-100);
         position: relative;
+        /* Its "please wait" layer is above the map only, not above the page's fixed toolbar. */
+        isolation: isolate;
     }
 
     .map {
