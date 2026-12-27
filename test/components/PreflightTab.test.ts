@@ -20,6 +20,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { watch } from "vue";
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import PreflightTab from "../../src/components/tabs/PreflightTab.vue";
 import { usePreflight } from "../../src/composables/usePreflight";
@@ -130,6 +131,29 @@ describe("PreflightTab", () => {
             expect(preflight.notams.lastFetched).toBe(originalTimestamp);
             expect(preflight.notams.items).toEqual([]);
             expect(mocks.refreshAll).not.toHaveBeenCalled();
+        });
+
+        it(`skips the refresh when the tab closes as ${action} updates the location`, async () => {
+            const lookup = deferLocation(action);
+            wrapper = mountTab();
+            await flushPromises();
+            const stop = watch(
+                () => preflight.location.latitude,
+                () => {
+                    wrapper?.unmount();
+                    wrapper = undefined;
+                },
+                { once: true },
+            );
+            try {
+                const pending = wrapper.vm[action]();
+                lookup.finish(51.5, -0.1);
+                await pending;
+                expect(wrapper).toBeUndefined();
+                expect(mocks.refreshAll).not.toHaveBeenCalled();
+            } finally {
+                stop();
+            }
         });
 
         it(`refreshes after ${action} succeeds while the tab is mounted`, async () => {

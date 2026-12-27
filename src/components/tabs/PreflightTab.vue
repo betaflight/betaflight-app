@@ -1661,6 +1661,7 @@ export default defineComponent({
             showIpConsent.value = false;
             try {
                 await preflight.useGeolocation(geolocationController.signal);
+                geolocationController.signal.throwIfAborted();
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
@@ -1691,6 +1692,7 @@ export default defineComponent({
             locationError.value = null;
             try {
                 await preflight.useIpGeolocationFallback(geolocationController.signal);
+                geolocationController.signal.throwIfAborted();
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
