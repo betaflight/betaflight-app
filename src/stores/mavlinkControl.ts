@@ -89,6 +89,8 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     /** The number of modes the vehicle reports; null before the first AVAILABLE_MODES. */
     const modeCount = ref<number | null>(null);
     const modesSeq = ref<number | null>(null);
+    /** The last request for the mode list went unanswered, or left gaps: nothing asks again by itself. */
+    const modesGaveUp = ref(false);
 
     let client: MavlinkCommandClient | null = null;
     let clientOptions: CommandClientOptions = {};
@@ -107,6 +109,11 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         modes.value.filter((m) => !(m.properties & MAV_MODE_PROPERTY.NOT_USER_SELECTABLE)),
     );
     const modesComplete = computed(() => modeCount.value !== null && modes.value.length === modeCount.value);
+    /**
+     * The vehicle did not send its mode list, or not all of it, and the reading has stopped. A vehicle
+     * without AVAILABLE_MODES (another autopilot) ends here; the list is then empty or has gaps.
+     */
+    const modesUnavailable = computed(() => modesGaveUp.value && !modesComplete.value);
 
     function clearModesTimer(): void {
         if (modesTimer) {
@@ -120,6 +127,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         modes.value = [];
         modeCount.value = null;
         modesSeq.value = null;
+        modesGaveUp.value = false;
     }
 
     function requestModes(modeIndex: number): void {
@@ -143,6 +151,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     /** Fetches the mode list, then asks again by index for any a lossy link dropped. */
     function fetchModes(attempt = 1): void {
         clearModesTimer();
+        modesGaveUp.value = false;
         if (modeCount.value === null) {
             requestModes(0);
         } else {
@@ -152,9 +161,17 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
                 }
             }
         }
-        if (attempt < MODES_ATTEMPTS) {
-            modesTimer = setTimeout(() => !modesComplete.value && fetchModes(attempt + 1), MODES_RETRY_MS);
-        }
+        modesTimer = setTimeout(() => {
+            modesTimer = null;
+            if (modesComplete.value) {
+                return;
+            }
+            if (attempt < MODES_ATTEMPTS) {
+                fetchModes(attempt + 1);
+            } else {
+                modesGaveUp.value = true;
+            }
+        }, MODES_RETRY_MS);
     }
 
     function onAvailableMode({ fields }: MavlinkFrame<"AVAILABLE_MODES">): void {
@@ -326,6 +343,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         modes,
         modeCount,
         modesComplete,
+        modesUnavailable,
         selectableModes,
         currentMode,
         missionPaused,

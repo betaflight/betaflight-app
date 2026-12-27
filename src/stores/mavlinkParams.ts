@@ -119,7 +119,11 @@ export const useMavlinkParamsStore = defineStore("mavlinkParams", () => {
             const vehicle = mavlink.vehicle;
             const link = mavlink.getLink();
             if (vehicle && link) {
-                client = new MavlinkParamClient(link, { sysid: vehicle.sysid, compid: vehicle.compid }, clientOptions);
+                client = new MavlinkParamClient(
+                    link,
+                    { sysid: vehicle.sysid, compid: vehicle.compid },
+                    { ...clientOptions, self: { sysid: link.sysid, compid: link.compid } },
+                );
             }
         },
         { immediate: true, flush: "sync" },

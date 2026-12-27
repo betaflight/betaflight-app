@@ -1087,6 +1087,7 @@ describe("useMavlinkMissionStore", () => {
             losses: [],
             differences: [],
             verified: true,
+            missionId: vehicle.missionId(),
         });
         expect(mission.items).toHaveLength(5);
         expect(mission.loadedMissionId).toBe(vehicle.missionId());
@@ -1102,6 +1103,7 @@ describe("useMavlinkMissionStore", () => {
             losses: [],
             differences: [],
             verified: false,
+            missionId: 0,
         });
         expect(vehicle.mission).toEqual([]);
         expect(mission.items).toBeNull();
@@ -1280,35 +1282,65 @@ describe("useMavlinkMissionStore", () => {
         expect(mission.lastClear).toBeNull();
         vehicle.flyingMission = true;
         expect(await mission.clear()).toBe(MAV_MISSION_RESULT.MAV_MISSION_DENIED);
-        expect(mission.lastClear).toEqual({ result: MAV_MISSION_RESULT.MAV_MISSION_DENIED });
+        expect(mission.lastClear).toMatchObject({ result: MAV_MISSION_RESULT.MAV_MISSION_DENIED });
         // The mission is still there, and so is the report of its upload.
         expect(mission.items).toHaveLength(5);
         expect(mission.lastUpload).not.toBeNull();
 
         vehicle.flyingMission = false;
         expect(await mission.clear()).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
-        expect(mission.lastClear).toEqual({ result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED });
+        expect(mission.lastClear).toEqual({ result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, missionId: 0 });
         await mission.uploadPlan(plan);
         expect(mission.lastClear).toBeNull();
     });
 
-    it("withdraws the answers to an earlier clear and upload when the next read or upload starts", async () => {
+    it("keeps the answers to a clear and an upload over a read of the same mission", async () => {
         await mission.uploadPlan(plan);
         await mission.clear();
         expect(mission.lastClear).not.toBeNull();
-        // The read is of the mission as it is now: "cleared" no longer says anything about it.
-        const reading = mission.download();
-        expect(mission.lastClear).toBeNull();
-        await reading;
+        expect(await mission.download()).toBe(true);
+        expect(mission.lastClear).not.toBeNull();
 
         await mission.uploadPlan(plan);
         expect(mission.lastUpload).not.toBeNull();
-        // A later read may find another mission: the report of the upload is not about it.
-        const readAgain = mission.download();
-        expect(mission.lastUpload).toBeNull();
-        await readAgain;
+        // The automatic read does this after an upload: the report is about the mission it finds.
+        expect(await mission.download()).toBe(true);
+        expect(mission.lastUpload).not.toBeNull();
+    });
+
+    it("withdraws the answers to a clear and an upload when a read finds another mission", async () => {
+        await mission.uploadPlan(plan);
+        // Another ground station stores a mission of its own.
+        vehicle.mission = planToMissionItems([wp({ altitude: 700 })]).items;
+        expect(await mission.download()).toBe(true);
         expect(mission.lastUpload).toBeNull();
 
+        await mission.clear();
+        expect(mission.lastClear).not.toBeNull();
+        vehicle.mission = planToMissionItems([wp({ altitude: 800 })]).items;
+        expect(await mission.download()).toBe(true);
+        expect(mission.lastClear).toBeNull();
+    });
+
+    it("keeps the report of a refused upload, and of one that was not verified, over the next read", async () => {
+        await mission.uploadPlan(plan);
+        vehicle.flyingMission = true;
+        const refused = await mission.uploadPlan([wp({ altitude: 900 })]);
+        expect(refused?.result).toBe(MAV_MISSION_RESULT.MAV_MISSION_DENIED);
+        expect(await mission.download()).toBe(true);
+        expect(mission.lastUpload).toBe(refused);
+
+        vehicle.flyingMission = false;
+        vehicle.ignore.MISSION_REQUEST_LIST = 99;
+        const unverified = await mission.uploadPlan([wp({ altitude: 900 })]);
+        expect(unverified).toMatchObject({ result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, verified: false });
+        // The automatic read follows the new mission id and finds the mission that was uploaded.
+        vehicle.ignore.MISSION_REQUEST_LIST = 0;
+        expect(await mission.download()).toBe(true);
+        expect(mission.lastUpload).toBe(unverified);
+    });
+
+    it("withdraws the report of an upload while the next upload runs", async () => {
         await mission.uploadPlan(plan);
         const uploading = mission.uploadPlan(plan);
         expect(mission.lastUpload).toBeNull();

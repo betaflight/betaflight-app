@@ -442,6 +442,22 @@ describe("useMavlinkControlStore", () => {
         expect(requests.map((c) => c.param2)).toEqual([0, 4]);
     });
 
+    it("gives up on a mode the vehicle never sends, and starts over for the next vehicle", async () => {
+        vehicle.dropModes = new Set([4]);
+        await heartbeat(0);
+        // Each request by index for the missing mode is lost.
+        vehicle.ignore.COMMAND_LONG = 99;
+        expect(control.modesUnavailable).toBe(false);
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(control.modesComplete).toBe(false);
+        expect(control.modesUnavailable).toBe(true);
+        expect(control.modes).toHaveLength(7);
+
+        vehicle.ignore.COMMAND_LONG = 0;
+        transport.receive(vehicleHeartbeat({ seq: 60 }, MAV_AUTOPILOT.ARDUPILOTMEGA));
+        expect(control.modesUnavailable).toBe(false);
+    });
+
     it("rereads the list when the vehicle says its modes changed", async () => {
         await heartbeat(0);
         vehicle.modesSeq = 3;

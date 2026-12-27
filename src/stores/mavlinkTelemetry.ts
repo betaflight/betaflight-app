@@ -26,7 +26,7 @@ import { GPS_FIX_TYPE } from "../js/protocols/mavlink/definitions";
 import { useMavlinkStore } from "./mavlink";
 
 /** How often the per-message rates are recomputed. */
-export const RATE_WINDOW_MS = 1000;
+const RATE_WINDOW_MS = 1000;
 const STATUS_TEXT_LIMIT = 20;
 /** A craft position counts as current for this long after it arrived (the firmware sends several a second). */
 export const POSITION_TIMEOUT_MS = 3000;

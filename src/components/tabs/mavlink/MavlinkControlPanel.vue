@@ -41,7 +41,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     :items="modeItems"
                     :placeholder="control.currentMode ? undefined : $t('mavlinkModeUnknown')"
                     :disabled="!ready || modeItems.length === 0"
-                    :loading="!control.modesComplete || isRunning('mavlinkFlightMode')"
+                    :loading="modesReading || isRunning('mavlinkFlightMode')"
                     size="xs"
                     class="min-w-40"
                     :aria-label="$t('mavlinkFlightMode')"
@@ -87,8 +87,11 @@ If not, see <http://www.gnu.org/licenses/>.
             </p>
 
             <!-- Why a control is off, where its own state does not show it. -->
+            <p v-if="control.modesUnavailable" class="text-sm text-muted" data-testid="mavlink-modes-unavailable">
+                {{ $t("mavlinkModesUnavailable") }}
+            </p>
             <p
-                v-if="control.modesComplete && modeItems.length === 0"
+                v-else-if="control.modesComplete && modeItems.length === 0"
                 class="text-sm text-muted"
                 data-testid="mavlink-no-modes"
             >
@@ -148,26 +151,27 @@ const { busy, outcome, run, isRunning } = useMavlinkCommandOutcome();
 const { confirming, shown, ask, cancel, take } = useMavlinkConfirmation<Action>();
 /** Nothing is sent to a vehicle that has gone silent, as in the Guided flight box. */
 const ready = computed(() => mavlink.vehicleAlive && !busy.value);
-/** Disarm is never held back by a command that is still waiting: it replaces it. */
-const armButton = computed(() =>
-    mavlink.armed
-        ? ({
-              action: "disarm",
-              label: "mavlinkDisarm",
-              variant: "solid",
-              color: "error",
-              disabled: !mavlink.vehicleAlive,
-          } as const)
-        : ({ action: "arm", label: "mavlinkArm", variant: "soft", color: "primary", disabled: !ready.value } as const),
-);
-
-const modeItems = computed(() => control.selectableModes.map((m) => ({ label: m.name, value: m.customMode })));
-
 const ACTION_KEYS: Record<Action, { title: string; body: string; color: "primary" | "error" | "warning" }> = {
     arm: { title: "mavlinkArm", body: "mavlinkArmConfirm", color: "primary" },
     disarm: { title: "mavlinkDisarm", body: "mavlinkDisarmConfirm", color: "error" },
     rtl: { title: "mavlinkReturnToLaunch", body: "mavlinkReturnToLaunchConfirm", color: "warning" },
 };
+/** Disarm is never held back by a command that is still waiting: it replaces it. */
+const armButton = computed(() => {
+    const action: Action = mavlink.armed ? "disarm" : "arm";
+    return {
+        action,
+        label: ACTION_KEYS[action].title,
+        color: ACTION_KEYS[action].color,
+        variant: mavlink.armed ? ("solid" as const) : ("soft" as const),
+        disabled: mavlink.armed ? !mavlink.vehicleAlive : !ready.value,
+    };
+});
+/** The mode list is still being read; a list the vehicle never completes ends the wait. */
+const modesReading = computed(() => !control.modesComplete && !control.modesUnavailable);
+
+const modeItems = computed(() => control.selectableModes.map((m) => ({ label: m.name, value: m.customMode })));
+
 // From the action last asked about, so the dialog keeps its text while it closes.
 const confirmTitle = computed(() => (shown.value ? t(ACTION_KEYS[shown.value].title) : ""));
 const confirmBody = computed(() => (shown.value ? t(ACTION_KEYS[shown.value].body) : ""));

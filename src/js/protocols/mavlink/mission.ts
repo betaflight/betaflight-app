@@ -22,7 +22,7 @@
 import type { AnyMavlinkFrame } from "./codec";
 import { MAV_MISSION_RESULT, MAV_MISSION_TYPE } from "./definitions";
 import type { MissionItem } from "./missionItems";
-import type { ParamSender, ParamTarget } from "./params";
+import { addressedTo, type ParamSender, type ParamTarget } from "./params";
 
 export interface MissionClientOptions {
     /** How long to wait for the vehicle before asking again. */
@@ -36,7 +36,7 @@ export interface MissionClientOptions {
      */
     uploadIdleMs?: number;
     /** This ground station's ids. With them, a reply that names another recipient is not taken. */
-    self?: ParamTarget | null;
+    self?: ParamTarget;
 }
 
 export interface MissionDownload {
@@ -84,27 +84,16 @@ export class MavlinkMissionClient {
      * replies to another ground station on the same link: they would be taken for the answers to ours.
      */
     handleFrame(frame: AnyMavlinkFrame): void {
-        if (frame.sysid !== this.target.sysid || frame.compid !== this.target.compid || !this.addressedToUs(frame)) {
+        if (
+            frame.sysid !== this.target.sysid ||
+            frame.compid !== this.target.compid ||
+            !addressedTo(frame, this.self)
+        ) {
             return;
         }
         for (const waiter of this.waiters) {
             waiter(frame);
         }
-    }
-
-    /** A frame that names a recipient names us; a frame without one, or with 0, is for everyone. */
-    private addressedToUs(frame: AnyMavlinkFrame): boolean {
-        if (this.self === null) {
-            return true;
-        }
-        const { target_system: system, target_component: component } = frame.fields as {
-            target_system?: number;
-            target_component?: number;
-        };
-        return (
-            (system === undefined || system === 0 || system === this.self.sysid) &&
-            (component === undefined || component === 0 || component === this.self.compid)
-        );
     }
 
     /** Ends the transfer in progress and any queued ones as unanswered, and sends nothing more. */

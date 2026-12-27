@@ -50,6 +50,8 @@ export interface MissionUploadReport {
     differences: MissionDifference[];
     /** False when the read-back failed, so `differences` is unknown. */
     verified: boolean;
+    /** The vehicle's id of the mission the report is about: the new one, or the one a refusal left. */
+    missionId: number;
 }
 
 /** MISSION_CURRENT.total when the vehicle has no mission. */
@@ -99,7 +101,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     let outdatedMarks = 0;
     const lastUpload = shallowRef<MissionUploadReport | null>(null);
     /** The answer to the last clear, until the next upload or clear: a MAV_MISSION_RESULT, null for none. */
-    const lastClear = shallowRef<{ result: number | null } | null>(null);
+    const lastClear = shallowRef<{ result: number | null; missionId: number } | null>(null);
     /** MISSION_CURRENT: the item being flown or next, and the vehicle's count and id. */
     const currentSeq = ref<number | null>(null);
     const vehicleTotal = ref<number | null>(null);
@@ -261,6 +263,14 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         readAt.value = Date.now();
         readFailed.value = false;
         readForMissionId.value = readFor;
+        // A report is about one mission. Reading that mission again, as the automatic read does after
+        // an upload, leaves the report; reading another one withdraws it.
+        if (lastUpload.value && lastUpload.value.missionId !== missionId) {
+            lastUpload.value = null;
+        }
+        if (lastClear.value && lastClear.value.missionId !== missionId) {
+            lastClear.value = null;
+        }
         // A plan written after the read started is not in what was read.
         if (marks === outdatedMarks) {
             possiblyOutdated.value = false;
@@ -272,9 +282,6 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      * before the transfer is over, so that nothing waiting for `busy` sees the state of before the read.
      */
     async function download(): Promise<boolean> {
-        // What an earlier clear or upload reported is about the mission before this read.
-        lastClear.value = null;
-        lastUpload.value = null;
         reads.value++;
         const read = await run(async (c) => {
             const start = readStart();
@@ -317,14 +324,27 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         lastUpload.value = null;
         // A count of 0 clears the vehicle's mission: a plan MAVLink can carry none of is not sent.
         if (client && intended.items.length === 0) {
-            lastUpload.value = { result: null, empty: true, losses: intended.losses, differences: [], verified: false };
+            lastUpload.value = {
+                result: null,
+                empty: true,
+                losses: intended.losses,
+                differences: [],
+                verified: false,
+                missionId: vehicleMissionId.value,
+            };
             return lastUpload.value;
         }
         uploads.value++;
         const report = await run(async (c) => {
             const upload = await c.upload(intended.items);
             if (upload.result !== MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
-                return { result: upload.result, losses: intended.losses, differences: [], verified: false };
+                return {
+                    result: upload.result,
+                    losses: intended.losses,
+                    differences: [],
+                    verified: false,
+                    missionId: vehicleMissionId.value,
+                };
             }
 
             const start = readStart();
@@ -348,6 +368,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
                       })
                     : [],
                 verified: kept.items !== null,
+                missionId: kept.items ? kept.missionId : upload.missionId,
             };
         }).finally(() => uploads.value--);
         lastUpload.value = report;
@@ -362,8 +383,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             const start = readStart();
             const result = await c.clear();
             if (c === client) {
-                lastClear.value = { result };
-                if (result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
+                const cleared = result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
+                lastClear.value = { result, missionId: cleared ? 0 : vehicleMissionId.value };
+                if (cleared) {
                     publish([], 0, start);
                     // The report of an upload is about a mission that is gone.
                     lastUpload.value = null;

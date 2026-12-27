@@ -375,6 +375,18 @@ describe("WaypointEditor", () => {
         other.unmount();
     });
 
+    it("keeps a typed speed when the type passes through one that has no speed", async () => {
+        const wrapper = editor();
+        await open(stored({ speed: 30 }));
+        const speed = wrapper.find('input[aria-label="flightPlanSpeedAria"]');
+        await speed.setValue("25");
+        await speed.trigger("blur");
+        await setType(wrapper, "rtl");
+        await setType(wrapper, "flyover");
+        expect(field(wrapper, "flightPlanSpeedAria").value).toBe("25");
+        wrapper.unmount();
+    });
+
     it("says by the speed field what a speed of 0 means", async () => {
         const wrapper = editor();
         await open(stored({}));

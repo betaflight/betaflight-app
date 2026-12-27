@@ -53,7 +53,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <div class="flex items-center gap-2">
                     <USelect
                         v-if="param.options"
-                        :model-value="param.value"
+                        :model-value="shown(param)"
                         :items="param.options.map((name, value) => ({ label: name, value }))"
                         :disabled="fieldsOff"
                         size="xs"
@@ -63,7 +63,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     />
                     <UInputNumber
                         v-else
-                        :model-value="param.value"
+                        :model-value="shown(param)"
                         :min="param.min ?? undefined"
                         :max="param.max ?? undefined"
                         :disabled="fieldsOff"
@@ -83,14 +83,13 @@ If not, see <http://www.gnu.org/licenses/>.
 
         <div class="flex flex-wrap gap-2 justify-end items-center">
             <!-- How the last save ended; the log, which has it too, is not always on screen. -->
-            <output
-                v-if="saveOutcome"
-                :class="['text-sm', saveOutcome.ok ? 'text-muted' : 'text-error']"
-                data-testid="mavlink-params-save-outcome"
-            >
-                {{ saveOutcome.text }}
+            <!-- Always there, so that "unsaved changes" is told as well when it appears. -->
+            <output :class="['text-sm', saveOutcome && !saveOutcome.ok ? 'text-error' : 'text-muted']">
+                <span v-if="saveOutcome" data-testid="mavlink-params-save-outcome">{{ saveOutcome.text }}</span>
+                <span v-else-if="params.unsaved" data-testid="mavlink-params-unsaved">
+                    {{ $t("mavlinkParamsUnsaved") }}
+                </span>
             </output>
-            <span v-else-if="params.unsaved" class="text-sm text-muted">{{ $t("mavlinkParamsUnsaved") }}</span>
             <UButton
                 variant="soft"
                 :disabled="!params.backend"
@@ -148,6 +147,17 @@ const busy = computed(() => pending.value > 0 || saving.value || params.loading)
  */
 const fieldsOff = computed(() => saving.value || params.loading);
 const rowErrors = reactive<Record<string, string>>({});
+/** The value asked for and not yet answered, by setting: the field shows it, so the next step starts from it. */
+const requested = reactive<Record<string, number>>({});
+/** Counts the writes of each setting: only the newest one says how the row ended. */
+const writeCount: Record<string, number> = {};
+const shown = (param: MavlinkParamEntry) => requested[param.id] ?? param.value;
+
+function clearRecord(record: Record<string, unknown>): void {
+    for (const key of Object.keys(record)) {
+        delete record[key];
+    }
+}
 
 /** A setting's translated label, or its MAVLink id for one this version doesn't know. */
 function label(id: string): string {
@@ -166,24 +176,39 @@ function failure(id: string, result: ParamWriteResult): string {
 }
 
 async function write(id: string, value: number): Promise<void> {
+    const count = (writeCount[id] = (writeCount[id] ?? 0) + 1);
     delete rowErrors[id];
+    requested[id] = value;
     saveOutcome.value = null;
     pending.value++;
     try {
         const result = await params.set(id, value);
+        // An earlier write of the same setting ends after a later one has started: the row is the later one's.
+        if (writeCount[id] !== count) {
+            return;
+        }
         if (!result.ok) {
             rowErrors[id] = failure(id, result);
         }
     } finally {
         pending.value--;
+        if (writeCount[id] === count) {
+            delete requested[id];
+        }
     }
 }
 
-/** How the last save ended, until a setting changes or the list is read again. */
+/** How the last save ended, until a setting changes or the list is replaced. */
 const saveOutcome = ref<{ ok: boolean; text: string } | null>(null);
+// A read, and the end of a session, replace the list: what was said about the old one goes with it.
 watch(
-    () => params.loading,
-    () => (saveOutcome.value = null),
+    () => params.params,
+    () => {
+        saveOutcome.value = null;
+        clearRecord(rowErrors);
+        clearRecord(requested);
+        clearRecord(writeCount);
+    },
 );
 /** Why a save failed, as far as its result tells. */
 function saveFailure(result: Extract<ParamWriteResult, { ok: false }>): string {

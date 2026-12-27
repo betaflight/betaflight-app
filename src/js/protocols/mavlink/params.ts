@@ -49,6 +49,24 @@ export interface ParamTarget {
     compid: number;
 }
 
+/**
+ * Whether a frame is meant for `self`. A frame that names a recipient must name us; one without the
+ * fields (PARAM_VALUE), or with 0, is for everyone. Without `self` every frame is taken.
+ */
+export function addressedTo(frame: AnyMavlinkFrame, self: ParamTarget | null): boolean {
+    if (self === null) {
+        return true;
+    }
+    const { target_system: system, target_component: component } = frame.fields as {
+        target_system?: number;
+        target_component?: number;
+    };
+    return (
+        (system === undefined || system === 0 || system === self.sysid) &&
+        (component === undefined || component === 0 || component === self.compid)
+    );
+}
+
 /** What the client needs from a link: a way to send. Frames are fed in through handleFrame(). */
 export interface ParamSender {
     send<N extends MavlinkMessageName>(name: N, input: MavlinkMessageInput<N>): Promise<boolean>;
@@ -57,6 +75,8 @@ export interface ParamSender {
 export interface ParamClientOptions {
     /** How long a list may go quiet, or a reply take, before asking again. */
     timeoutMs?: number;
+    /** Our own ids: a reply addressed to another ground station is not ours. */
+    self?: ParamTarget;
     /** How many times a request is sent before giving up. */
     attempts?: number;
 }
@@ -169,6 +189,7 @@ export class MavlinkParamClient {
     readonly params = new Map<string, MavlinkParam>();
     private readonly timeoutMs: number;
     private readonly attempts: number;
+    private readonly self: ParamTarget | null;
     private readonly waiters = new Set<Waiter>();
     /** Ends each pending operation as unanswered; run by dispose(). */
     private readonly cancellers = new Set<() => void>();
@@ -183,11 +204,16 @@ export class MavlinkParamClient {
     ) {
         this.timeoutMs = options.timeoutMs ?? 1000;
         this.attempts = options.attempts ?? 3;
+        this.self = options.self ?? null;
     }
 
-    /** Feed every frame from the link. Frames from other systems are ignored. */
+    /** Feed every frame from the link. Frames from other systems, or for another ground station, are ignored. */
     handleFrame(frame: AnyMavlinkFrame): void {
-        if (frame.sysid !== this.target.sysid || frame.compid !== this.target.compid) {
+        if (
+            frame.sysid !== this.target.sysid ||
+            frame.compid !== this.target.compid ||
+            !addressedTo(frame, this.self)
+        ) {
             return;
         }
         if (frame.name === "PARAM_VALUE") {

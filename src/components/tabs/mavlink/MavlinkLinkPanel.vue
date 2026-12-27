@@ -26,7 +26,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <UInput
                     v-model="target"
                     :aria-label="$t('mavlinkTarget')"
-                    :placeholder="$t('mavlinkTargetPlaceholder')"
+                    :placeholder="defaultTarget"
                     :disabled="connected || connecting"
                     size="xs"
                     class="w-40"
@@ -35,15 +35,16 @@ If not, see <http://www.gnu.org/licenses/>.
                     data-testid="mavlink-target"
                 >
                     <template #trailing>
-                        <UButton
-                            size="xs"
-                            variant="link"
-                            icon="i-lucide-plus"
-                            :disabled="connected || connecting"
-                            :title="$t('mavlinkAddPort')"
-                            :aria-label="$t('mavlinkAddPort')"
-                            @click="requestPort"
-                        />
+                        <UTooltip :text="$t('mavlinkAddPort')">
+                            <UButton
+                                size="xs"
+                                variant="link"
+                                icon="i-lucide-plus"
+                                :disabled="connected || connecting"
+                                :aria-label="$t('mavlinkAddPort')"
+                                @click="requestPort"
+                            />
+                        </UTooltip>
                     </template>
                 </UInput>
                 <datalist id="mavlink-ports">
@@ -70,9 +71,11 @@ If not, see <http://www.gnu.org/licenses/>.
             </output>
 
             <div class="flex justify-end ms-auto">
-                <!-- One button that is Connect or Disconnect: two that replace each other would take the
-                     keyboard's focus away with the one that was pressed. The state beside it says
-                     "Connecting…"; the button shows progress and keeps its name. -->
+                <!-- One button that is Connect or Disconnect, not two that replace each other: Disconnect
+                     keeps the keyboard's focus when it becomes Connect. While connecting, the button
+                     shows progress and keeps its name, and the state beside it says "Connecting…"; a
+                     button that shows progress is disabled by the UI library and drops the focus then
+                     (betaflight-app issue 5994). -->
                 <UButton
                     :color="connected ? 'neutral' : 'primary'"
                     :variant="connected ? 'soft' : 'solid'"
@@ -86,7 +89,15 @@ If not, see <http://www.gnu.org/licenses/>.
             </div>
         </div>
 
-        <UiBox v-if="!targetSupported && target.trim() !== ''" highlight>
+        <!-- Why Connect is off. -->
+        <p
+            v-if="!connected && !connecting && target.trim() === ''"
+            class="text-sm text-muted"
+            data-testid="mavlink-target-empty"
+        >
+            {{ $t("mavlinkTargetEmpty") }}
+        </p>
+        <UiBox v-else-if="!targetSupported && target.trim() !== ''" highlight>
             <p class="text-sm">
                 {{ $t("mavlinkTcpUnsupported") }}
             </p>
@@ -103,6 +114,8 @@ If not, see <http://www.gnu.org/licenses/>.
             <template #footer>
                 <div class="flex gap-2 justify-end">
                     <UButton variant="soft" color="neutral" @click="confirmOpen = false">{{ $t("cancel") }}</UButton>
+                    <!-- Not the neutral colour of the Disconnect button that asked, as the tab's other
+                         confirmations are: with an armed vehicle this can start its failsafe. -->
                     <UButton color="error" data-testid="mavlink-disconnect-confirm" @click="confirmDisconnect">
                         {{ $t("mavlinkDisconnect") }}
                     </UButton>
@@ -123,6 +136,7 @@ import { useMavlinkStore } from "@/stores/mavlink";
 
 const {
     target,
+    defaultTarget,
     baudRate,
     ports,
     error,
@@ -144,8 +158,11 @@ const stateKey = computed(() => {
     if (connecting.value) {
         return "mavlinkConnecting";
     }
-    if (mavlink.noVehicleNote) {
-        return mavlink.noVehicleNote;
+    if (mavlink.status !== "connected") {
+        return "mavlinkNotConnected";
+    }
+    if (!mavlink.vehicle) {
+        return "mavlinkNoVehicle";
     }
     return mavlink.vehicleAlive ? "mavlinkLinkVehicleConnected" : "mavlinkVehicleLost";
 });

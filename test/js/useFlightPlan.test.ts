@@ -114,6 +114,37 @@ describe("useFlightPlan", () => {
         expect(plan.planLoads.value).toBe(loads + 1);
     });
 
+    it("closes the editor when the waypoint it edits goes, so that it does not turn into an add", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        const open = () => {
+            plan.replacePlan([]);
+            plan.addWaypoint({ type: "flyover", latitude: 1, longitude: 2 });
+            plan.editWaypoint(plan.waypoints.value[0].uid);
+            expect(plan.showEditorDialog.value).toBe(true);
+        };
+
+        // A mission read over MAVLink, or a load from the FC, replaces the plan while the editor is open.
+        open();
+        plan.replacePlan([]);
+        expect(plan.showEditorDialog.value).toBe(false);
+
+        open();
+        plan.removeWaypoint(plan.waypoints.value[0].uid);
+        expect(plan.showEditorDialog.value).toBe(false);
+
+        open();
+        plan.clearPlan();
+        expect(plan.showEditorDialog.value).toBe(false);
+
+        // Another waypoint going leaves the editor as it is.
+        open();
+        plan.addWaypoint({ type: "flyover", latitude: 3, longitude: 4 });
+        plan.removeWaypoint(plan.waypoints.value[1].uid);
+        expect(plan.showEditorDialog.value).toBe(true);
+        plan.showEditorDialog.value = false;
+    });
+
     it("fills the slots a positional waypoint leaves out with defaults", async () => {
         const { useFlightPlan } = await loadFlightPlan();
         const plan = useFlightPlan();
@@ -556,7 +587,7 @@ describe("useFlightPlan", () => {
                 callback?.([], new Error("Timed out"));
             });
 
-            await expect(plan.clearOnFC()).rejects.toMatchObject(failsWith("flightPlanFCSaveReverted"));
+            await expect(plan.clearOnFC()).rejects.toMatchObject(failsWith("flightPlanFCClearReverted"));
 
             expect(exitAndReconnect).toHaveBeenCalledTimes(1);
             expect(MSP.promise).not.toHaveBeenCalled();

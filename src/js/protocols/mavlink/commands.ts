@@ -19,9 +19,9 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import type { AnyMavlinkFrame, MavlinkFrame } from "./codec";
+import type { AnyMavlinkFrame } from "./codec";
 import { MAV_RESULT } from "./definitions";
-import type { ParamSender, ParamTarget } from "./params";
+import { addressedTo, type ParamSender, type ParamTarget } from "./params";
 
 /** The seven float parameters of COMMAND_LONG; unset ones are sent as 0. */
 export type CommandParams = [number?, number?, number?, number?, number?, number?, number?];
@@ -296,7 +296,11 @@ export class MavlinkCommandClient {
                 }
             };
             const waiter = (frame: AnyMavlinkFrame) => {
-                if (frame.name !== "COMMAND_ACK" || frame.fields.command !== command || !this.addressedToUs(frame)) {
+                if (
+                    frame.name !== "COMMAND_ACK" ||
+                    frame.fields.command !== command ||
+                    !addressedTo(frame, this.self)
+                ) {
                     return;
                 }
                 if (ambiguous()) {
@@ -316,14 +320,5 @@ export class MavlinkCommandClient {
             this.cancellers.add(finish);
             sendOnce();
         });
-    }
-
-    /** An acknowledgement that names a recipient names us; older senders leave it 0. */
-    private addressedToUs(frame: MavlinkFrame<"COMMAND_ACK">): boolean {
-        const { target_system: system, target_component: component } = frame.fields;
-        return (
-            this.self === null ||
-            ((system === 0 || system === this.self.sysid) && (component === 0 || component === this.self.compid))
-        );
     }
 }

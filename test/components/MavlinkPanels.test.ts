@@ -29,6 +29,8 @@ const connection = vi.hoisted(() => ({
     connect: vi.fn(),
     /** Whether the link is open, as the panel is told; a test may close it. */
     open: null as { value: boolean } | null,
+    /** What the target field holds; a test may empty it. */
+    target: null as { value: string } | null,
 }));
 const failsafe = vi.hoisted(() => ({ needsConfirm: false }));
 /** The Flight Plan tab's shared plan, as the mission panel sees it. */
@@ -67,13 +69,16 @@ vi.mock("../../src/composables/useMavlinkConnection", () => ({
     useMavlinkConnection: () => {
         connection.open ??= ref(true);
         const open = connection.open;
+        connection.target ??= ref("tcp://127.0.0.1:5762");
+        const target = connection.target;
         return {
-            target: ref("tcp://127.0.0.1:5762"),
+            target,
+            defaultTarget: "ws://127.0.0.1:5862",
             baudRate: ref(57600),
             ports: ref([]),
             error: ref(null),
             isSerialTarget: computed(() => false),
-            targetSupported: computed(() => true),
+            targetSupported: computed(() => target.value.trim() !== ""),
             connected: computed(() => open.value),
             connecting: computed(() => false),
             refreshPorts: vi.fn(),
@@ -109,6 +114,8 @@ import MavlinkControlPanel from "../../src/components/tabs/mavlink/MavlinkContro
 import MavlinkGuidedPanel from "../../src/components/tabs/mavlink/MavlinkGuidedPanel.vue";
 import MavlinkMissionList from "../../src/components/tabs/mavlink/MavlinkMissionList.vue";
 import MavlinkMissionPanel from "../../src/components/tabs/mavlink/MavlinkMissionPanel.vue";
+import MavlinkStatusPanel from "../../src/components/tabs/mavlink/MavlinkStatusPanel.vue";
+import MavlinkTelemetryPanel from "../../src/components/tabs/mavlink/MavlinkTelemetryPanel.vue";
 import MavlinkPlanLoadedNotice from "../../src/components/tabs/mavlink/MavlinkPlanLoadedNotice.vue";
 import MavlinkVehicleMission from "../../src/components/tabs/mavlink/MavlinkVehicleMission.vue";
 import { useMavlinkMissionAutoRead } from "../../src/composables/useMavlinkMissionAutoRead";
@@ -178,6 +185,9 @@ describe("MavlinkLinkPanel", () => {
         if (connection.open) {
             connection.open.value = true;
         }
+        if (connection.target) {
+            connection.target.value = "tcp://127.0.0.1:5762";
+        }
     });
 
     it("disconnects at once when nothing is at stake", async () => {
@@ -206,26 +216,46 @@ describe("MavlinkLinkPanel", () => {
         expect(wrapper.find('[data-testid="mavlink-connect"]').element).toBe(disconnect);
     });
 
-    it("has every box say the same of a link that is open and waits for a heartbeat", async () => {
+    it("has every box say the same, and what to do, of a closed link and of one that waits for a heartbeat", async () => {
         const transport = new FakeTransport();
         const mavlink = useMavlinkStore();
         mavlink.setLinkOptions({
             heartbeatIntervalMs: 0,
             createTransport: () => transport as unknown as SerialProtocol,
         });
-        const boxes = [
-            shallowMount(MavlinkLinkPanel, mountOptions).find('[data-testid="mavlink-link-state"]'),
-            shallowMount(MavlinkControlPanel, mountOptions).find('[data-testid="mavlink-control-no-vehicle"]'),
-            shallowMount(MavlinkMissionList, mountOptions).find('[data-testid="mavlink-mission-no-vehicle"]'),
-        ];
-        const texts = () => boxes.map((box) => box.text());
-        expect(texts()).toEqual(Array(3).fill("mavlinkNotConnected"));
+        const mounted = [
+            [MavlinkControlPanel, "mavlink-control-no-vehicle"],
+            [MavlinkMissionList, "mavlink-mission-no-vehicle"],
+            [MavlinkTelemetryPanel, "mavlink-telemetry-no-vehicle"],
+            [MavlinkGuidedPanel, "mavlink-guided-blocked"],
+        ].map(([panel, testId]) => {
+            const wrapper = shallowMount(panel as typeof MavlinkControlPanel, mountOptions);
+            return { wrapper, text: () => wrapper.find(`[data-testid="${testId as string}"]`).text() };
+        });
+        const status = shallowMount(MavlinkStatusPanel, mountOptions);
+        mounted.push({ wrapper: status as (typeof mounted)[number]["wrapper"], text: () => status.text() });
+        // A box left mounted goes on working after the test, on the state the tests share.
+        onTestFinished(() => mounted.forEach(({ wrapper }) => wrapper.unmount()));
+        const texts = () => mounted.map(({ text }) => text());
+        expect(texts()).toEqual(Array(5).fill("mavlinkNoLinkNote"));
 
-        // Open, and no vehicle has been heard yet: not "not connected".
+        // Open, and no vehicle has been heard yet: not "no link".
         await mavlink.connect("tcp://127.0.0.1:5762");
         await flushPromises();
-        expect(texts()).toEqual(Array(3).fill("mavlinkNoVehicle"));
+        expect(texts()).toEqual(Array(5).fill("mavlinkNoVehicleNote"));
         await mavlink.disconnect();
+    });
+
+    it("offers the platform's default target as the example, and says why Connect is off with no target", async () => {
+        connection.open!.value = false;
+        const wrapper = shallowMount(MavlinkLinkPanel, mountOptions);
+        expect(wrapper.find('[data-testid="mavlink-target"]').attributes("placeholder")).toBe("ws://127.0.0.1:5862");
+        expect(wrapper.find('[data-testid="mavlink-target-empty"]').exists()).toBe(false);
+
+        connection.target!.value = " ";
+        await flushPromises();
+        expect(wrapper.find('[data-testid="mavlink-target-empty"]').text()).toBe("mavlinkTargetEmpty");
+        expect(wrapper.find('[data-testid="mavlink-connect"]').attributes("disabled")).toBe("true");
     });
 
     it("says in words whether a vehicle answers on the link", async () => {
@@ -337,6 +367,61 @@ describe("MavlinkParamsPanel", () => {
         expect(field().attributes("disabled")).toBe("true");
     });
 
+    it("lets only the newest write of a setting say how its row ended", async () => {
+        const store = withParams();
+        const answers: ((result: { ok: true } | { ok: false; reason: "timeout" }) => void)[] = [];
+        store.set = vi.fn(() => new Promise((resolve) => answers.push(resolve))) as typeof store.set;
+        const wrapper = shallowMount(MavlinkParamsPanel, mountOptions);
+        const field = wrapper.findComponent('[data-testid="mavlink-param-SR_POS"]') as VueWrapper;
+
+        field.vm.$emit("update:model-value", 2);
+        field.vm.$emit("update:model-value", 3);
+        await flushPromises();
+        // The first write ends unanswered after the second has started, and the second is accepted.
+        answers[0]({ ok: false, reason: "timeout" });
+        await flushPromises();
+        expect(wrapper.text()).not.toContain("mavlinkParamTimeout");
+        answers[1]({ ok: true });
+        await flushPromises();
+        expect(wrapper.text()).not.toContain("mavlinkParamTimeout");
+    });
+
+    it("shows the value asked for until its write is answered, so that the next step starts from it", async () => {
+        const store = withParams();
+        let answer: (result: { ok: true }) => void = () => {};
+        store.set = vi.fn(() => new Promise<{ ok: true }>((resolve) => (answer = resolve)));
+        const wrapper = shallowMount(MavlinkParamsPanel, mountOptions);
+        const field = () => wrapper.findComponent('[data-testid="mavlink-param-SR_POS"]') as VueWrapper;
+
+        field().vm.$emit("update:model-value", 2);
+        await flushPromises();
+        expect((field().props() as { modelValue: number }).modelValue).toBe(2);
+        // The vehicle kept another value: the field shows what is stored.
+        store.params[0].value = 5;
+        answer({ ok: true });
+        await flushPromises();
+        expect((field().props() as { modelValue: number }).modelValue).toBe(5);
+    });
+
+    it("drops a row's error and the save outcome with the list they were about", async () => {
+        const store = withParams();
+        store.unsaved = true;
+        store.set = vi.fn().mockResolvedValue({ ok: false, reason: "timeout" });
+        store.save = vi.fn().mockResolvedValue({ ok: true });
+        const wrapper = shallowMount(MavlinkParamsPanel, mountOptions);
+        (wrapper.findComponent('[data-testid="mavlink-param-SR_POS"]') as VueWrapper).vm.$emit("update:model-value", 9);
+        await flushPromises();
+        await click(wrapper, "mavlink-params-save");
+        expect(wrapper.text()).toContain("mavlinkParamTimeout");
+        expect(wrapper.find('[data-testid="mavlink-params-save-outcome"]').exists()).toBe(true);
+
+        // A read, or the end of the session, replaces the list.
+        store.params = store.params.map((param) => ({ ...param }));
+        await flushPromises();
+        expect(wrapper.text()).not.toContain("mavlinkParamTimeout");
+        expect(wrapper.find('[data-testid="mavlink-params-save-outcome"]').exists()).toBe(false);
+    });
+
     it("saves only when there are unsaved changes", async () => {
         const store = withParams();
         const save = vi.fn().mockResolvedValue({ ok: true });
@@ -346,6 +431,10 @@ describe("MavlinkParamsPanel", () => {
 
         store.unsaved = true;
         await flushPromises();
+        // Told to a screen reader too: it appears inside the live region that holds the save's outcome.
+        const unsaved = wrapper.find('[data-testid="mavlink-params-unsaved"]');
+        expect(unsaved.text()).toBe("mavlinkParamsUnsaved");
+        expect(unsaved.element.closest("output")).not.toBeNull();
         await click(wrapper, "mavlink-params-save");
         expect(save).toHaveBeenCalledOnce();
     });
@@ -356,6 +445,8 @@ describe("MavlinkParamsPanel", () => {
         const wrapper = shallowMount(MavlinkParamsPanel, mountOptions);
         const outcome = () => wrapper.find('[data-testid="mavlink-params-save-outcome"]');
         expect(outcome().exists()).toBe(false);
+        // The colour is on the live region that holds the outcome.
+        const colour = () => [...outcome().element.closest("output")!.classList];
 
         for (const [result, text] of [
             [{ ok: false, reason: "rejected" }, "mavlinkParamsSaveFailed"],
@@ -365,13 +456,13 @@ describe("MavlinkParamsPanel", () => {
             store.save = vi.fn().mockResolvedValue(result);
             await click(wrapper, "mavlink-params-save");
             expect(outcome().text()).toBe(text);
-            expect(outcome().classes()).toContain("text-error");
+            expect(colour()).toContain("text-error");
         }
 
         store.save = vi.fn().mockResolvedValue({ ok: true });
         await click(wrapper, "mavlink-params-save");
         expect(outcome().text()).toBe("mavlinkParamsSaved");
-        expect(outcome().classes()).not.toContain("text-error");
+        expect(colour()).not.toContain("text-error");
     });
 });
 
@@ -558,6 +649,23 @@ describe("MavlinkControlPanel", () => {
         heartbeat(true);
         await flushPromises();
         expect(note().exists()).toBe(false);
+    });
+
+    it("stops waiting for flight modes that the vehicle never sends, and says so", async () => {
+        vi.useFakeTimers();
+        onTestFinished(() => void vi.useRealTimers());
+        // Nothing answers the requests for AVAILABLE_MODES.
+        heartbeat(false);
+        const wrapper = shallowMount(MavlinkControlPanel, mountOptions);
+        await flushPromises();
+        const select = () => wrapper.find('[data-testid="mavlink-mode"]');
+        expect(select().attributes("loading")).toBe("true");
+        expect(wrapper.find('[data-testid="mavlink-modes-unavailable"]').exists()).toBe(false);
+
+        await vi.advanceTimersByTimeAsync(3000);
+        expect(control.modesUnavailable).toBe(true);
+        expect(select().attributes("loading")).toBe("false");
+        expect(wrapper.find('[data-testid="mavlink-modes-unavailable"]').text()).toBe("mavlinkModesUnavailable");
     });
 
     it("turns Arm into Disarm in place, so that the keyboard's focus is not removed with it", async () => {
@@ -1486,6 +1594,7 @@ describe("MavlinkMissionPanel", () => {
                 { waypoint: 2, kind: "speed" },
             ],
             verified: true,
+            missionId: 0,
         };
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         await flushPromises();
@@ -1503,6 +1612,7 @@ describe("MavlinkMissionPanel", () => {
             losses: [{ waypoint: 0, kind: "yaw_rate" }],
             differences: [],
             verified: false,
+            missionId: 0,
         };
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         await flushPromises();
@@ -1624,14 +1734,14 @@ describe("MavlinkMissionPanel", () => {
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         const report = () => wrapper.find('[data-testid="mavlink-mission-clear-report"]');
         expect(report().exists()).toBe(false);
-        mission.lastClear = { result: MAV_MISSION_RESULT.MAV_MISSION_DENIED };
+        mission.lastClear = { result: MAV_MISSION_RESULT.MAV_MISSION_DENIED, missionId: 0 };
         await flushPromises();
         expect(report().text()).toBe("mavlinkMissionDenied");
         expect(report().classes()).toContain("text-error");
-        mission.lastClear = { result: null };
+        mission.lastClear = { result: null, missionId: 0 };
         await flushPromises();
         expect(report().text()).toBe("mavlinkResultNoAnswer");
-        mission.lastClear = { result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED };
+        mission.lastClear = { result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, missionId: 0 };
         await flushPromises();
         expect(report().text()).toBe("mavlinkMissionCleared");
         expect(report().classes()).not.toContain("text-error");
@@ -1771,12 +1881,12 @@ describe("MavlinkVehicleMission", () => {
         global: { ...mountOptions.global, stubs: { MavlinkMissionList: true, MavlinkMissionNotice: false } },
     };
     const waypoint = { command: MAV_CMD.NAV_WAYPOINT, frame: 5, param1: 0, param2: 0, param3: 0, param4: 0, z: 100 };
-    const current = (seq: number, missionId: number) =>
+    const current = (seq: number, missionId: number, state: number = MISSION_STATE.ACTIVE) =>
         transport.receive(
             vehicleFrame("MISSION_CURRENT", {
                 seq,
                 total: 2,
-                mission_state: MISSION_STATE.ACTIVE,
+                mission_state: state,
                 mission_mode: 0,
                 mission_id: missionId,
             }),
@@ -1835,6 +1945,12 @@ describe("MavlinkVehicleMission", () => {
         current(1, 5);
         await flushPromises();
         expect(item().text()).toBe("mavlinkMissionCurrentItem");
+        // Announced as it changes while the mission is flown; after a read or an upload the vehicle
+        // reports the item anew, which is no news of the flight.
+        expect(item().element.tagName).toBe("OUTPUT");
+        current(1, 5, MISSION_STATE.NOT_STARTED);
+        await flushPromises();
+        expect(item().element.tagName).toBe("P");
         // The list stays under the line that names its current item.
         expect(wrapper.findAll('[data-testid="mavlink-mission-items"] tbody tr')).toHaveLength(2);
         current(4, 5);

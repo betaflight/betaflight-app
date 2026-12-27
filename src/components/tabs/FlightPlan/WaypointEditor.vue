@@ -235,6 +235,11 @@ const canStay = (type: string) => type === "flyover" || type === "flyby" || type
 let loadedWaypoint: Waypoint | null = null;
 let convertedAltitude: { shown: number; stored: number } | null = null;
 let convertedSpeed: { shown: number; stored: number } | null = null;
+/**
+ * What the number in the form's speed slot is. A type without the slot (Return to Launch) leaves it as
+ * it was, so that a speed typed before passing through such a type is still there afterwards.
+ */
+let speedHolds: "speed" | "yawRate" = "speed";
 watch(
     () => form.altitude,
     () => {
@@ -269,13 +274,13 @@ watch(
         // one is not carried into the other. It starts from the stored value when the type goes back to
         // the kind that was loaded, else from the default: the default speed, or no cap (0).
         const slot = speedSlot(type);
-        if (slot && slot !== speedSlot(previous)) {
+        if (slot && slot !== speedHolds) {
             const fresh = slot === "speed" ? roundSpeed(DEFAULT_SPEED_KTS) : 0;
             form.speed =
                 loadedWaypoint && speedSlot(loadedWaypoint.type) === slot
                     ? speedSlotValue(type, loadedWaypoint.speed)
                     : fresh;
-            convertedSpeed = null;
+            speedHolds = slot;
         }
         clearValidationError();
     },
@@ -317,9 +322,9 @@ const patternItems = computed(() => [
 // Field visibility per waypoint type. Modifier types and RTL ignore lat/lon, and each
 // modifier uses just one storage slot (alt, duration or speed-as-deg/s).
 const showPosition = computed(() => hasWaypointPosition(form.type));
-const showAltitude = computed(() => showPosition.value || form.type === "alt_change");
-const showSpeed = computed(() => showPosition.value);
-const showYawRate = computed(() => form.type === "yaw_rate");
+const showAltitude = computed(() => usesAltitude(form.type));
+const showSpeed = computed(() => speedSlot(form.type) === "speed");
+const showYawRate = computed(() => speedSlot(form.type) === "yawRate");
 const showDuration = computed(() => lastsItsDuration(form.type) || canStay(form.type));
 const durationKey = computed(() => {
     if (form.type === "delay") {
@@ -336,7 +341,7 @@ const DURATION_ARIA_KEYS: Record<string, string> = {
 };
 const durationAriaLabel = computed(() => t(DURATION_ARIA_KEYS[durationKey.value]));
 
-// Fills the form from the waypoint being edited: when it is chosen, and each time the dialog opens for it.
+// Fills the form from the waypoint being edited, each time the dialog opens for it.
 const fillForm = (waypoint: Waypoint | null | undefined) => {
     if (waypoint) {
         // A waypoint without a position, altitude or speed stores zeros in their place. Those are not
@@ -354,6 +359,7 @@ const fillForm = (waypoint: Waypoint | null | undefined) => {
         form.speed = speedSlot(waypoint.type)
             ? speedSlotValue(waypoint.type, waypoint.speed)
             : roundSpeed(DEFAULT_SPEED_KTS);
+        speedHolds = speedSlot(waypoint.type) ?? "speed";
         form.duration = roundMinutes(waypoint.duration);
         form.pattern = waypoint.pattern;
     }
@@ -386,7 +392,7 @@ watch(
         }
         form.altitude = roundAltitude(altitude);
         convertedAltitude = { shown: form.altitude, stored: altitude };
-        if (form.type !== "yaw_rate") {
+        if (speedHolds === "speed") {
             let speed = speedFromUnit(form.speed, previous);
             if (convertedSpeed && form.speed === convertedSpeed.shown) {
                 speed = convertedSpeed.stored;
@@ -519,6 +525,7 @@ const resetForm = () => {
     convertedSpeed = null;
     form.altitude = roundAltitude(DEFAULT_ALTITUDE_FT);
     form.speed = roundSpeed(DEFAULT_SPEED_KTS);
+    speedHolds = "speed";
     form.type = "flyover";
     form.duration = 0;
     form.pattern = defaultPatternFor("hold");

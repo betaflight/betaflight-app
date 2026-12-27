@@ -33,7 +33,7 @@ import {
 import { MavlinkLink, type MavlinkLinkOptions } from "../js/protocols/mavlink/link";
 
 /** A vehicle counts as lost after this long without a heartbeat (the firmware sends 1 Hz). */
-export const HEARTBEAT_TIMEOUT_MS = 3000;
+const HEARTBEAT_TIMEOUT_MS = 3000;
 const AUTOPILOT_VERSION_RETRY_MS = 1000;
 const AUTOPILOT_VERSION_ATTEMPTS = 3;
 
@@ -95,13 +95,14 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     );
     /**
      * Why there is no vehicle to show or command, as the key of its text, or null when there is one. An
-     * open link that has not heard a heartbeat yet is not "not connected": every panel says which it is.
+     * open link that has not heard a heartbeat yet is not "not connected": the boxes say which it is,
+     * and what to do about it. The Link box has its own, shorter words for the same two states.
      */
     const noVehicleNote = computed(() => {
         if (status.value !== "connected") {
-            return "mavlinkNotConnected";
+            return "mavlinkNoLinkNote";
         }
-        return vehicle.value === null ? "mavlinkNoVehicle" : null;
+        return vehicle.value === null ? "mavlinkNoVehicleNote" : null;
     });
     const isBetaflight = computed(() => vehicle.value?.autopilot === MAV_AUTOPILOT.BETAFLIGHT);
     /** The vehicle's heartbeat says it is armed. */

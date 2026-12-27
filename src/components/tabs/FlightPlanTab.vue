@@ -1,6 +1,6 @@
 <template>
     <BaseTab tab-name="flight_plan">
-        <div class="content_wrapper flight-plan-content">
+        <div :class="['content_wrapper flight-plan-content', { 'has-toolbar-text': toolbarText }]">
             <!-- Title and Documentation -->
             <div class="cf_column">
                 <div class="tab_title" role="heading" aria-level="1" v-html="$t('tabFlightPlan')"></div>
@@ -19,7 +19,7 @@
                 v-show="view === 'plan'"
                 role="tabpanel"
                 :aria-label="$t('flightPlanViewPlan')"
-                class="flex flex-col gap-6"
+                class="flex flex-col gap-4"
                 data-testid="flight-plan-view-plan"
             >
                 <!-- Why Load from FC and Save to FC are off. -->
@@ -54,10 +54,18 @@
                     >
                         {{ fcOutcome.text }}
                     </output>
+                    <!-- Why the three buttons are off while the plan goes to the flight controller over MAVLink. -->
+                    <p
+                        v-if="mavlinkWriting && canUseFC"
+                        class="w-full max-w-md ms-auto text-sm text-end text-muted"
+                        data-testid="flight-plan-mavlink-busy"
+                    >
+                        {{ $t("flightPlanMavlinkBusy") }}
+                    </p>
                     <UButton
                         variant="soft"
                         color="error"
-                        :disabled="isSaving || (waypoints.length === 0 && !canUseFC)"
+                        :disabled="fcBusy || (waypoints.length === 0 && !canUseFC)"
                         :loading="isClearing"
                         data-testid="flight-plan-clear"
                         @click="showClearDialog = true"
@@ -66,7 +74,7 @@
                     </UButton>
                     <UButton
                         variant="soft"
-                        :disabled="!canUseFC || isSaving"
+                        :disabled="!canUseFC || fcBusy"
                         :loading="isLoading"
                         data-testid="flight-plan-load"
                         @click="handleLoad"
@@ -74,7 +82,7 @@
                         {{ $t("flightPlanLoadFromFC") }}
                     </UButton>
                     <UButton
-                        :disabled="!canUseFC || isSaving"
+                        :disabled="!canUseFC || fcBusy"
                         :loading="isWriting"
                         data-testid="flight-plan-save"
                         @click="handleSave"
@@ -122,7 +130,7 @@
                     <UButton variant="soft" color="neutral" @click="showClearDialog = false">
                         {{ $t("cancel") }}
                     </UButton>
-                    <UButton color="error" @click="confirmClear">
+                    <UButton color="error" :disabled="fcBusy" @click="confirmClear">
                         {{ $t("flightPlanClearPlan") }}
                     </UButton>
                 </div>
@@ -150,7 +158,12 @@
                     >
                         {{ $t(loadAsked ? "mavlinkPlanKeep" : "flightPlanKeepLocal") }}
                     </UButton>
-                    <UButton color="primary" data-testid="flight-plan-load-confirm" @click="confirmLoadFromFC">
+                    <UButton
+                        color="primary"
+                        :disabled="fcBusy"
+                        data-testid="flight-plan-load-confirm"
+                        @click="confirmLoadFromFC"
+                    >
                         {{ $t(loadAsked ? "mavlinkPlanReplace" : "flightPlanLoadFromFC") }}
                     </UButton>
                 </div>
@@ -213,6 +226,14 @@ const viewItems = computed(() => [
 const { settled: settingsSettled } = useMavlinkSettingsRead();
 useMavlinkMissionAutoRead({ settingsSettled, mspBusy: isSaving });
 const mavlinkMission = useMavlinkMissionStore();
+/**
+ * An upload or a clear over MAVLink writes the same stored plan as Save, Clear and Load here: the
+ * firmware stores the uploaded mission as a whole when its last item arrives, and `waypoint insert`
+ * commands sent around that moment would go into it. The Mission box holds back the other way round.
+ */
+const mavlinkWriting = computed(() => mavlinkMission.uploading || mavlinkMission.clearing);
+/** No exchange over MSP can start: one runs, or MAVLink is writing the plan. */
+const fcBusy = computed(() => isSaving.value || (canUseFC.value && mavlinkWriting.value));
 
 /**
  * Runs a save or clear over MSP. Afterwards the mission read over MAVLink may no longer be the stored plan,
@@ -256,6 +277,8 @@ const showLoadPromptDialog = computed({
 const isConnected = computed(() => connectionStore.connectionValid);
 const fcHasFlightPlan = computed(() => hasBuildOption("USE_FLIGHT_PLAN"));
 const canUseFC = computed(() => isConnected.value && fcHasFlightPlan.value);
+/** The toolbar shows a line of text above its buttons. */
+const toolbarText = computed(() => fcOutcome.value !== null || (mavlinkWriting.value && canUseFC.value));
 
 // A vehicle's first mission goes into an empty editor once. It is considered when a read completes, and
 // not before the local plan has loaded: until then the editor only looks empty.
@@ -293,14 +316,14 @@ onMounted(async () => {
 });
 
 const handleSave = async () => {
-    if (!canUseFC.value) {
+    if (!canUseFC.value || fcBusy.value) {
         return;
     }
     await writeToFC(saveToFC);
 };
 
 const handleLoad = async () => {
-    if (!canUseFC.value) {
+    if (!canUseFC.value || fcBusy.value) {
         return;
     }
     // A load replaces the plan in the editor: with waypoints there, it asks first.
@@ -314,6 +337,9 @@ const handleLoad = async () => {
 };
 
 const confirmClear = async () => {
+    if (fcBusy.value) {
+        return;
+    }
     showClearDialog.value = false;
     if (canUseFC.value) {
         const confirmedUids = new Set(waypoints.value.map((wp) => wp.uid));
@@ -329,6 +355,9 @@ const confirmClear = async () => {
 };
 
 const confirmLoadFromFC = async () => {
+    if (fcBusy.value) {
+        return;
+    }
     showLoadPromptDialog.value = false;
     await load();
 };
@@ -339,11 +368,18 @@ const declineLoadFromFC = () => {
 </script>
 
 <style lang="less">
-/* The fixed toolbar's three buttons wrap to a second row on a narrow screen; the page keeps room for
-   both rows, so that its last box is not under them. */
+/* The fixed toolbar's line of text takes a row of its own above the buttons, at every width, and on a
+   narrow screen the three buttons wrap to a second row. The page keeps room for the rows there are,
+   so that its last box is not under them. */
+.flight-plan-content.content_wrapper.has-toolbar-text {
+    padding-bottom: 6.5rem;
+}
 @media all and (max-width: 575px) {
     .flight-plan-content.content_wrapper {
         padding-bottom: 6.5rem;
+    }
+    .flight-plan-content.content_wrapper.has-toolbar-text {
+        padding-bottom: 9rem;
     }
 }
 </style>

@@ -337,11 +337,8 @@ const flightStateNote = computed(() => {
 });
 /** Why nothing at all can be sent, or null. */
 const blockedNote = computed(() => {
-    if (mavlink.status !== "connected") {
-        return "mavlinkNotConnected";
-    }
-    if (!mavlink.vehicle) {
-        return "mavlinkGuidedNoVehicle";
+    if (mavlink.noVehicleNote) {
+        return mavlink.noVehicleNote;
     }
     return mavlink.vehicleAlive ? null : "mavlinkVehicleSilentNote";
 });

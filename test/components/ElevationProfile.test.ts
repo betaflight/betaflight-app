@@ -29,7 +29,8 @@ import { useFlightPlan } from "@/composables/useFlightPlan";
 // A text with a number in it shows the number, so that a test can tell which waypoint is named.
 vi.mock("i18next-vue", () => ({
     useTranslation: () => ({
-        t: (key: string, params?: { number?: number }) => (params?.number ? `${key}:${params.number}` : key),
+        t: (key: string, params?: { number?: number; altitude?: string }) =>
+            params?.number ? [key, params.number, params.altitude].filter(Boolean).join(":") : key,
     }),
 }));
 vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
@@ -267,14 +268,43 @@ describe("ElevationProfile", () => {
         wrapper.unmount();
     });
 
-    it("names the box the chart scrolls in, which the keyboard stops at", async () => {
+    it("makes the chart's box a named keyboard stop only while it scrolls sideways", async () => {
+        const observers: (() => void)[] = [];
+        vi.stubGlobal(
+            "ResizeObserver",
+            class {
+                constructor(callback: () => void) {
+                    observers.push(callback);
+                }
+                observe() {}
+                unobserve() {}
+                disconnect() {}
+            },
+        );
         const wrapper = await mountProfile([100, 200]);
         const scroller = wrapper.find('[data-testid="elevation-chart-scroll"]');
+        // The chart fits: nothing to scroll, so nothing to stop at.
+        expect(scroller.attributes("tabindex")).toBeUndefined();
+        expect(scroller.attributes("role")).toBeUndefined();
+
+        Object.defineProperty(scroller.element, "scrollWidth", { value: 800, configurable: true });
+        Object.defineProperty(scroller.element, "clientWidth", { value: 300, configurable: true });
+        observers.forEach((notify) => notify());
+        await flushPromises();
         expect(scroller.attributes()).toMatchObject({
             role: "group",
             tabindex: "0",
             "aria-label": "flightPlanElevationChartScroll",
         });
+        wrapper.unmount();
+        vi.unstubAllGlobals();
+    });
+
+    it("counts the last of several delays before a leg, as the firmware does", async () => {
+        const delay = (duration: number) => ({ type: "delay", duration, latitude: 0, longitude: 0, speed: 0 });
+        // An 11 min leg after delays of 30 and 20 min takes 20 min: the later delay replaces the earlier.
+        const wrapper = await mountProfile([100, 0, 0, 100], [{ speed: 10 }, delay(30), delay(20), { speed: 10 }]);
+        expect(flightTime(wrapper)).toBe("20 min");
         wrapper.unmount();
     });
 
@@ -285,9 +315,9 @@ describe("ElevationProfile", () => {
         plan.selectWaypoint(plan.sortedWaypoints.value[1]!.uid);
         await flushPromises();
         const text = wrapper.find('[data-testid="elevation-selected-text"]').text();
-        expect(text).toContain("flightPlanWaypointShort:2");
-        expect(text).toContain("flightPlanAlt: 250 ft");
-        expect(text).toContain("flightPlanDist: ");
+        // Whole words for a screen reader, not the chart's "WP2, Alt:".
+        expect(text).toContain("flightPlanElevationSelected");
+        expect(text).toContain("250 ft");
         wrapper.unmount();
     });
 

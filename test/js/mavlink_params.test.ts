@@ -354,4 +354,39 @@ describe("MavlinkParamClient", () => {
         client.handleFrame(frame);
         expect(client.params.size).toBe(0);
     });
+
+    it("does not take a reply addressed to another ground station for its own", async () => {
+        const silent = { send: vi.fn(async () => true) };
+        const ours = new MavlinkParamClient(
+            silent,
+            { sysid: 1, compid: 1 },
+            { self: { sysid: 255, compid: 190 }, attempts: 1 },
+        );
+        const ack = (system: number) =>
+            new MavlinkParser()
+                .push(
+                    encodeFrame(
+                        "COMMAND_ACK",
+                        {
+                            command: MAV_CMD.PREFLIGHT_STORAGE,
+                            result: MAV_RESULT.ACCEPTED,
+                            progress: 0,
+                            result_param2: 0,
+                            target_system: system,
+                            target_component: 190,
+                        },
+                        { sysid: 1, compid: 1, seq: 0 },
+                    ),
+                )
+                .forEach((frame) => ours.handleFrame(frame));
+
+        const theirs = ours.save();
+        ack(200);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect(await theirs).toEqual({ ok: false, result: null });
+
+        const own = ours.save();
+        ack(255);
+        expect(await own).toEqual({ ok: true });
+    });
 });

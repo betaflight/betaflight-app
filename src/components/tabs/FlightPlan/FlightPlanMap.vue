@@ -16,7 +16,7 @@
                 </div>
             </div>
         </div>
-        <div :id="instructionsId" class="map-instructions">
+        <div :id="instructionsId" class="mt-2 text-sm text-muted">
             <p>{{ $t("flightPlanMapInstructions") }}</p>
             <p>{{ $t("flightPlanMapKeyboard") }}</p>
         </div>
@@ -25,8 +25,6 @@
 
 <script setup lang="ts">
 import { ref, useId, watch, type Ref } from "vue";
-
-const instructionsId = useId();
 import type { Coordinate } from "ol/coordinate";
 import MapBrowserEvent from "ol/MapBrowserEvent";
 import type { Layer } from "ol/layer";
@@ -41,6 +39,8 @@ import { DragPan } from "ol/interaction";
 import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useLocatedMap } from "@/composables/useLocatedMap";
 import { getCssVar } from "@/js/utils/cssVar";
+
+const instructionsId = useId();
 
 const {
     waypoints,
@@ -486,20 +486,6 @@ watch(
         font-size: 1rem;
         color: var(--text);
         font-weight: 500;
-    }
-
-    .map-instructions {
-        margin-top: 0.5rem;
-        padding: 0.5rem;
-        background: var(--surface-100);
-        border-radius: 4px;
-        font-size: 0.75rem;
-        color: var(--surface-900);
-        text-align: center;
-    }
-
-    .map-instructions p {
-        margin: 0;
     }
 
     @media (max-width: 1055px) {

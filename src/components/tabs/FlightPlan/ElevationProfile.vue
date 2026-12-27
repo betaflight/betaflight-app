@@ -33,19 +33,24 @@
                     }}
                 </span>
             </div>
-            <p v-if="isFetchingElevation" class="text-sm text-muted" data-testid="elevation-ground-loading">
-                {{ $t("flightPlanGroundLoading") }}
-            </p>
-            <p v-else-if="groundLookupFailed" class="text-sm text-muted" data-testid="elevation-ground-unavailable">
-                {{ $t("flightPlanGroundUnavailable") }}
-            </p>
+            <!-- Always there, so that a screen reader is told when the lookup starts, ends or fails. -->
+            <output class="block text-sm text-muted" data-testid="elevation-ground-state">
+                <span v-if="isFetchingElevation" data-testid="elevation-ground-loading">
+                    {{ $t("flightPlanGroundLoading") }}
+                </span>
+                <span v-else-if="groundLookupFailed" data-testid="elevation-ground-unavailable">
+                    {{ $t("flightPlanGroundUnavailable") }}
+                </span>
+            </output>
 
-            <!-- It scrolls sideways on a narrow screen, with the arrow keys too: a keyboard stop with a name. -->
+            <!-- On a narrow screen it scrolls sideways, with the arrow keys too: then it is a keyboard
+                 stop with a name. Where the chart fits there is nothing to stop for. -->
             <div
+                ref="chartScroller"
                 class="profile-chart-container"
-                role="group"
-                tabindex="0"
-                :aria-label="$t('flightPlanElevationChartScroll')"
+                :role="chartScrolls ? 'group' : undefined"
+                :tabindex="chartScrolls ? 0 : undefined"
+                :aria-label="chartScrolls ? $t('flightPlanElevationChartScroll') : undefined"
                 data-testid="elevation-chart-scroll"
             >
                 <svg
@@ -203,19 +208,19 @@
             <p v-if="selectedText" class="sr-only" data-testid="elevation-selected-text">{{ selectedText }}</p>
         </template>
 
-        <div v-else class="no-waypoints">
-            <p>{{ $t("flightPlanNoWaypointsForProfile") }}</p>
-        </div>
+        <p v-else class="text-sm text-muted">{{ $t("flightPlanNoWaypointsForProfile") }}</p>
     </UiBox>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, watch } from "vue";
 import { useTranslation } from "i18next-vue";
+import { useResizeObserver } from "@vueuse/core";
 import UiBox from "@/components/elements/UiBox.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
 import { METERS_TO_FEET } from "@/js/utils/common";
+import { HOURS_UNIT, MINUTES_UNIT } from "@/js/flight_plan_limits";
 
 interface LatLon {
     lat: number;
@@ -303,6 +308,13 @@ const elevationFetchSeq = ref(0); // Monotonic sequence to prevent race conditio
 // Segment-level caching for terrain data
 // Key: "uid1-uid2", Value: { samples: [...], fromPos: {lat, lon}, toPos: {lat, lon} }
 const segmentCache = ref(new Map<string, CachedSegment>());
+/** Whether the chart is wider than its box, which then scrolls sideways. */
+const chartScroller = ref<HTMLElement | null>(null);
+const chartScrolls = ref(false);
+useResizeObserver(chartScroller, () => {
+    const box = chartScroller.value;
+    chartScrolls.value = box !== null && box.scrollWidth > box.clientWidth;
+});
 
 // Terrain sampling configuration
 const MIN_SAMPLE_INTERVAL_METERS = 50; // Minimum distance between samples (50m resolution)
@@ -438,7 +450,8 @@ const totalFlightTime = computed(() => {
     for (const wp of sortedWaypoints.value) {
         const wait = wp.duration > 0 ? wp.duration : 0;
         if (wp.type === "delay") {
-            delay += wait;
+            // Of several delays before one leg the firmware keeps the last (drainModifiers).
+            delay = wait;
             continue;
         }
         if (!hasWaypointPosition(wp.type)) {
@@ -458,9 +471,11 @@ const totalFlightTime = computed(() => {
     }
     const rounded = Math.round(minutes);
     if (rounded < 1) {
-        return minutes > 0 ? "< 1 min" : "0 min";
+        return minutes > 0 ? `< 1 ${MINUTES_UNIT}` : `0 ${MINUTES_UNIT}`;
     }
-    return rounded < 60 ? `${rounded} min` : `${Math.floor(rounded / 60)} h ${rounded % 60} min`;
+    return rounded < 60
+        ? `${rounded} ${MINUTES_UNIT}`
+        : `${Math.floor(rounded / 60)} ${HOURS_UNIT} ${rounded % 60} ${MINUTES_UNIT}`;
 });
 
 // Combined maximum for y-axis scaling (considers both flight path and terrain)
@@ -635,7 +650,7 @@ const detailBox = computed(() => {
         lines: detailLines(point),
     };
 });
-/** A waypoint's figures: its name, altitude and distance along the route. */
+/** A waypoint's figures, as short as the chart needs them: its name, altitude and distance along the route. */
 const detailLines = (point: ScaledProfilePoint) => [
     waypointLabel(point),
     `${t("flightPlanAlt")}: ${formatAltitude(point.altitude)}`,
@@ -643,7 +658,14 @@ const detailLines = (point: ScaledProfilePoint) => [
 ];
 const selectedText = computed(() => {
     const selected = scaledProfilePoints.value.find((point) => point.uid === selectedWaypointUid.value);
-    return selected ? detailLines(selected).join(", ") : "";
+    // Read out, not looked at: whole words in place of the chart's abbreviations.
+    return selected
+        ? t("flightPlanElevationSelected", {
+              number: selected.order + 1,
+              altitude: formatAltitude(selected.altitude),
+              distance: formatDistance(selected.distance),
+          })
+        : "";
 });
 
 const handleMarkerHover = (point: ScaledProfilePoint) => {
@@ -676,6 +698,7 @@ const hasSegmentMoved = (segmentKey: string, fromPos: LatLon, toPos: LatLon) => 
 const partitionSegments = () => {
     const segmentsToFetch: SegmentToFetch[] = [];
     const cachedSamples: TerrainSample[] = [];
+    const planKeys = new Set<string>();
     let cumulativeDistance = 0;
 
     for (let i = 1; i < waypoints.value.length; i++) {
@@ -703,6 +726,13 @@ const partitionSegments = () => {
         }
 
         cumulativeDistance += segmentDistance;
+        planKeys.add(segmentKey);
+    }
+    // The ground under a leg that is no longer in the plan is not kept.
+    for (const key of segmentCache.value.keys()) {
+        if (!planKeys.has(key)) {
+            segmentCache.value.delete(key);
+        }
     }
 
     return { segmentsToFetch, cachedSamples };
@@ -953,7 +983,6 @@ watch(
         fill: none;
         stroke: var(--surface-700);
         stroke-width: 1.5;
-        opacity: 0.7;
     }
 
     .elevation-area {
@@ -1007,7 +1036,6 @@ watch(
         stroke: var(--surface-700);
         stroke-width: 1;
         stroke-dasharray: 4, 2;
-        opacity: 0.6;
     }
 
     .ground-label {
@@ -1021,7 +1049,6 @@ watch(
         stroke: var(--error-500);
         stroke-width: 1;
         stroke-dasharray: 2, 2;
-        opacity: 0.7;
     }
 
     /* In the text colour: the error colour is too dim for small text on a dark background. */
@@ -1044,17 +1071,6 @@ watch(
         font-size: 11px;
         font-family: sans-serif;
         pointer-events: none;
-    }
-
-    .no-waypoints {
-        padding: 2rem;
-        text-align: center;
-        color: var(--surface-900);
-    }
-
-    .no-waypoints p {
-        margin: 0;
-        font-style: italic;
     }
 
     /* Responsive */

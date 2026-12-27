@@ -49,6 +49,10 @@ const MODIFIER_TYPES: ReadonlySet<string> = new Set(["alt_change", "delay", "yaw
 export const isModifierWaypointType = (type: string | undefined): boolean =>
     type !== undefined && MODIFIER_TYPES.has(type);
 
+/** Unit symbols of a duration. Like the app's other unit symbols (ft, m, kn), they are not translated. */
+export const MINUTES_UNIT = "min";
+export const HOURS_UNIT = "h";
+
 /** A position is stored and sent with 7 decimals of a degree, and shown with as many. */
 export const COORDINATE_DECIMALS = 7;
 /** For a number field that holds a latitude or longitude: without it the field keeps 3 decimals. */

@@ -139,10 +139,21 @@ const state = reactive({
     validationError: null as string | null,
     /**
      * How the last load, save or clear on the flight controller ended, in the words that went to the
-     * log; null before one and while one runs. The tab shows it: the log is not always on screen.
+     * log; null before one and while one runs. The tab shows it: the log is not always on screen. It
+     * stays until the next exchange starts or the tab is opened again, also over an edit of the plan:
+     * it says what the flight controller did, and "saved" is still true of what it stores.
      */
     fcOutcome: null as { ok: boolean; text: string } | null,
 });
+
+/**
+ * The waypoint being edited is gone, or the whole plan was replaced: the editor closes with it. Left
+ * open, it would turn into "Add waypoint" with the old values and append them to the new plan.
+ */
+function stopEditing(): void {
+    state.editingWaypointUid = null;
+    state.showEditorDialog = false;
+}
 
 /** Says how an exchange with the flight controller ended: in the log, and in the tab. */
 function reportFC(ok: boolean, text: string): void {
@@ -353,7 +364,7 @@ export function useFlightPlan() {
             state.selectedWaypointUid = null;
         }
         if (state.editingWaypointUid === uid) {
-            state.editingWaypointUid = null;
+            stopEditing();
         }
 
         savePlan();
@@ -399,12 +410,12 @@ export function useFlightPlan() {
                 state.selectedWaypointUid = null;
             }
             if (state.editingWaypointUid && uidsToClear.has(state.editingWaypointUid)) {
-                state.editingWaypointUid = null;
+                stopEditing();
             }
         } else {
             state.waypoints = [];
             state.selectedWaypointUid = null;
-            state.editingWaypointUid = null;
+            stopEditing();
         }
         savePlan();
         gui_log(i18n.getMessage("flightPlanCleared"));
@@ -415,7 +426,7 @@ export function useFlightPlan() {
     const replacePlan = (waypointData: readonly Omit<Waypoint, "uid" | "order">[]) => {
         state.waypoints = waypointData.map((data, order) => ({ ...data, uid: crypto.randomUUID(), order }));
         state.selectedWaypointUid = null;
-        state.editingWaypointUid = null;
+        stopEditing();
         state.planLoads++;
         savePlan();
     };
@@ -552,7 +563,7 @@ export function useFlightPlan() {
 
             state.waypoints = waypoints;
             state.selectedWaypointUid = null;
-            state.editingWaypointUid = null;
+            stopEditing();
             state.planLoads++;
 
             reportFC(true, i18n.getMessage(waypoints.length > 0 ? "flightPlanLoadedFromFC" : "flightPlanFCEmpty"));
@@ -588,12 +599,20 @@ export function useFlightPlan() {
         }
     };
 
+    /** What a write says when it fails: a save and a clear each name what was asked for. */
+    interface WriteFailureTexts {
+        /** The link closed, or the wait was cancelled: whether the write arrived is not known. */
+        failed: string;
+        /** A command was refused and the flight controller restarted with its stored plan. */
+        reverted: string;
+    }
+
     // Sends waypoint commands, then saves them. A failure is thrown, so that no caller takes it for a success;
     // useSaving's runSave, which the tab runs this under, puts it in the log, and it is kept for the tab here.
-    const writeToFC = async (commands: string[]) => {
+    const writeToFC = async (commands: string[], failure: WriteFailureTexts) => {
         state.fcOutcome = null;
         try {
-            await sendAndStore(commands);
+            await sendAndStore(commands, failure);
         } catch (error) {
             // A wait cancelled by a tab change is no failure to runSave either.
             if (!isMspCancelled(error)) {
@@ -603,7 +622,7 @@ export function useFlightPlan() {
             throw error;
         }
     };
-    const sendAndStore = async (commands: string[]) => {
+    const sendAndStore = async (commands: string[], failure: WriteFailureTexts) => {
         await assertDisarmed();
         try {
             for (const command of commands) {
@@ -613,19 +632,22 @@ export function useFlightPlan() {
         } catch (error) {
             // The link closed, or a tab change cancelled the wait for a write that was already sent.
             if (isConnectionClosedError(error) || isMspCancelled(error)) {
-                throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveError"));
+                throw withSaveFailureMessage(error, i18n.getMessage(failure.failed));
             }
             // The FC RAM can hold a plan that is not complete or not saved. `exit` reboots the FC
             // with the plan in the EEPROM, so that the FC cannot fly a partial plan.
             await exitAndReconnect();
-            throw withSaveFailureMessage(error, i18n.getMessage("flightPlanFCSaveReverted"));
+            throw withSaveFailureMessage(error, i18n.getMessage(failure.reverted));
         }
     };
 
     // Save waypoints to flight controller via CLI
     const saveToFC = async (): Promise<void> => {
         const sorted = [...state.waypoints].sort((a, b) => a.order - b.order);
-        await writeToFC(["waypoint clear", ...sorted.map((wp, index) => waypointToCliCommand(wp, index))]);
+        await writeToFC(["waypoint clear", ...sorted.map((wp, index) => waypointToCliCommand(wp, index))], {
+            failed: "flightPlanFCSaveError",
+            reverted: "flightPlanFCSaveReverted",
+        });
         reportFC(true, i18n.getMessage("flightPlanSavedToFC"));
 
         // Also cache to localStorage
@@ -634,7 +656,10 @@ export function useFlightPlan() {
 
     // Clear waypoints on the flight controller
     const clearOnFC = async (): Promise<void> => {
-        await writeToFC(["waypoint clear"]);
+        await writeToFC(["waypoint clear"], {
+            failed: "flightPlanFCClearError",
+            reverted: "flightPlanFCClearReverted",
+        });
         reportFC(true, i18n.getMessage("flightPlanClearedFC"));
     };
 

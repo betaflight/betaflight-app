@@ -29,10 +29,17 @@ If not, see <http://www.gnu.org/licenses/>.
         <p v-else-if="mission.items === null" class="text-sm text-muted">{{ $t("mavlinkMissionNotRead") }}</p>
         <p v-else-if="mission.items.length === 0" class="text-sm text-muted">{{ $t("mavlinkMissionEmpty") }}</p>
         <template v-else>
-            <!-- The item being flown or next, in words as well as in the list's bold row. -->
-            <output v-if="currentItemText" class="block text-sm" data-testid="mavlink-mission-current">
+            <!-- The item being flown or next, in words as well as in the list's bold row. It is announced
+                 as it changes only while the mission is flown: after a read or an upload the vehicle
+                 reports the item anew, and that is no news of the flight. -->
+            <component
+                :is="control.missionActive ? 'output' : 'p'"
+                v-if="currentItemText"
+                class="block text-sm"
+                data-testid="mavlink-mission-current"
+            >
                 {{ currentItemText }}
-            </output>
+            </component>
             <!-- Capped: at the full width of the Plan view a value is too far from its item to follow the row. -->
             <table
                 class="text-sm w-full max-w-xl"
@@ -40,10 +47,16 @@ If not, see <http://www.gnu.org/licenses/>.
                 data-testid="mavlink-mission-items"
             >
                 <thead>
-                    <tr class="text-left text-muted">
-                        <th class="pr-2" :aria-label="$t('mavlinkMissionItemNumber')">#</th>
-                        <th class="pr-2">{{ $t("mavlinkMissionItem") }}</th>
-                        <th class="text-right">{{ $t("mavlinkMissionValue") }}</th>
+                    <tr class="text-muted">
+                        <th
+                            scope="col"
+                            class="font-normal text-start pe-2"
+                            :aria-label="$t('mavlinkMissionItemNumber')"
+                        >
+                            #
+                        </th>
+                        <th scope="col" class="font-normal text-start pe-2">{{ $t("mavlinkMissionItem") }}</th>
+                        <th scope="col" class="font-normal text-end">{{ $t("mavlinkMissionValue") }}</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -53,9 +66,9 @@ If not, see <http://www.gnu.org/licenses/>.
                         :class="{ 'font-semibold': seq === mission.currentSeq }"
                         :aria-current="seq === mission.currentSeq ? 'step' : undefined"
                     >
-                        <td class="pr-2">{{ seq + 1 }}</td>
-                        <td class="pr-2">{{ itemLabel(item) }}</td>
-                        <td class="text-right">{{ itemValue(item) }}</td>
+                        <td class="pe-2">{{ seq + 1 }}</td>
+                        <td class="pe-2">{{ itemLabel(item) }}</td>
+                        <td class="text-end">{{ itemValue(item) }}</td>
                     </tr>
                 </tbody>
             </table>
@@ -70,12 +83,14 @@ import { MAV_CMD, MAV_FRAME } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
 import { isFlyBy, frameAltitudeReference, type MissionItem } from "@/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "@/stores/mavlink";
+import { useMavlinkControlStore } from "@/stores/mavlinkControl";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
 /** The vehicle's mission as last read, shown in the Plan and the Fly view. */
 const { t } = useTranslation();
 const mavlink = useMavlinkStore();
 const mission = useMavlinkMissionStore();
+const control = useMavlinkControlStore();
 
 const LABELS: Record<number, string> = {
     [MAV_CMD.NAV_LOITER_TIME]: "flightPlanTypeHold",

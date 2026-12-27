@@ -12,9 +12,9 @@
             </UTooltip>
         </div>
 
-        <UiBox type="neutral" highlight class="mb-3" v-if="!waypoints.length">
-            <p>{{ $t("flightPlanNoWaypoints") }}</p>
-        </UiBox>
+        <p v-if="!waypoints.length" class="text-sm text-muted" data-testid="waypoint-list-empty">
+            {{ $t("flightPlanNoWaypoints") }}
+        </p>
         <!-- A row is selected with its button and moved with the arrow buttons, so the keyboard and a
              screen reader can do what a click and a drag do. -->
         <!-- role="list": a list without markers is not announced as one by every screen reader. -->
@@ -63,7 +63,7 @@
                         </template>
                         <template v-else-if="waypoint.type === 'delay'">
                             {{ $t("flightPlanTypeDelay") }}: {{ roundMinutes(waypoint.duration) }}
-                            {{ $t("flightPlanMinutesUnit") }}
+                            {{ MINUTES_UNIT }}
                         </template>
                         <template v-else-if="waypoint.type === 'yaw_rate'">
                             {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }} °/s
@@ -76,7 +76,7 @@
                             {{ speedText(waypoint.speed) }} ·
                             {{ getWaypointTypeLabel(waypoint.type) }}
                             <span v-if="waypoint.type === 'hold'" class="hold-details">
-                                · {{ roundMinutes(waypoint.duration) }} {{ $t("flightPlanMinutesUnit") }} ·
+                                · {{ roundMinutes(waypoint.duration) }} {{ MINUTES_UNIT }} ·
                                 {{ getPatternLabel(waypoint.pattern) }}
                             </span>
                             <!-- The time another waypoint stays at its point before the flight goes on. -->
@@ -85,7 +85,7 @@
                                 {{
                                     $t("flightPlanDwell", {
                                         duration: roundMinutes(waypoint.duration),
-                                        unit: $t("flightPlanMinutesUnit"),
+                                        unit: MINUTES_UNIT,
                                     })
                                 }}
                             </span>
@@ -139,7 +139,7 @@ import UiBox from "@/components/elements/UiBox.vue";
 import { useTranslation } from "i18next-vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { roundMinutes, useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
-import { COORDINATE_DECIMALS } from "@/js/flight_plan_limits";
+import { COORDINATE_DECIMALS, MINUTES_UNIT } from "@/js/flight_plan_limits";
 
 const {
     waypoints,
@@ -298,8 +298,8 @@ const confirmDelete = async () => {
         return;
     }
     const next = sortedWaypoints.value[Math.min(index, sortedWaypoints.value.length - 1)];
-    // After the dialog has given the focus back to where its button was.
     await announce(t("flightPlanWaypointDeleted", { number: deleteNumber.value }));
+    // After the dialog has given the focus back to where its button was.
     setTimeout(() => {
         const target = next ? rowControl(next.uid, "select") : addRef.value?.querySelector<HTMLElement>("button");
         target?.focus();

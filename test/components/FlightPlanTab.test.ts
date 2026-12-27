@@ -18,7 +18,7 @@
  *
  * If not, see <http://www.gnu.org/licenses/>.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, onTestFinished } from "vitest";
 import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
 import { defineComponent, nextTick, reactive } from "vue";
 import { createPinia, setActivePinia } from "pinia";
@@ -208,7 +208,8 @@ describe("FlightPlanTab toolbar and waypoint list", () => {
         expect(stored.flightPlans?.currentPlan?.waypoints).toHaveLength(1);
         // Said in the tab, where the clear was asked for: the log is not always on screen.
         const outcome = wrapper.find('[data-testid="flight-plan-fc-outcome"]');
-        expect(outcome.text()).toBe("flightPlanFCSaveReverted");
+        // In the words of what was asked for: a clear, not a save.
+        expect(outcome.text()).toBe("flightPlanFCClearReverted");
         expect(outcome.classes()).toContain("text-error");
         wrapper.unmount();
     });
@@ -231,6 +232,45 @@ describe("FlightPlanTab toolbar and waypoint list", () => {
         expect(plan.fcOutcome.value).not.toBeNull();
         plan.clearFCOutcome();
         expect(plan.fcOutcome.value).toBeNull();
+    });
+
+    it("holds Save, Load and Clear back while the plan is written over MAVLink, and says why", async () => {
+        const { ref } = await import("vue");
+        const uploading = ref(false);
+        // The store counts its own transfers; the tab reads only whether one writes.
+        vi.doMock("@/stores/mavlinkMission", async () => {
+            const actual = await vi.importActual<typeof import("@/stores/mavlinkMission")>("@/stores/mavlinkMission");
+            return {
+                ...actual,
+                useMavlinkMissionStore: () =>
+                    new Proxy(actual.useMavlinkMissionStore(), {
+                        get: (store, key, receiver) =>
+                            key === "uploading" ? uploading.value : Reflect.get(store, key, receiver),
+                    }),
+            };
+        });
+        onTestFinished(() => vi.doUnmock("@/stores/mavlinkMission"));
+        const { wrapper } = await mountTab();
+        const toolbar = (testId: string) => wrapper.find(`[data-testid="${testId}"]`).element as HTMLButtonElement;
+        const buttons = ["flight-plan-clear", "flight-plan-load", "flight-plan-save"];
+        const note = () => wrapper.find('[data-testid="flight-plan-mavlink-busy"]');
+        expect(buttons.map((id) => toolbar(id).disabled)).toEqual([false, false, false]);
+        expect(note().exists()).toBe(false);
+
+        // An upload stores the whole mission at its last item: a save in between would mix the two.
+        uploading.value = true;
+        await flushPromises();
+        expect(buttons.map((id) => toolbar(id).disabled)).toEqual([true, true, true]);
+        expect(note().text()).toBe("flightPlanMavlinkBusy");
+        sendCliCommandMock.mockClear();
+        await wrapper.find('[data-testid="flight-plan-save"]').trigger("click");
+        expect(sendCliCommandMock).not.toHaveBeenCalled();
+
+        uploading.value = false;
+        await flushPromises();
+        expect(buttons.map((id) => toolbar(id).disabled)).toEqual([false, false, false]);
+        expect(note().exists()).toBe(false);
+        wrapper.unmount();
     });
 
     it("marks the mission read over MAVLink as possibly outdated after a clear on the FC, also a failed one", async () => {

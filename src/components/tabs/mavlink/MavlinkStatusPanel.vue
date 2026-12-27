@@ -69,13 +69,15 @@ import { computed, onUnmounted, ref } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { MAV_AUTOPILOT, MAV_STATE } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
+import { useMavlinkEnumLabel } from "@/composables/useMavlinkEnumLabel";
 import { useMavlinkStore } from "@/stores/mavlink";
 
 const mavlink = useMavlinkStore();
 
 const vehicle = computed(() => mavlink.vehicle);
 const autopilotName = computed(() => mavlinkEnumName(MAV_AUTOPILOT, vehicle.value?.autopilot ?? -1));
-const systemStatus = computed(() => mavlinkEnumName(MAV_STATE, vehicle.value?.systemStatus ?? -1));
+const enumLabel = useMavlinkEnumLabel();
+const systemStatus = computed(() => enumLabel("mavlinkState", MAV_STATE, vehicle.value?.systemStatus ?? -1));
 
 /** flight_sw_version packs major, minor and patch in its top three bytes. */
 const firmwareVersion = computed(() => {
