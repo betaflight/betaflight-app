@@ -22,10 +22,7 @@ If not, see <http://www.gnu.org/licenses/>.
     <!-- Above the plan it is about: a first mission loads by itself, and what it left out must be in view. -->
     <UiBox v-if="planRead.loaded" ref="boxRef" role="status" data-testid="mavlink-plan-loaded" highlight>
         <p class="text-sm">{{ $t("mavlinkPlanLoaded", { count: planRead.loaded.waypoints.length }) }}</p>
-        <ul v-if="unreadable.length" class="text-sm list-disc ps-5" data-testid="mavlink-plan-unreadable">
-            <li v-for="line in unreadable" :key="line">{{ line }}</li>
-        </ul>
-        <p class="text-sm">{{ $t("mavlinkPlanReadLimits") }}</p>
+        <div class="contents text-sm"><MavlinkPlanUnreadable :entries="planRead.loaded.unreadable" /></div>
         <div class="flex justify-end">
             <UButton variant="soft" size="xs" data-testid="mavlink-plan-loaded-dismiss" @click="planRead.dismiss()">
                 {{ $t("mavlinkPlanLoadedDismiss") }}
@@ -35,14 +32,12 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, type ComponentPublicInstance } from "vue";
+import { nextTick, ref, watch, type ComponentPublicInstance } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
-import { useUnreadableLines } from "@/composables/useUnreadableLines";
+import MavlinkPlanUnreadable from "./MavlinkPlanUnreadable.vue";
 import { useMavlinkPlanReadStore } from "@/stores/mavlinkPlanRead";
 
 const planRead = useMavlinkPlanReadStore();
-const unreadableLines = useUnreadableLines();
-const unreadable = computed(() => unreadableLines(planRead.loaded?.unreadable));
 
 // A read is asked for in the Mission box, further down the page: the notice is brought into view.
 const boxRef = ref<ComponentPublicInstance | null>(null);

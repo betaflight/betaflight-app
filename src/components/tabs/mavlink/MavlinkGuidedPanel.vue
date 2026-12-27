@@ -71,70 +71,44 @@ If not, see <http://www.gnu.org/licenses/>.
                 <p v-if="!target" class="text-sm text-muted" data-testid="mavlink-guided-pick-target">
                     {{ $t("mavlinkGuidedPickTarget") }}
                 </p>
-                <SettingRow :label="$t('mavlinkGuidedLatitude')">
-                    <UInputNumber
-                        v-model="targetLat"
-                        :min="-90"
-                        :max="90"
-                        :step="0.000001"
-                        :step-snapping="false"
-                        :format-options="COORDINATE_FORMAT"
-                        size="xs"
-                        orientation="vertical"
-                        class="w-40"
-                        :aria-label="$t('mavlinkGuidedLatitude')"
-                        data-testid="mavlink-guided-lat"
-                    />
-                </SettingRow>
-                <SettingRow :label="$t('mavlinkGuidedLongitude')">
-                    <UInputNumber
-                        v-model="targetLon"
-                        :min="-180"
-                        :max="180"
-                        :step="0.000001"
-                        :step-snapping="false"
-                        :format-options="COORDINATE_FORMAT"
-                        size="xs"
-                        orientation="vertical"
-                        class="w-40"
-                        :aria-label="$t('mavlinkGuidedLongitude')"
-                        data-testid="mavlink-guided-lon"
-                    />
-                </SettingRow>
-                <SettingRow :label="$t('mavlinkGuidedAltitude')" :help="$t('mavlinkGuidedAltitudeHelp')">
-                    <UInputNumber
-                        v-model="altitude"
-                        :min="0"
-                        :max="500"
-                        size="xs"
-                        orientation="vertical"
-                        class="w-40"
-                        :aria-label="$t('mavlinkGuidedAltitude')"
-                    />
-                </SettingRow>
-                <SettingRow :label="$t('mavlinkGuidedSpeed')" :help="$t('mavlinkGuidedSpeedHelp')">
-                    <UInputNumber
-                        v-model="speed"
-                        :min="0.5"
-                        :max="30"
-                        :step="0.5"
-                        size="xs"
-                        orientation="vertical"
-                        class="w-40"
-                        :aria-label="$t('mavlinkGuidedSpeed')"
-                    />
-                </SettingRow>
-                <SettingRow :label="$t('mavlinkGuidedOrbitRadius')" :help="$t('mavlinkGuidedOrbitRadiusHelp')">
-                    <UInputNumber
-                        v-model="radius"
-                        :min="1"
-                        :max="500"
-                        size="xs"
-                        orientation="vertical"
-                        class="w-40"
-                        :aria-label="$t('mavlinkGuidedOrbitRadius')"
-                    />
-                </SettingRow>
+                <SettingNumberRow
+                    :label="$t('mavlinkGuidedLatitude')"
+                    v-model="targetLat"
+                    coordinate
+                    :min="-90"
+                    :max="90"
+                    data-testid="mavlink-guided-lat"
+                />
+                <SettingNumberRow
+                    :label="$t('mavlinkGuidedLongitude')"
+                    v-model="targetLon"
+                    coordinate
+                    :min="-180"
+                    :max="180"
+                    data-testid="mavlink-guided-lon"
+                />
+                <SettingNumberRow
+                    :label="$t('mavlinkGuidedAltitude')"
+                    v-model="altitude"
+                    :help="$t('mavlinkGuidedAltitudeHelp')"
+                    :min="0"
+                    :max="500"
+                />
+                <SettingNumberRow
+                    :label="$t('mavlinkGuidedSpeed')"
+                    v-model="speed"
+                    :help="$t('mavlinkGuidedSpeedHelp')"
+                    :min="0.5"
+                    :max="30"
+                    :step="0.5"
+                />
+                <SettingNumberRow
+                    :label="$t('mavlinkGuidedOrbitRadius')"
+                    v-model="radius"
+                    :help="$t('mavlinkGuidedOrbitRadiusHelp')"
+                    :min="1"
+                    :max="500"
+                />
 
                 <div class="grid grid-cols-2 gap-2">
                     <UButton
@@ -213,10 +187,16 @@ If not, see <http://www.gnu.org/licenses/>.
             {{ $t("mavlinkGuidedMapLegend") }}
         </p>
 
-        <Dialog
-            :model-value="confirming !== null"
+        <!-- No confirm while the read that was asked for runs: its result belongs in the answer. -->
+        <ConfirmDialog
+            :open="confirming !== null"
             :title="$t('mavlinkConfirmTitle', { action: confirmTitle })"
-            @update:model-value="cancel()"
+            :confirm-label="confirmTitle"
+            :color="shown === 'land' ? 'warning' : 'primary'"
+            :disabled="offerRead && mission.busy"
+            confirm-testid="mavlink-guided-confirm"
+            @cancel="cancel()"
+            @confirm="confirm"
         >
             <p>{{ confirmBody }}</p>
             <ul
@@ -233,31 +213,18 @@ If not, see <http://www.gnu.org/licenses/>.
                     {{ detail.text }}
                 </li>
             </ul>
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="cancel()">{{ $t("cancel") }}</UButton>
-                    <UButton
-                        v-if="offerRead"
-                        variant="soft"
-                        :loading="mission.reading"
-                        :disabled="mission.busy"
-                        data-testid="mavlink-guided-read-first"
-                        @click="mission.download()"
-                    >
-                        {{ $t("mavlinkGuidedReadFirst") }}
-                    </UButton>
-                    <!-- Not while the read that was asked for runs: its result belongs in the answer. -->
-                    <UButton
-                        :color="shown === 'land' ? 'warning' : 'primary'"
-                        :disabled="offerRead && mission.busy"
-                        data-testid="mavlink-guided-confirm"
-                        @click="confirm"
-                    >
-                        {{ confirmTitle }}
-                    </UButton>
-                </div>
+            <template v-if="offerRead" #actions>
+                <UButton
+                    variant="soft"
+                    :loading="mission.reading"
+                    :disabled="mission.busy"
+                    data-testid="mavlink-guided-read-first"
+                    @click="mission.download()"
+                >
+                    {{ $t("mavlinkGuidedReadFirst") }}
+                </UButton>
             </template>
-        </Dialog>
+        </ConfirmDialog>
     </UiBox>
 </template>
 
@@ -274,8 +241,8 @@ import { getDistance } from "ol/sphere";
 import { Vector as SourceVector } from "ol/source";
 import { Circle, Fill, RegularShape, Stroke, Style, Text } from "ol/style";
 import UiBox from "@/components/elements/UiBox.vue";
-import SettingRow from "@/components/elements/SettingRow.vue";
-import Dialog from "@/components/elements/Dialog.vue";
+import SettingNumberRow from "@/components/elements/SettingNumberRow.vue";
+import ConfirmDialog from "@/components/elements/ConfirmDialog.vue";
 import { useLocatedMap, type LocatedMapInstance } from "@/composables/useLocatedMap";
 import { useMavlinkCommandOutcome } from "@/composables/useMavlinkCommandOutcome";
 import { useMavlinkConfirmation } from "@/composables/useMavlinkConfirmation";
@@ -284,7 +251,7 @@ import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore, type GuidedTarget } from "@/stores/mavlinkControl";
 import { useMavlinkTelemetryStore } from "@/stores/mavlinkTelemetry";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
-import { COORDINATE_DECIMALS, COORDINATE_FORMAT } from "@/js/flight_plan_limits";
+import { COORDINATE_DECIMALS } from "@/js/flight_plan_limits";
 import { MAV_LANDED_STATE } from "@/js/protocols/mavlink/definitions";
 import { isPositionalItem, type MissionItem } from "@/js/protocols/mavlink/missionItems";
 
@@ -384,7 +351,7 @@ const clearedReason = ref<string | null>(null);
 // A target and its values were chosen for one vehicle: they go when the link closes or the link adopts
 // another vehicle. A target picked before any vehicle answered stays.
 watch(
-    () => (mavlink.vehicle ? mavlink.vehicleId : null),
+    () => mavlink.vehicleKey,
     (vehicle, previous) => {
         if (previous === null) {
             clearedReason.value = null;
@@ -726,42 +693,14 @@ watch(() => [mission.items, mission.currentSeq], updateMission);
 </script>
 
 <style lang="less">
+@import (reference) "@/css/located-map.less";
+
 .mavlink-guided {
-    /* The map's own outline is hidden under its tiles: the ring is drawn around its container. */
-    .map-container:has(.map:focus-visible) {
-        box-shadow: 0 0 0 2px var(--ui-border-inverted);
-    }
+    .located-map-frame();
 
-    .map:focus-visible {
-        outline: none;
-    }
-
-    .map-container {
-        min-height: 22.5rem;
-        border-radius: 0.25rem;
-        overflow: hidden;
-        border: 1px solid var(--surface-500);
-        background: var(--surface-100);
-        position: relative;
-        /* Its "please wait" layer is above the map only, not above the page's fixed toolbar. */
-        isolation: isolate;
-    }
-
+    .map-container,
     .map {
-        width: 100%;
-        height: 100%;
         min-height: 22.5rem;
-    }
-
-    .map-loading {
-        position: absolute;
-        inset: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--surface-100);
-        color: var(--text);
-        z-index: 1000;
     }
 }
 </style>

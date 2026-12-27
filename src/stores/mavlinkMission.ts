@@ -157,7 +157,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     // One client per vehicle. vehicleId also changes when another aircraft reuses the old one's ids.
     // Synchronous, so frames after the new vehicle's heartbeat, in the same chunk, reach the new client.
     watch(
-        () => (mavlink.vehicle ? mavlink.vehicleId : null),
+        () => mavlink.vehicleKey,
         () => {
             client?.dispose();
             client = null;

@@ -221,7 +221,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     // vehicleId also changes when another aircraft reuses the old one's ids. Synchronous, so frames after
     // the new vehicle's heartbeat, in the same chunk, can't answer a command sent to the old one.
     watch(
-        () => (mavlink.vehicle ? mavlink.vehicleId : null),
+        () => mavlink.vehicleKey,
         () => {
             client?.dispose();
             client = null;

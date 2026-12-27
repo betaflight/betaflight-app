@@ -45,7 +45,7 @@ export function useMavlinkMissionAutoRead(options: MissionAutoReadOptions): void
 
     watch(
         () => ({
-            vehicle: mavlink.vehicle ? mavlink.vehicleId : null,
+            vehicle: mavlink.vehicleKey,
             alive: mavlink.vehicleAlive,
             unsupported: mavlink.missionUnsupported,
             settled: options.settingsSettled.value,

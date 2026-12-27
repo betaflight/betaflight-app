@@ -110,24 +110,19 @@ If not, see <http://www.gnu.org/licenses/>.
             </output>
         </template>
 
-        <Dialog
-            :model-value="confirming !== null"
+        <!-- In the colour of the button that asked. -->
+        <ConfirmDialog
+            :open="confirming !== null"
             :title="$t('mavlinkConfirmTitle', { action: confirmTitle })"
-            @update:model-value="cancel()"
+            :confirm-label="confirmTitle"
+            :color="confirmColor"
+            cancel-testid="mavlink-cancel"
+            confirm-testid="mavlink-confirm"
+            @cancel="cancel()"
+            @confirm="confirm"
         >
             <p>{{ confirmBody }}</p>
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" data-testid="mavlink-cancel" @click="cancel()">
-                        {{ $t("cancel") }}
-                    </UButton>
-                    <!-- In the colour of the button that asked. -->
-                    <UButton :color="confirmColor" data-testid="mavlink-confirm" @click="confirm">
-                        {{ confirmTitle }}
-                    </UButton>
-                </div>
-            </template>
-        </Dialog>
+        </ConfirmDialog>
     </UiBox>
 </template>
 
@@ -137,7 +132,7 @@ import { computed } from "vue";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
-import Dialog from "@/components/elements/Dialog.vue";
+import ConfirmDialog from "@/components/elements/ConfirmDialog.vue";
 import { useMavlinkCommandOutcome } from "@/composables/useMavlinkCommandOutcome";
 import { useMavlinkConfirmation } from "@/composables/useMavlinkConfirmation";
 import { useConnectionStore } from "@/stores/connection";
@@ -162,6 +157,7 @@ const ACTION_KEYS: Record<Action, { title: string; body: string; color: "primary
     disarm: { title: "mavlinkDisarm", body: "mavlinkDisarmConfirm", color: "error" },
     rtl: { title: "mavlinkReturnToLaunch", body: "mavlinkReturnToLaunchConfirm", color: "warning" },
 };
+const SEND = { arm: () => control.arm(), disarm: () => control.disarm(), rtl: () => control.returnToLaunch() };
 /** Disarm is never held back by a command that is still waiting: it replaces it. */
 const armButton = computed(() => {
     const action: Action = mavlink.armed ? "disarm" : "arm";
@@ -192,12 +188,8 @@ function selectMode(customMode: number): void {
 
 function confirm(): void {
     const action = take();
-    if (action === "arm") {
-        void run("mavlinkArm", control.arm, "mavlinkArmUnsupported");
-    } else if (action === "disarm") {
-        void run("mavlinkDisarm", control.disarm);
-    } else if (action === "rtl") {
-        void run("mavlinkReturnToLaunch", control.returnToLaunch);
+    if (action) {
+        void run(ACTION_KEYS[action].title, SEND[action], action === "arm" ? "mavlinkArmUnsupported" : undefined);
     }
 }
 </script>

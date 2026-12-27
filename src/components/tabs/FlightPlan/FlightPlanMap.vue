@@ -430,6 +430,8 @@ watch(
 </script>
 
 <style lang="less">
+@import (reference) "@/css/located-map.less";
+
 .flight-plan-map {
     display: flex;
     flex-direction: column;
@@ -440,49 +442,19 @@ watch(
         min-height: 0;
     }
 
-    /* The map's own outline is hidden under its tiles: the ring is drawn around its container. */
-    .map-container:has(.map:focus-visible) {
-        box-shadow: 0 0 0 2px var(--ui-border-inverted);
-    }
+    .located-map-frame();
 
-    .map .ol-viewport,
-    .map:focus-visible {
+    .map .ol-viewport {
         outline: none;
     }
 
     .map-container {
         flex: 1;
         min-height: 480px;
-        border-radius: 4px;
-        overflow: hidden;
-        border: 1px solid var(--surface-500);
-        background: var(--surface-100);
-        position: relative;
-        /* Its "please wait" layer is above the map only, not above the page's fixed toolbar. */
-        isolation: isolate;
-    }
-
-    .map {
-        width: 100%;
-        height: 100%;
-    }
-
-    .map-loading {
-        position: absolute;
-        top: 0;
-        inset-inline-start: 0;
-        inset-inline-end: 0;
-        bottom: 0;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        background: var(--surface-100);
-        z-index: 1000;
     }
 
     .loading-message {
         font-size: 1rem;
-        color: var(--text);
         font-weight: 500;
     }
 

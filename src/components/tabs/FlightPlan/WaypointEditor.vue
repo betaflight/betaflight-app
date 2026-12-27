@@ -22,103 +22,86 @@
                 />
             </SettingRow>
 
-            <SettingRow v-if="showPosition" :label="$t('flightPlanLatitude')" fullWidth>
-                <!-- The format keeps the 7 decimals a position is stored with: without it the field keeps 3. -->
-                <UInputNumber
-                    v-model="form.latitude"
-                    :step="0.000001"
-                    :step-snapping="false"
-                    :format-options="COORDINATE_FORMAT"
-                    :min="-90"
-                    :max="90"
-                    required
-                    :aria-label="$t('flightPlanLatitudeAria')"
-                    orientation="vertical"
-                    size="xs"
-                    class="w-48"
-                />
-            </SettingRow>
+            <SettingNumberRow
+                v-if="showPosition"
+                v-model="form.latitude"
+                :label="$t('flightPlanLatitude')"
+                full-width
+                coordinate
+                :min="-90"
+                :max="90"
+                required
+                :aria-label="$t('flightPlanLatitudeAria')"
+            />
 
-            <SettingRow v-if="showPosition" :label="$t('flightPlanLongitude')" fullWidth>
-                <UInputNumber
-                    v-model="form.longitude"
-                    :step="0.000001"
-                    :step-snapping="false"
-                    :format-options="COORDINATE_FORMAT"
-                    :min="-180"
-                    :max="180"
-                    required
-                    :aria-label="$t('flightPlanLongitudeAria')"
-                    orientation="vertical"
-                    size="xs"
-                    class="w-48"
-                />
-            </SettingRow>
+            <SettingNumberRow
+                v-if="showPosition"
+                v-model="form.longitude"
+                :label="$t('flightPlanLongitude')"
+                full-width
+                coordinate
+                :min="-180"
+                :max="180"
+                required
+                :aria-label="$t('flightPlanLongitudeAria')"
+            />
 
-            <SettingRow v-if="showAltitude" :label="altitudeLabel" fullWidth>
-                <UInputNumber
-                    v-model="form.altitude"
-                    :step="1"
-                    :min="minAltitude"
-                    :max="maxAltitude"
-                    required
-                    :aria-label="altitudeAriaLabel"
-                    orientation="vertical"
-                    size="xs"
-                    class="w-48"
-                />
-            </SettingRow>
+            <SettingNumberRow
+                v-if="showAltitude"
+                v-model="form.altitude"
+                :label="altitudeLabel"
+                full-width
+                :step="1"
+                :min="minAltitude"
+                :max="maxAltitude"
+                required
+                :aria-label="altitudeAriaLabel"
+            />
 
-            <SettingRow v-if="showSpeed" :label="speedLabel" fullWidth>
-                <UInputNumber
-                    v-model="form.speed"
-                    :step="0.1"
-                    :min="0"
-                    :max="maxSpeed"
-                    required
-                    :aria-label="speedAriaLabel"
-                    :aria-describedby="speedHintId"
-                    orientation="vertical"
-                    size="xs"
-                    class="w-48"
-                />
-            </SettingRow>
+            <SettingNumberRow
+                v-if="showSpeed"
+                v-model="form.speed"
+                :label="speedLabel"
+                full-width
+                :step="0.1"
+                :min="0"
+                :max="maxSpeed"
+                required
+                :aria-label="speedAriaLabel"
+                :aria-describedby="speedHintId"
+            />
             <!-- 0 is stored as "no speed given": said here, as the list and the flight time say it. Under
                  the row, because inside it the text stands between the field and its label. -->
             <p v-if="showSpeed" :id="speedHintId" class="text-xs text-muted -mt-2" data-testid="waypoint-speed-hint">
                 {{ $t("flightPlanSpeedDefaultHint") }}
             </p>
 
-            <SettingRow v-if="showYawRate" :label="$t('flightPlanYawRate')" fullWidth>
-                <UInputNumber
-                    v-model="form.speed"
-                    :step="1"
-                    :min="0"
-                    :max="720"
-                    required
-                    :aria-label="$t('flightPlanYawRateAria')"
-                    orientation="vertical"
-                    size="xs"
-                    class="w-48"
-                />
-            </SettingRow>
+            <SettingNumberRow
+                v-if="showYawRate"
+                v-model="form.speed"
+                :label="$t('flightPlanYawRate')"
+                full-width
+                :step="1"
+                :min="0"
+                :max="720"
+                required
+                :aria-label="$t('flightPlanYawRateAria')"
+            />
 
             <!-- No snapping to the step: a duration read from a vehicle is finer than 0.1 min, and passing
                  through the field must not change it. -->
-            <SettingRow v-if="showDuration" :label="durationLabel" fullWidth>
-                <UInputNumber
-                    v-model="form.duration"
-                    :step="0.1"
-                    :step-snapping="false"
-                    :format-options="DURATION_FORMAT"
-                    :min="0"
-                    :max="maxDuration"
-                    :aria-label="durationAriaLabel"
-                    orientation="vertical"
-                    size="xs"
-                    class="w-48"
-                />
-            </SettingRow>
+            <SettingNumberRow
+                v-if="showDuration"
+                v-model="form.duration"
+                :label="durationLabel"
+                full-width
+                :step="0.1"
+                :step-snapping="false"
+                :format-options="DURATION_FORMAT"
+                :min="0"
+                :max="maxDuration"
+                :aria-label="durationAriaLabel"
+            />
 
             <SettingRow v-if="form.type === 'hold'" :label="$t('flightPlanPattern')" fullWidth>
                 <USelect
@@ -152,17 +135,19 @@
 import { reactive, computed, watch, ref, useId, onBeforeUnmount } from "vue";
 import { useTranslation } from "i18next-vue";
 import Dialog from "@/components/elements/Dialog.vue";
+import SettingNumberRow from "@/components/elements/SettingNumberRow.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import {
     COORDINATE_DECIMALS,
-    COORDINATE_FORMAT,
     DEFAULT_ALTITUDE_FT,
     DEFAULT_SPEED_KTS,
     MAX_ALTITUDE_FT,
     MAX_DURATION_MIN,
     MAX_SPEED_KTS,
     MIN_ALTITUDE_FT,
+    WAYPOINT_PATTERN_KEYS,
+    WAYPOINT_TYPE_KEYS,
 } from "@/js/flight_plan_limits";
 import {
     roundMinutes,
@@ -215,7 +200,7 @@ const roundAltitude = (feet: number) => Math.round(altitudeToDisplay(feet));
 const roundSpeed = (knots: number) => Number(speedToDisplay(knots).toFixed(1));
 
 // Form state
-const form = reactive({
+const defaultForm = () => ({
     // Empty for a new waypoint: a position has to be given, 0°, 0° is not a default.
     latitude: null as number | null,
     longitude: null as number | null,
@@ -225,6 +210,7 @@ const form = reactive({
     duration: 0,
     pattern: defaultPatternFor("hold"),
 });
+const form = reactive(defaultForm());
 
 // A hold or delay lasts its duration; the other waypoints with a position can stay a while at their
 // point before the flight goes on (a fly-over or fly-by there, a land before its descent, a takeoff
@@ -248,6 +234,21 @@ const canStay = (type: string) => type === "flyover" || type === "flyby" || type
 let loadedWaypoint: Waypoint | null = null;
 let convertedAltitude: { shown: number; stored: number } | null = null;
 let convertedSpeed: { shown: number; stored: number } | null = null;
+/**
+ * The value an unchanged field stands for: what a unit change converted it from, or else what was loaded.
+ * A conversion and back is not exact, so a field that still shows the same keeps its value.
+ */
+const kept = (
+    shown: number,
+    converted: { shown: number; stored: number } | null,
+    loaded: number | undefined,
+    round: (value: number) => number,
+): number | undefined => {
+    if (converted && shown === converted.shown) return converted.stored;
+    return loaded !== undefined && shown === round(loaded) ? loaded : undefined;
+};
+/** A loaded yaw rate is in the speed slot, and is no speed. */
+const loadedSpeed = () => (loadedWaypoint && loadedWaypoint.type !== "yaw_rate" ? loadedWaypoint.speed : undefined);
 /**
  * What the number in the form's speed slot is. A type without the slot (Return to Launch) leaves it as
  * it was, so that a speed typed before passing through such a type is still there afterwards.
@@ -318,23 +319,10 @@ const maxSpeed = computed(() => roundSpeed(MAX_SPEED_KTS));
 // Check if we're in edit mode
 const editMode = computed(() => editingWaypointUid.value !== null);
 
-const typeItems = computed(() => [
-    { label: t("flightPlanTypeFlyover"), value: "flyover" },
-    { label: t("flightPlanTypeFlyby"), value: "flyby" },
-    { label: t("flightPlanTypeHold"), value: "hold" },
-    { label: t("flightPlanTypeLand"), value: "land" },
-    { label: t("flightPlanTypeTakeoff"), value: "takeoff" },
-    { label: t("flightPlanTypeAltChange"), value: "alt_change" },
-    { label: t("flightPlanTypeDelay"), value: "delay" },
-    { label: t("flightPlanTypeYawRate"), value: "yaw_rate" },
-    { label: t("flightPlanTypeRtl"), value: "rtl" },
-]);
-
-const patternItems = computed(() => [
-    { label: t("flightPlanPatternNone"), value: "none" },
-    { label: t("flightPlanPatternFigure8"), value: "figure8" },
-    { label: t("flightPlanPatternOrbit"), value: "orbit" },
-]);
+const selectItems = (keys: Readonly<Record<string, string | undefined>>) =>
+    Object.entries(keys).map(([value, key]) => ({ label: t(key ?? value), value }));
+const typeItems = computed(() => selectItems(WAYPOINT_TYPE_KEYS));
+const patternItems = computed(() => selectItems(WAYPOINT_PATTERN_KEYS));
 
 // Field visibility per waypoint type. Modifier types and RTL ignore lat/lon, and each
 // modifier uses just one storage slot (alt, duration or speed-as-deg/s).
@@ -401,25 +389,14 @@ watch(
         if (!showEditorDialog.value || next === previous) return;
         const oldAltitude = (feet: number) => Math.round(altitudeToUnit(feet, previous));
         const oldSpeed = (knots: number) => Number(speedToUnit(knots, previous).toFixed(1));
-        let altitude = altitudeFromUnit(form.altitude, previous);
-        if (convertedAltitude && form.altitude === convertedAltitude.shown) {
-            altitude = convertedAltitude.stored;
-        } else if (loadedWaypoint && form.altitude === oldAltitude(loadedWaypoint.altitude)) {
-            altitude = loadedWaypoint.altitude;
-        }
+        const altitude =
+            kept(form.altitude, convertedAltitude, loadedWaypoint?.altitude, oldAltitude) ??
+            altitudeFromUnit(form.altitude, previous);
         form.altitude = roundAltitude(altitude);
         convertedAltitude = { shown: form.altitude, stored: altitude };
         if (speedHolds === "speed") {
-            let speed = speedFromUnit(form.speed, previous);
-            if (convertedSpeed && form.speed === convertedSpeed.shown) {
-                speed = convertedSpeed.stored;
-            } else if (
-                loadedWaypoint &&
-                loadedWaypoint.type !== "yaw_rate" &&
-                form.speed === oldSpeed(loadedWaypoint.speed)
-            ) {
-                speed = loadedWaypoint.speed;
-            }
+            const speed =
+                kept(form.speed, convertedSpeed, loadedSpeed(), oldSpeed) ?? speedFromUnit(form.speed, previous);
             form.speed = roundSpeed(speed);
             convertedSpeed = { shown: form.speed, stored: speed };
         }
@@ -480,21 +457,13 @@ const positionForSave = () => ({
 });
 
 // Display-unit form values → stored feet / knots.
-const altitudeForSave = () => {
-    if (convertedAltitude && form.altitude === convertedAltitude.shown) return convertedAltitude.stored;
-    if (loadedWaypoint && form.altitude === roundAltitude(loadedWaypoint.altitude)) {
-        return loadedWaypoint.altitude;
-    }
-    return Math.max(MIN_ALTITUDE_FT, Math.min(MAX_ALTITUDE_FT, altitudeFromDisplay(form.altitude)));
-};
+const altitudeForSave = () =>
+    kept(form.altitude, convertedAltitude, loadedWaypoint?.altitude, roundAltitude) ??
+    Math.max(MIN_ALTITUDE_FT, Math.min(MAX_ALTITUDE_FT, altitudeFromDisplay(form.altitude)));
 
-const speedForSave = () => {
-    if (convertedSpeed && form.speed === convertedSpeed.shown) return convertedSpeed.stored;
-    if (loadedWaypoint && loadedWaypoint.type !== "yaw_rate" && form.speed === roundSpeed(loadedWaypoint.speed)) {
-        return loadedWaypoint.speed;
-    }
-    return Math.min(MAX_SPEED_KTS, speedFromDisplay(form.speed));
-};
+const speedForSave = () =>
+    kept(form.speed, convertedSpeed, loadedSpeed(), roundSpeed) ??
+    Math.min(MAX_SPEED_KTS, speedFromDisplay(form.speed));
 
 // Build a save payload, zeroing slots that aren't meaningful for the type so
 // modifier waypoints don't leak stale form values into CLI/FC round-trips.
@@ -532,17 +501,12 @@ const buildPayload = () => {
 
 // Reset form to defaults
 const resetForm = () => {
-    form.latitude = null;
-    form.longitude = null;
     loadedWaypoint = null;
     convertedAltitude = null;
     convertedSpeed = null;
-    form.altitude = roundAltitude(DEFAULT_ALTITUDE_FT);
-    form.speed = roundSpeed(DEFAULT_SPEED_KTS);
+    // Before the type: its watcher runs at once, and must find a speed in the speed field.
     speedHolds = "speed";
-    form.type = "flyover";
-    form.duration = 0;
-    form.pattern = defaultPatternFor("hold");
+    Object.assign(form, defaultForm());
 };
 
 // Handle save

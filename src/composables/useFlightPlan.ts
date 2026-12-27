@@ -38,6 +38,8 @@ import {
     MIN_ALTITUDE_FT,
     UINT16_MAX,
     isModifierWaypointType,
+    WAYPOINT_PATTERN_KEYS,
+    WAYPOINT_TYPE_KEYS,
 } from "../js/flight_plan_limits";
 import { useFlightPlanUnits } from "./useFlightPlanUnits";
 import { useSaving, withSaveFailureMessage, type SaveFailureTagged } from "./useSaving";
@@ -47,50 +49,18 @@ const { altitudeUnit, altitudeToDisplay } = useFlightPlanUnits();
 const STORAGE_KEY = "flightPlans";
 const DEFAULT_TYPE = "flyover";
 
-// Type mapping (configurator → firmware)
-const TYPE_TO_CLI: Record<string, string | undefined> = {
-    flyover: "FLYOVER",
-    flyby: "FLYBY",
-    hold: "HOLD",
-    land: "LAND",
-    takeoff: "TAKEOFF",
-    alt_change: "ALT_CHANGE",
-    delay: "DELAY",
-    yaw_rate: "YAW_RATE",
-    rtl: "RTL",
-};
-
-// Type mapping (firmware → configurator)
-const CLI_TO_TYPE: Record<string, string | undefined> = {
-    FLYOVER: "flyover",
-    FLYBY: "flyby",
-    HOLD: "hold",
-    LAND: "land",
-    TAKEOFF: "takeoff",
-    ALT_CHANGE: "alt_change",
-    DELAY: "delay",
-    YAW_RATE: "yaw_rate",
-    RTL: "rtl",
-};
+// The firmware's CLI names a type and a pattern as the app does, in capitals: maps to it and back.
+const cliNames = (names: object): [Record<string, string | undefined>, Record<string, string | undefined>] => [
+    Object.fromEntries(Object.keys(names).map((name) => [name, name.toUpperCase()])),
+    Object.fromEntries(Object.keys(names).map((name) => [name.toUpperCase(), name])),
+];
+const [TYPE_TO_CLI, CLI_TO_TYPE] = cliNames(WAYPOINT_TYPE_KEYS);
+const [PATTERN_TO_CLI, CLI_TO_PATTERN] = cliNames(WAYPOINT_PATTERN_KEYS);
 
 export const defaultPatternFor = (type: string | undefined): string => (type === "hold" ? "orbit" : "none");
 
 // RTL flies home, so it has no position of its own either.
 export const hasWaypointPosition = (type: string | undefined) => !isModifierWaypointType(type) && type !== "rtl";
-
-// Pattern mapping (configurator → firmware)
-const PATTERN_TO_CLI: Record<string, string | undefined> = {
-    none: "NONE",
-    orbit: "ORBIT",
-    figure8: "FIGURE8",
-};
-
-// Pattern mapping (firmware → configurator)
-const CLI_TO_PATTERN: Record<string, string | undefined> = {
-    NONE: "none",
-    ORBIT: "orbit",
-    FIGURE8: "figure8",
-};
 
 const VALID_YAW_BEHAVIOURS = new Set(["DEFAULT", "FACE_TARGET", "FACE_NEXT", "HOLD"]);
 
@@ -718,18 +688,8 @@ export function useFlightPlan() {
 
     // Get waypoint type label for display
     const getWaypointTypeLabel = (type: string) => {
-        const labels: Record<string, string | undefined> = {
-            flyover: i18n.getMessage("flightPlanTypeFlyover"),
-            flyby: i18n.getMessage("flightPlanTypeFlyby"),
-            hold: i18n.getMessage("flightPlanTypeHold"),
-            land: i18n.getMessage("flightPlanTypeLand"),
-            takeoff: i18n.getMessage("flightPlanTypeTakeoff"),
-            alt_change: i18n.getMessage("flightPlanTypeAltChange"),
-            delay: i18n.getMessage("flightPlanTypeDelay"),
-            yaw_rate: i18n.getMessage("flightPlanTypeYawRate"),
-            rtl: i18n.getMessage("flightPlanTypeRtl"),
-        };
-        return labels[type] || type;
+        const key = WAYPOINT_TYPE_KEYS[type];
+        return (key && i18n.getMessage(key)) || type;
     };
 
     return {

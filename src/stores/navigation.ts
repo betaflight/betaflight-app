@@ -67,11 +67,7 @@ export const DEFAULT_CLOUD_BUILD_TAB_OPTIONS: readonly string[] = [
     "flight_plan",
 ];
 
-/**
- * The tabs a flight controller gets from the build options it reported.
- *
- * @param buildOptions the firmware's `USE_*` options, not empty
- */
+/** The tabs a flight controller gets from the `USE_*` build options it reported (not empty). */
 export function allowedTabsForBuildOptions(buildOptions: readonly string[]): string[] {
     const allowedTabs = [...DEFAULT_ALLOWED_TABS];
 

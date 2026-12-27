@@ -20,15 +20,13 @@
  */
 
 import { computed, ref, watch, type ComputedRef } from "vue";
+import { storeToRefs } from "pinia";
 import { useMavlinkStore } from "../stores/mavlink";
 import { useMavlinkParamsStore } from "../stores/mavlinkParams";
 
 /**
- * Reads the MAVLink settings of each vehicle once it says it serves them; another vehicle has its own.
- * Call it once, where the MAVLink panels are hosted.
- *
- * @returns `settled`: nothing more comes from this read for the present vehicle. Its settings were read,
- * the read failed, or the vehicle does not offer them (or never said what it offers).
+ * Reads the MAVLink settings of each vehicle once it says it serves them. Call it once, where the MAVLink
+ * panels are hosted. `settled`: nothing more comes for the present vehicle (read, failed, or not offered).
  */
 export function useMavlinkSettingsRead(): { settled: ComputedRef<boolean> } {
     const mavlink = useMavlinkStore();
@@ -36,7 +34,7 @@ export function useMavlinkSettingsRead(): { settled: ComputedRef<boolean> } {
     /** The vehicle a read was started for. A read that failed is not repeated until the user asks. */
     let startedFor: number | null = null;
     const finishedFor = ref<number | null>(null);
-    const vehicleKey = computed(() => (mavlink.vehicle ? mavlink.vehicleId : null));
+    const { vehicleKey } = storeToRefs(mavlink);
 
     watch(
         () => ({

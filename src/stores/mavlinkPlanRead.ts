@@ -71,7 +71,7 @@ export const useMavlinkPlanReadStore = defineStore("mavlinkPlanRead", () => {
     // A question and a notice are about one vehicle's mission; another vehicle taking over, or the link
     // closing, withdraws them.
     watch(
-        () => (mavlink.vehicle ? mavlink.vehicleId : null),
+        () => mavlink.vehicleKey,
         () => {
             question.value = null;
             applied.value = null;

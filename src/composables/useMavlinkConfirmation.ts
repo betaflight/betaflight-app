@@ -20,6 +20,7 @@
  */
 
 import { computed, shallowRef, watch } from "vue";
+import { storeToRefs } from "pinia";
 import { useMavlinkStore } from "../stores/mavlink";
 
 /**
@@ -29,7 +30,7 @@ import { useMavlinkStore } from "../stores/mavlink";
 export function useMavlinkConfirmation<Action extends string>() {
     const mavlink = useMavlinkStore();
     // vehicleId also changes when another aircraft reuses the old one's ids.
-    const vehicleKey = computed(() => (mavlink.vehicle ? mavlink.vehicleId : null));
+    const { vehicleKey } = storeToRefs(mavlink);
     const pending = shallowRef<{ action: Action; vehicle: number } | null>(null);
 
     watch(vehicleKey, (key) => {

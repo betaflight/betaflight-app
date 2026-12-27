@@ -112,7 +112,7 @@ export const useMavlinkParamsStore = defineStore("mavlinkParams", () => {
     // aircraft reuses the old one's ids. Synchronous, so frames after the new vehicle's heartbeat, in the
     // same chunk, reach the new client and can't answer a request made of the old vehicle.
     watch(
-        () => (mavlink.vehicle ? mavlink.vehicleId : null),
+        () => mavlink.vehicleKey,
         () => {
             if (loadedFrom.value === "mavlink" || loadingFrom === "mavlink") {
                 endSession();

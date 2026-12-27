@@ -128,54 +128,37 @@
         <WaypointEditor />
 
         <!-- Clear Confirmation Dialog -->
-        <Dialog v-model="showClearDialog" :title="$t('flightPlanClearTitle')">
+        <ConfirmDialog
+            :open="showClearDialog"
+            :title="$t('flightPlanClearTitle')"
+            :confirm-label="$t('flightPlanClearPlan')"
+            color="error"
+            :disabled="fcBusy"
+            @cancel="showClearDialog = false"
+            @confirm="confirmClear"
+        >
             <p>{{ $t("flightPlanConfirmClear") }}</p>
             <p v-if="canUseFC" class="mt-2" data-testid="flight-plan-clear-fc">{{ $t("flightPlanConfirmClearFC") }}</p>
-
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="showClearDialog = false">
-                        {{ $t("cancel") }}
-                    </UButton>
-                    <UButton color="error" :disabled="fcBusy" @click="confirmClear">
-                        {{ $t("flightPlanClearPlan") }}
-                    </UButton>
-                </div>
-            </template>
-        </Dialog>
+        </ConfirmDialog>
 
         <!-- Load-from-FC Confirmation Dialog. On opening the tab it is a choice between two plans, which
              has to be made. After Load from FC it asks, as Read mission (MAVLink) does, whether to replace
              the plan. -->
-        <Dialog
-            v-model="showLoadPromptDialog"
+        <ConfirmDialog
+            :open="showLoadPromptDialog"
             :title="$t(loadAsked ? 'mavlinkPlanReplaceTitle' : 'flightPlanLoadPromptTitle')"
             :closeable="loadAsked"
+            :confirm-label="$t(loadAsked ? 'mavlinkPlanReplace' : 'flightPlanLoadFromFC')"
+            :cancel-label="$t(loadAsked ? 'mavlinkPlanKeep' : 'flightPlanKeepLocal')"
+            :disabled="fcBusy"
+            cancel-testid="flight-plan-load-keep"
+            confirm-testid="flight-plan-load-confirm"
+            @cancel="showLoadPromptDialog = false"
+            @confirm="confirmLoadFromFC"
         >
             <p v-if="loadAsked">{{ $t("flightPlanLoadReplaceBody", { current: askedCount }) }}</p>
             <p v-else>{{ $t("flightPlanLoadPromptBody") }}</p>
-
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <UButton
-                        variant="soft"
-                        color="neutral"
-                        data-testid="flight-plan-load-keep"
-                        @click="showLoadPromptDialog = false"
-                    >
-                        {{ $t(loadAsked ? "mavlinkPlanKeep" : "flightPlanKeepLocal") }}
-                    </UButton>
-                    <UButton
-                        color="primary"
-                        :disabled="fcBusy"
-                        data-testid="flight-plan-load-confirm"
-                        @click="confirmLoadFromFC"
-                    >
-                        {{ $t(loadAsked ? "mavlinkPlanReplace" : "flightPlanLoadFromFC") }}
-                    </UButton>
-                </div>
-            </template>
-        </Dialog>
+        </ConfirmDialog>
     </BaseTab>
 </template>
 
@@ -185,7 +168,7 @@ import { until } from "@vueuse/core";
 import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
-import Dialog from "@/components/elements/Dialog.vue";
+import ConfirmDialog from "@/components/elements/ConfirmDialog.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import WaypointList from "./FlightPlan/WaypointList.vue";
 import WaypointEditor from "./FlightPlan/WaypointEditor.vue";

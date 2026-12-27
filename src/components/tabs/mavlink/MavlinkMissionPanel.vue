@@ -80,7 +80,18 @@ If not, see <http://www.gnu.org/licenses/>.
             </div>
         </template>
 
-        <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
+        <!-- With nothing to confirm, the one button closes. -->
+        <ConfirmDialog
+            :open="confirming !== null"
+            :title="confirmTitle"
+            :confirm-label="control.missionActive ? undefined : confirmLabel"
+            :cancel-label="control.missionActive ? $t('close') : undefined"
+            :color="shown === 'clear' ? 'error' : 'primary'"
+            cancel-testid="mavlink-mission-cancel"
+            confirm-testid="mavlink-mission-confirm"
+            @cancel="cancel()"
+            @confirm="confirm"
+        >
             <!-- The firmware refuses a change to the mission it flies, and accepts it while paused. -->
             <p v-if="control.missionActive" data-testid="mavlink-mission-pause-first">
                 {{ $t("mavlinkMissionPauseFirst") }}
@@ -109,28 +120,17 @@ If not, see <http://www.gnu.org/licenses/>.
                     }}
                 </p>
             </template>
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <!-- With nothing to confirm, the one button closes. -->
-                    <UButton variant="soft" color="neutral" data-testid="mavlink-mission-cancel" @click="cancel()">
-                        {{ $t(control.missionActive ? "close" : "cancel") }}
-                    </UButton>
-                    <UButton
-                        v-if="!control.missionActive"
-                        :color="shown === 'clear' ? 'error' : 'primary'"
-                        data-testid="mavlink-mission-confirm"
-                        @click="confirm"
-                    >
-                        {{ confirmLabel }}
-                    </UButton>
-                </div>
-            </template>
-        </Dialog>
+        </ConfirmDialog>
 
-        <Dialog
-            :model-value="planRead.question !== null"
+        <ConfirmDialog
+            :open="planRead.question !== null"
             :title="$t('mavlinkPlanReplaceTitle')"
-            @update:model-value="planRead.cancel()"
+            :confirm-label="$t('mavlinkPlanReplace')"
+            :cancel-label="$t('mavlinkPlanKeep')"
+            cancel-testid="mavlink-plan-keep"
+            confirm-testid="mavlink-plan-replace"
+            @cancel="planRead.cancel()"
+            @confirm="planRead.confirm()"
         >
             <template v-if="planRead.question">
                 <p>
@@ -141,22 +141,9 @@ If not, see <http://www.gnu.org/licenses/>.
                         })
                     }}
                 </p>
-                <ul v-if="questionUnreadable.length" class="list-disc ps-5 mt-2" data-testid="mavlink-plan-unreadable">
-                    <li v-for="line in questionUnreadable" :key="line">{{ line }}</li>
-                </ul>
-                <p class="mt-2">{{ $t("mavlinkPlanReadLimits") }}</p>
+                <div class="mt-2 space-y-2"><MavlinkPlanUnreadable :entries="planRead.question.unreadable" /></div>
             </template>
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" data-testid="mavlink-plan-keep" @click="planRead.cancel()">
-                        {{ $t("mavlinkPlanKeep") }}
-                    </UButton>
-                    <UButton data-testid="mavlink-plan-replace" @click="planRead.confirm()">
-                        {{ $t("mavlinkPlanReplace") }}
-                    </UButton>
-                </div>
-            </template>
-        </Dialog>
+        </ConfirmDialog>
     </UiBox>
 </template>
 
@@ -165,12 +152,12 @@ import { computed } from "vue";
 import { storeToRefs } from "pinia";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
-import Dialog from "@/components/elements/Dialog.vue";
+import ConfirmDialog from "@/components/elements/ConfirmDialog.vue";
 import MavlinkMissionList from "./MavlinkMissionList.vue";
 import MavlinkMissionNotice from "./MavlinkMissionNotice.vue";
+import MavlinkPlanUnreadable from "./MavlinkPlanUnreadable.vue";
 import { useMavlinkConfirmation } from "@/composables/useMavlinkConfirmation";
 import { useFlightPlan } from "@/composables/useFlightPlan";
-import { useUnreadableLines } from "@/composables/useUnreadableLines";
 import { MAV_MISSION_RESULT } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
 import { useMavlinkStore } from "@/stores/mavlink";
@@ -270,9 +257,6 @@ const notes = computed(() => {
 const pendingLosses = computed(() =>
     mission.planAsItems(plan.value).losses.map((loss) => t(NOTE_KEYS[loss.kind], { waypoint: loss.waypoint + 1 })),
 );
-
-const unreadableLines = useUnreadableLines();
-const questionUnreadable = computed(() => unreadableLines(planRead.question?.unreadable));
 
 function confirm(): void {
     const action = take();

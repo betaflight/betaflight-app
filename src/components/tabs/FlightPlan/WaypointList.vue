@@ -122,30 +122,26 @@
     </UiBox>
 
     <!-- Delete Confirmation Dialog -->
-    <Dialog v-model="showDeleteDialog" :title="$t('flightPlanDeleteWaypointTitle')">
+    <ConfirmDialog
+        :open="showDeleteDialog"
+        :title="$t('flightPlanDeleteWaypointTitle')"
+        :confirm-label="$t('delete')"
+        color="error"
+        @cancel="showDeleteDialog = false"
+        @confirm="confirmDelete"
+    >
         <p>{{ $t("flightPlanDeleteWaypointConfirm", { number: deleteNumber }) }}</p>
-
-        <template #footer>
-            <div class="flex flex-wrap gap-2 justify-end">
-                <UButton variant="soft" color="neutral" @click="showDeleteDialog = false">
-                    {{ $t("cancel") }}
-                </UButton>
-                <UButton color="error" @click="confirmDelete">
-                    {{ $t("delete") }}
-                </UButton>
-            </div>
-        </template>
-    </Dialog>
+    </ConfirmDialog>
 </template>
 
 <script setup lang="ts">
 import { nextTick, onScopeDispose, ref, watch } from "vue";
-import Dialog from "@/components/elements/Dialog.vue";
+import ConfirmDialog from "@/components/elements/ConfirmDialog.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { useTranslation } from "i18next-vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { roundMinutes, useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
-import { COORDINATE_DECIMALS, MINUTES_UNIT } from "@/js/flight_plan_limits";
+import { COORDINATE_DECIMALS, MINUTES_UNIT, WAYPOINT_PATTERN_KEYS } from "@/js/flight_plan_limits";
 
 const {
     waypoints,
@@ -305,12 +301,10 @@ const confirmDelete = async () => {
     }, 0);
 };
 
-const PATTERN_KEYS: Record<string, string | undefined> = {
-    none: "flightPlanPatternNone",
-    figure8: "flightPlanPatternFigure8",
-    orbit: "flightPlanPatternOrbit",
+const getPatternLabel = (pattern: string) => {
+    const key = WAYPOINT_PATTERN_KEYS[pattern];
+    return key ? t(key) : pattern;
 };
-const getPatternLabel = (pattern: string) => (PATTERN_KEYS[pattern] ? t(PATTERN_KEYS[pattern]) : pattern);
 
 // Drag and drop handlers
 const handleDragStart = (event: DragEvent, uid: string) => {

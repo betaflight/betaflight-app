@@ -58,6 +58,27 @@ const MODIFIER_TYPES: ReadonlySet<string> = new Set(["alt_change", "delay", "yaw
 export const isModifierWaypointType = (type: string | undefined): boolean =>
     type !== undefined && MODIFIER_TYPES.has(type);
 
+/**
+ * The kinds of waypoint and of hold pattern, each with the key of its name, in the order they are offered.
+ * The firmware's CLI names them the same in capitals.
+ */
+export const WAYPOINT_TYPE_KEYS: Readonly<Record<string, string | undefined>> = {
+    flyover: "flightPlanTypeFlyover",
+    flyby: "flightPlanTypeFlyby",
+    hold: "flightPlanTypeHold",
+    land: "flightPlanTypeLand",
+    takeoff: "flightPlanTypeTakeoff",
+    alt_change: "flightPlanTypeAltChange",
+    delay: "flightPlanTypeDelay",
+    yaw_rate: "flightPlanTypeYawRate",
+    rtl: "flightPlanTypeRtl",
+};
+export const WAYPOINT_PATTERN_KEYS: Readonly<Record<string, string | undefined>> = {
+    none: "flightPlanPatternNone",
+    figure8: "flightPlanPatternFigure8",
+    orbit: "flightPlanPatternOrbit",
+};
+
 /** Unit symbols of a duration. Like the app's other unit symbols (ft, m, kn), they are not translated. */
 export const MINUTES_UNIT = "min";
 export const HOURS_UNIT = "h";

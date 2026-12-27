@@ -78,11 +78,8 @@ If not, see <http://www.gnu.org/licenses/>.
             </output>
 
             <div class="flex justify-end ms-auto">
-                <!-- One button that is Connect or Disconnect, not two that replace each other: Disconnect
-                     keeps the keyboard's focus when it becomes Connect. While connecting, the button
-                     shows progress and keeps its name, and the state beside it says "Connecting…"; a
-                     button that shows progress is disabled by the UI library and drops the focus then
-                     (betaflight-app issue 5994). -->
+                <!-- One button, not two that replace each other: it keeps the keyboard's focus when its
+                     name changes. A button that shows progress drops the focus (betaflight-app issue 5994). -->
                 <UButton
                     :color="connected ? 'neutral' : 'primary'"
                     :variant="connected ? 'soft' : 'solid'"
@@ -117,19 +114,19 @@ If not, see <http://www.gnu.org/licenses/>.
             </p>
         </UiBox>
 
-        <Dialog v-model="confirmOpen" :title="$t('mavlinkDisconnectArmedTitle')">
+        <!-- Not the neutral colour of the Disconnect button that asked, as the tab's other confirmations
+             are: with an armed vehicle this can start its failsafe. -->
+        <ConfirmDialog
+            :open="confirmOpen"
+            :title="$t('mavlinkDisconnectArmedTitle')"
+            :confirm-label="$t('mavlinkDisconnect')"
+            color="error"
+            confirm-testid="mavlink-disconnect-confirm"
+            @cancel="confirmOpen = false"
+            @confirm="confirmDisconnect"
+        >
             <p>{{ $t("mavlinkDisconnectArmedBody") }}</p>
-            <template #footer>
-                <div class="flex flex-wrap gap-2 justify-end">
-                    <UButton variant="soft" color="neutral" @click="confirmOpen = false">{{ $t("cancel") }}</UButton>
-                    <!-- Not the neutral colour of the Disconnect button that asked, as the tab's other
-                         confirmations are: with an armed vehicle this can start its failsafe. -->
-                    <UButton color="error" data-testid="mavlink-disconnect-confirm" @click="confirmDisconnect">
-                        {{ $t("mavlinkDisconnect") }}
-                    </UButton>
-                </div>
-            </template>
-        </Dialog>
+        </ConfirmDialog>
     </UiBox>
 </template>
 
@@ -137,7 +134,7 @@ If not, see <http://www.gnu.org/licenses/>.
 import { computed, onMounted, ref, useId } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
-import Dialog from "@/components/elements/Dialog.vue";
+import ConfirmDialog from "@/components/elements/ConfirmDialog.vue";
 import { MAVLINK_BAUD_RATES, useMavlinkConnection } from "@/composables/useMavlinkConnection";
 import { useMavlinkGcsFailsafe } from "@/composables/useMavlinkGcsFailsafe";
 import { useMavlinkStore } from "@/stores/mavlink";

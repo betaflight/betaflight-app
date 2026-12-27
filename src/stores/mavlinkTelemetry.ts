@@ -107,7 +107,6 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
     const battery = shallowRef<MavlinkBattery | null>(null);
     const gps = shallowRef<MavlinkGps | null>(null);
     const hud = shallowRef<MavlinkHud | null>(null);
-    const position = shallowRef<MavlinkPosition | null>(null);
     const home = shallowRef<MavlinkHome | null>(null);
     /**
      * The last position reported with a GPS fix; null for a vehicle that never had one. The firmware sends
@@ -172,15 +171,15 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
                 };
                 break;
             case "GLOBAL_POSITION_INT":
-                position.value = {
-                    lat: frame.fields.lat / 1e7,
-                    lon: frame.fields.lon / 1e7,
-                    altAmsl: frame.fields.alt / 1000,
-                    altRelative: frame.fields.relative_alt / 1000,
-                    heading: frame.fields.hdg === 0xffff ? null : frame.fields.hdg / 100,
-                };
                 if (hasFix.value) {
-                    lastFix.value = { ...position.value, at: Date.now() };
+                    lastFix.value = {
+                        lat: frame.fields.lat / 1e7,
+                        lon: frame.fields.lon / 1e7,
+                        altAmsl: frame.fields.alt / 1000,
+                        altRelative: frame.fields.relative_alt / 1000,
+                        heading: frame.fields.hdg === 0xffff ? null : frame.fields.hdg / 100,
+                        at: Date.now(),
+                    };
                 }
                 break;
             case "EXTENDED_SYS_STATE":
@@ -234,7 +233,6 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
         battery.value = null;
         gps.value = null;
         hud.value = null;
-        position.value = null;
         home.value = null;
         lastFix.value = null;
         landedState.value = null;
@@ -249,9 +247,9 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
     // a vehicle passes through null, so compare with the last vehicle there was. vehicleId also changes when
     // another aircraft reuses the old one's ids.
     // The store can be made after a vehicle was adopted (the Fly view opens later): that vehicle counts.
-    let lastVehicle: number | null = mavlink.vehicle ? mavlink.vehicleId : null;
+    let lastVehicle: number | null = mavlink.vehicleKey;
     watch(
-        () => (mavlink.vehicle ? mavlink.vehicleId : null),
+        () => mavlink.vehicleKey,
         (vehicle) => {
             if (vehicle === null) {
                 return;
@@ -288,7 +286,6 @@ export const useMavlinkTelemetryStore = defineStore("mavlinkTelemetry", () => {
         battery,
         gps,
         hud,
-        position,
         home,
         lastFix,
         hasFix,

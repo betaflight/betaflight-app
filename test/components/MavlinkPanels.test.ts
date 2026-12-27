@@ -158,7 +158,7 @@ const mountOptions = {
     global: {
         renderStubDefaultSlot: true,
         mocks: { $t: (key: string) => key },
-        stubs: { Dialog: DialogStub },
+        stubs: { Dialog: DialogStub, ConfirmDialog: false, SettingNumberRow: false, MavlinkPlanUnreadable: false },
     },
 };
 
@@ -166,7 +166,14 @@ const mountOptions = {
 const missionMountOptions = {
     global: {
         ...mountOptions.global,
-        stubs: { Dialog: DialogStub, MavlinkMissionList: false, MavlinkMissionNotice: false },
+        stubs: {
+            Dialog: DialogStub,
+            ConfirmDialog: false,
+            SettingNumberRow: false,
+            MavlinkPlanUnreadable: false,
+            MavlinkMissionList: false,
+            MavlinkMissionNotice: false,
+        },
     },
 };
 

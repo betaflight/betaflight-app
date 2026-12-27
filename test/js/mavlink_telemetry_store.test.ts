@@ -183,6 +183,7 @@ describe("useMavlinkTelemetryStore", () => {
     });
 
     it("reads the fused position and the home point", () => {
+        transport.receive(gpsFixFrame(3));
         transport.receive(
             vehicleFrame("GLOBAL_POSITION_INT", {
                 time_boot_ms: 0,
@@ -196,7 +197,13 @@ describe("useMavlinkTelemetryStore", () => {
                 hdg: 9000,
             }),
         );
-        expect(telemetry.position).toEqual({ lat: -33.7, lon: 151.2, altAmsl: 45.5, altRelative: 12.25, heading: 90 });
+        expect(telemetry.lastFix).toMatchObject({
+            lat: -33.7,
+            lon: 151.2,
+            altAmsl: 45.5,
+            altRelative: 12.25,
+            heading: 90,
+        });
 
         transport.receive(
             vehicleFrame("HOME_POSITION", {
@@ -216,6 +223,7 @@ describe("useMavlinkTelemetryStore", () => {
     });
 
     it("reads an unknown heading as no data", () => {
+        transport.receive(gpsFixFrame(3));
         transport.receive(
             vehicleFrame("GLOBAL_POSITION_INT", {
                 time_boot_ms: 0,
@@ -229,7 +237,7 @@ describe("useMavlinkTelemetryStore", () => {
                 hdg: 0xffff,
             }),
         );
-        expect(telemetry.position?.heading).toBeNull();
+        expect(telemetry.lastFix?.heading).toBeNull();
     });
 
     it("ignores another system's telemetry", () => {

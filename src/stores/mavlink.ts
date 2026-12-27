@@ -70,6 +70,8 @@ export const useMavlinkStore = defineStore("mavlink", () => {
      * even one reusing the same ids, so state read from the old one can be dropped.
      */
     const vehicleId = ref(0);
+    /** Which vehicle is on the link: null with none, and another number for every vehicle adopted. */
+    const vehicleKey = computed(() => (vehicle.value ? vehicleId.value : null));
     const lastHeartbeatAt = ref(0);
     const autopilotVersion = shallowRef<MavlinkAutopilotVersion | null>(null);
     /** The requests for AUTOPILOT_VERSION ended without an answer; what the vehicle supports stays unknown. */
@@ -95,8 +97,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     );
     /**
      * Why there is no vehicle to show or command, as the key of its text, or null when there is one. An
-     * open link that has not heard a heartbeat yet is not "not connected": the boxes say which it is,
-     * and what to do about it. The MAVLink box has its own, shorter words for the same two states.
+     * open link that has not heard a heartbeat yet is not "not connected".
      */
     const noVehicleNote = computed(() => {
         if (status.value !== "connected") {
@@ -368,6 +369,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
         vehicle,
         noVehicleNote,
         vehicleId,
+        vehicleKey,
         lastHeartbeatAt,
         autopilotVersion,
         versionSettled,

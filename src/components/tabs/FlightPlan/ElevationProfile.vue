@@ -105,43 +105,24 @@
                     <!-- Terrain line (ground elevation profile) -->
                     <path v-if="terrainLinePath" :d="terrainLinePath" class="terrain-line" />
 
-                    <!-- Average ground elevation reference line -->
-                    <line
-                        v-if="groundKnown"
-                        :x1="padding.left"
-                        :y1="scaleY(groundElevation)"
-                        :x2="chartWidth - padding.right"
-                        :y2="scaleY(groundElevation)"
-                        class="ground-line"
-                    />
-                    <text
-                        v-if="groundKnown"
-                        :x="chartWidth - padding.right - 5"
-                        :y="scaleY(groundElevation) - 3"
-                        class="ground-label"
-                        text-anchor="end"
-                    >
-                        {{ $t("flightPlanAvgGround") }}
-                    </text>
-
-                    <!-- Maximum ground elevation reference line -->
-                    <line
-                        v-if="groundKnown"
-                        :x1="padding.left"
-                        :y1="scaleY(maxGroundElevation)"
-                        :x2="chartWidth - padding.right"
-                        :y2="scaleY(maxGroundElevation)"
-                        class="max-ground-line"
-                    />
-                    <text
-                        v-if="groundKnown"
-                        :x="chartWidth - padding.right - 5"
-                        :y="scaleY(maxGroundElevation) - 3"
-                        class="max-ground-label"
-                        text-anchor="end"
-                    >
-                        {{ $t("flightPlanMaxGround") }}
-                    </text>
+                    <!-- Average and maximum ground elevation reference lines -->
+                    <template v-for="line in groundLines" :key="line.name">
+                        <line
+                            :x1="padding.left"
+                            :y1="scaleY(line.elevation)"
+                            :x2="chartWidth - padding.right"
+                            :y2="scaleY(line.elevation)"
+                            :class="`${line.name}-line`"
+                        />
+                        <text
+                            :x="chartWidth - padding.right - 5"
+                            :y="scaleY(line.elevation) - 3"
+                            class="ground-label"
+                            text-anchor="end"
+                        >
+                            {{ $t(line.label) }}
+                        </text>
+                    </template>
 
                     <!-- Elevation area fill -->
                     <path :d="areaPath" class="elevation-area" />
@@ -410,6 +391,14 @@ const maxAltitude = computed(() => {
 
 // Ground at or below sea level is ground too: whether it is known is not read from its value.
 const groundKnown = computed(() => terrainSamples.value.length > 0);
+const groundLines = computed(() =>
+    groundKnown.value
+        ? [
+              { name: "ground", elevation: groundElevation.value, label: "flightPlanAvgGround" },
+              { name: "max-ground", elevation: maxGroundElevation.value, label: "flightPlanMaxGround" },
+          ]
+        : [],
+);
 const groundText = (elevation: number) =>
     groundKnown.value ? `${formatAltitude(elevation)} ${t("flightPlanAmsl")}` : t("flightPlanNoValue");
 
@@ -971,6 +960,7 @@ watch(
         stroke-dasharray: 4, 2;
     }
 
+    /* Both in the text colour: the error colour is too dim for small text on a dark background. */
     .ground-label {
         fill: var(--surface-900);
         font-size: 11px;
@@ -982,14 +972,6 @@ watch(
         stroke: var(--error-500);
         stroke-width: 1;
         stroke-dasharray: 2, 2;
-    }
-
-    /* In the text colour: the error colour is too dim for small text on a dark background. */
-    .max-ground-label {
-        fill: var(--surface-900);
-        font-size: 11px;
-        font-family: sans-serif;
-        font-weight: bold;
     }
 
     .tooltip-bg {
