@@ -328,6 +328,9 @@ describe("MavlinkLinkPanel", () => {
         });
         const wrapper = shallowMount(MavlinkLinkPanel, mountOptions);
         const state = () => wrapper.find('[data-testid="mavlink-link-state"]').text();
+        // No link is a warning too, as in the boxes below.
+        expect(state()).toBe("mavlinkNotConnected");
+        expect(wrapper.find('[data-testid="mavlink-link-state"]').classes()).not.toContain("text-muted");
         await mavlink.connect("tcp://127.0.0.1:5762");
         await flushPromises();
         expect(state()).toBe("mavlinkNoVehicle");

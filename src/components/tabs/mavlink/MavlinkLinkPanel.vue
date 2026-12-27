@@ -64,11 +64,17 @@ If not, see <http://www.gnu.org/licenses/>.
                 />
             </SettingRow>
 
+            <!-- No link and a lost vehicle are warnings, in the form of MavlinkWarningNote; the rest is a plain state. -->
             <output
-                :class="['text-sm', stateKey === 'mavlinkVehicleLost' ? 'text-[var(--warning-700)]' : 'text-muted']"
+                :class="
+                    stateWarns
+                        ? 'flex items-center gap-2 text-xs px-2 py-1.5 rounded bg-[var(--warning-500)]/15 text-[var(--warning-700)]'
+                        : 'text-sm text-muted'
+                "
                 data-testid="mavlink-link-state"
             >
-                {{ $t(stateKey) }}
+                <UIcon v-if="stateWarns" name="i-lucide-alert-triangle" class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ $t(stateKey) }}</span>
             </output>
 
             <div class="flex justify-end ms-auto">
@@ -168,6 +174,8 @@ const stateKey = computed(() => {
     }
     return mavlink.vehicleAlive ? "mavlinkLinkVehicleConnected" : "mavlinkVehicleLost";
 });
+
+const stateWarns = computed(() => stateKey.value === "mavlinkNotConnected" || stateKey.value === "mavlinkVehicleLost");
 
 const targetNoteId = useId();
 /** Why Connect is off for what the field holds; null when it is not. */

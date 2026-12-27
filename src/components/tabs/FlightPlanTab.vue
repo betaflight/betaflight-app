@@ -27,9 +27,9 @@
                 <MavlinkWarningNote v-if="isConnected && !fcHasFlightPlan" data-testid="flight-plan-no-msp">
                     {{ $t("flightPlanFCUnsupported") }}
                 </MavlinkWarningNote>
-                <p v-else-if="!isConnected" class="text-sm text-muted" data-testid="flight-plan-not-connected">
+                <MavlinkWarningNote v-else-if="!isConnected" data-testid="flight-plan-not-connected">
                     {{ $t("flightPlanFCNotConnected") }}
-                </p>
+                </MavlinkWarningNote>
 
                 <UiBox v-if="storageError" role="alert" highlight data-testid="flight-plan-storage-error">
                     <p class="text-sm">{{ storageError }}</p>
