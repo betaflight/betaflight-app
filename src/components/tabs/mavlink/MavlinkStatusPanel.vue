@@ -20,15 +20,14 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkStatusTitle')">
-        <p
+        <MavlinkWarningNote
             v-if="mavlink.noVehicleNote"
-            class="text-sm text-muted"
             :data-testid="mavlink.status === 'connected' ? 'mavlink-waiting' : undefined"
         >
             {{ $t(mavlink.noVehicleNote) }}
-        </p>
+        </MavlinkWarningNote>
         <template v-else-if="vehicle">
-            <!-- Seen here, said once: the Link box's state line announces the loss in both views. -->
+            <!-- Seen here, said once: the MAVLink box's state line announces the loss in both views. -->
             <UiBox v-if="!mavlink.vehicleAlive" highlight data-testid="mavlink-status-lost">
                 <p class="text-sm">
                     {{ $t("mavlinkVehicleLost") }}
@@ -66,6 +65,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import MavlinkWarningNote from "./MavlinkWarningNote.vue";
 import { computed, onUnmounted, ref } from "vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { MAV_AUTOPILOT, MAV_STATE } from "@/js/protocols/mavlink/definitions";

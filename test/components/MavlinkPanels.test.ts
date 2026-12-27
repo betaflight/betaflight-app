@@ -270,7 +270,7 @@ describe("MavlinkLinkPanel", () => {
         expect(describedBy()).toBe(note.attributes("id"));
     });
 
-    it("says that a vehicle went silent once, in the Link box, and only shows it in the Vehicle box", async () => {
+    it("says that a vehicle went silent once, in the MAVLink box, and only shows it in the Vehicle box", async () => {
         vi.useFakeTimers();
         onTestFinished(() => void vi.useRealTimers());
         const transport = new FakeTransport();

@@ -192,9 +192,9 @@ If not, see <http://www.gnu.org/licenses/>.
                 </div>
 
                 <!-- Why buttons are off: one reason for all of them, or the ones for single buttons. -->
-                <p v-if="blockedNote" class="text-sm text-muted" data-testid="mavlink-guided-blocked">
+                <MavlinkWarningNote v-if="blockedNote" data-testid="mavlink-guided-blocked">
                     {{ $t(blockedNote) }}
-                </p>
+                </MavlinkWarningNote>
                 <ul
                     v-else-if="flightStateNote || buttonNotes.length > 0"
                     class="text-sm text-muted flex flex-col gap-1"
@@ -263,6 +263,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import MavlinkWarningNote from "./MavlinkWarningNote.vue";
 import { computed, ref, useId, watch, type Ref } from "vue";
 import { useTranslation } from "i18next-vue";
 import { Feature } from "ol";

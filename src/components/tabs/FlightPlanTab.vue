@@ -7,7 +7,8 @@
                 <WikiButton docUrl="flight_plan" />
             </div>
 
-            <p class="text-sm text-muted mb-2">{{ $t("flightPlanIntro") }}</p>
+            <!-- The box below has its title on its border, half above it: the margin keeps the two apart. -->
+            <p class="text-sm text-muted mb-5">{{ $t("flightPlanIntro") }}</p>
 
             <!-- The MAVLink link is optional and serves both views. -->
             <MavlinkLinkPanel class="mb-4" />
@@ -23,9 +24,9 @@
                 data-testid="flight-plan-view-plan"
             >
                 <!-- Why Load from FC and Save to FC are off. -->
-                <p v-if="isConnected && !fcHasFlightPlan" class="text-sm text-muted" data-testid="flight-plan-no-msp">
+                <MavlinkWarningNote v-if="isConnected && !fcHasFlightPlan" data-testid="flight-plan-no-msp">
                     {{ $t("flightPlanFCUnsupported") }}
-                </p>
+                </MavlinkWarningNote>
                 <p v-else-if="!isConnected" class="text-sm text-muted" data-testid="flight-plan-not-connected">
                     {{ $t("flightPlanFCNotConnected") }}
                 </p>
@@ -193,6 +194,7 @@ import ElevationProfile from "./FlightPlan/ElevationProfile.vue";
 import SubtabNav from "@/components/elements/SubtabNav.vue";
 import MavlinkLinkPanel from "./mavlink/MavlinkLinkPanel.vue";
 import MavlinkMissionPanel from "./mavlink/MavlinkMissionPanel.vue";
+import MavlinkWarningNote from "./mavlink/MavlinkWarningNote.vue";
 import MavlinkPlanLoadedNotice from "./mavlink/MavlinkPlanLoadedNotice.vue";
 import MavlinkVehicleMission from "./mavlink/MavlinkVehicleMission.vue";
 import MavlinkGuidedPanel from "./mavlink/MavlinkGuidedPanel.vue";

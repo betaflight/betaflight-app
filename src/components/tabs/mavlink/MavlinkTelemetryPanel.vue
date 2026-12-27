@@ -20,9 +20,9 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox type="neutral" :title="$t('mavlinkTelemetryTitle')">
-        <p v-if="mavlink.noVehicleNote" class="text-sm text-muted" data-testid="mavlink-telemetry-no-vehicle">
+        <MavlinkWarningNote v-if="mavlink.noVehicleNote" data-testid="mavlink-telemetry-no-vehicle">
             {{ $t(mavlink.noVehicleNote) }}
-        </p>
+        </MavlinkWarningNote>
         <template v-else>
             <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 text-sm">
                 <dt>{{ $t("mavlinkAttitude") }}</dt>
@@ -103,6 +103,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import MavlinkWarningNote from "./MavlinkWarningNote.vue";
 import { computed } from "vue";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";

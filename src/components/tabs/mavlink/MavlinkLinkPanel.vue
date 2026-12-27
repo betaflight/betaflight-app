@@ -19,7 +19,7 @@ License along with this software.
 If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-    <UiBox type="neutral" :title="$t('mavlinkLinkTitle')" :help="$t('mavlinkLinkHelp')">
+    <UiBox type="neutral" :title="$t('mavlinkLinkTitle')" icon="i-lucide-satellite-dish" :help="$t('mavlinkLinkHelp')">
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
             <SettingRow :label="$t('mavlinkTarget')" :help="$t('mavlinkTargetHelp')">
                 <!-- The add-port button sits inside the field, so the field is as wide as the select below. -->

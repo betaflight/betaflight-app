@@ -20,12 +20,12 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <div class="flex flex-col gap-2">
-        <p v-if="mavlink.noVehicleNote" class="text-sm text-muted" data-testid="mavlink-mission-no-vehicle">
+        <MavlinkWarningNote v-if="mavlink.noVehicleNote" data-testid="mavlink-mission-no-vehicle">
             {{ $t(mavlink.noVehicleNote) }}
-        </p>
-        <p v-else-if="mavlink.missionUnsupported" class="text-sm text-muted" data-testid="mavlink-mission-unsupported">
+        </MavlinkWarningNote>
+        <MavlinkWarningNote v-else-if="mavlink.missionUnsupported" data-testid="mavlink-mission-unsupported">
             {{ $t("mavlinkMissionUnsupported") }}
-        </p>
+        </MavlinkWarningNote>
         <p v-else-if="mission.items === null" class="text-sm text-muted">{{ $t("mavlinkMissionNotRead") }}</p>
         <p v-else-if="mission.items.length === 0" class="text-sm text-muted">{{ $t("mavlinkMissionEmpty") }}</p>
         <template v-else>
@@ -77,6 +77,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import MavlinkWarningNote from "./MavlinkWarningNote.vue";
 import { computed } from "vue";
 import { useTranslation } from "i18next-vue";
 import { MAV_CMD, MAV_FRAME } from "@/js/protocols/mavlink/definitions";

@@ -9815,7 +9815,7 @@
         "message": "Plan a mission and save it to the flight controller over USB/MSP. A MAVLink link is optional: with one open, the mission can also be read and uploaded over MAVLink, and the Fly view shows telemetry and guided flight."
     },
     "mavlinkLinkTitle": {
-        "message": "Link"
+        "message": "MAVLink"
     },
     "mavlinkLinkHelp": {
         "message": "Connect to a port that runs MAVLink telemetry (set one in the Ports tab), a telemetry radio, or SITL's UART2. The USB/MSP connection stays as it is."
@@ -9867,7 +9867,7 @@
         "message": "Not connected."
     },
     "mavlinkNoLinkNote": {
-        "message": "No MAVLink link is open. Connect in the Link box at the top of this tab.",
+        "message": "No MAVLink link is open. Connect in the MAVLink box at the top of this tab.",
         "description": "Shown in the boxes that need a vehicle, while the MAVLink link is closed"
     },
     "mavlinkNoVehicle": {

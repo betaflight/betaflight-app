@@ -96,7 +96,7 @@ export const useMavlinkStore = defineStore("mavlink", () => {
     /**
      * Why there is no vehicle to show or command, as the key of its text, or null when there is one. An
      * open link that has not heard a heartbeat yet is not "not connected": the boxes say which it is,
-     * and what to do about it. The Link box has its own, shorter words for the same two states.
+     * and what to do about it. The MAVLink box has its own, shorter words for the same two states.
      */
     const noVehicleNote = computed(() => {
         if (status.value !== "connected") {

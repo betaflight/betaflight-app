@@ -31,9 +31,9 @@ If not, see <http://www.gnu.org/licenses/>.
                 {{ control.currentMode.name }}
             </UBadge>
         </template>
-        <p v-if="mavlink.noVehicleNote" class="text-sm text-muted" data-testid="mavlink-control-no-vehicle">
+        <MavlinkWarningNote v-if="mavlink.noVehicleNote" data-testid="mavlink-control-no-vehicle">
             {{ $t(mavlink.noVehicleNote) }}
-        </p>
+        </MavlinkWarningNote>
         <template v-else>
             <SettingRow :label="$t('mavlinkFlightMode')">
                 <USelect
@@ -132,6 +132,7 @@ If not, see <http://www.gnu.org/licenses/>.
 </template>
 
 <script setup lang="ts">
+import MavlinkWarningNote from "./MavlinkWarningNote.vue";
 import { computed } from "vue";
 import { useTranslation } from "i18next-vue";
 import UiBox from "@/components/elements/UiBox.vue";
