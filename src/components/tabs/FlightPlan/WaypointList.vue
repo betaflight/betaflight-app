@@ -41,10 +41,12 @@
                     </div>
                     <div class="waypoint-details">
                         <template v-if="waypoint.type === 'alt_change'">
-                            {{ $t("flightPlanTypeAltChange") }} → {{ formatAltitude(waypoint.altitude) }} AMSL
+                            {{ $t("flightPlanTypeAltChange") }} → {{ formatAltitude(waypoint.altitude) }}
+                            {{ $t("flightPlanAmsl") }}
                         </template>
                         <template v-else-if="waypoint.type === 'delay'">
-                            {{ $t("flightPlanTypeDelay") }}: {{ roundMinutes(waypoint.duration) }}min
+                            {{ $t("flightPlanTypeDelay") }}: {{ roundMinutes(waypoint.duration) }}
+                            {{ $t("flightPlanMinutesUnit") }}
                         </template>
                         <template v-else-if="waypoint.type === 'yaw_rate'">
                             {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }}°/s
@@ -53,10 +55,12 @@
                             {{ $t("flightPlanRtlDetails") }}
                         </template>
                         <template v-else>
-                            {{ formatAltitude(waypoint.altitude) }} AMSL - {{ formatSpeed(waypoint.speed) }} -
+                            {{ formatAltitude(waypoint.altitude) }} {{ $t("flightPlanAmsl") }} -
+                            {{ formatSpeed(waypoint.speed) }} -
                             {{ getWaypointTypeLabel(waypoint.type) }}
                             <span v-if="waypoint.type === 'hold'" class="hold-details">
-                                ({{ roundMinutes(waypoint.duration) }}min, {{ getPatternLabel(waypoint.pattern) }})
+                                ({{ roundMinutes(waypoint.duration) }} {{ $t("flightPlanMinutesUnit") }},
+                                {{ getPatternLabel(waypoint.pattern) }})
                             </span>
                         </template>
                     </div>

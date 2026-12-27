@@ -32,16 +32,21 @@ If not, see <http://www.gnu.org/licenses/>.
             <div class="flex flex-col gap-2">
                 <!-- First in the column, so on a narrow screen they sit directly below the map. -->
                 <div class="grid grid-cols-2 gap-2">
-                    <UButton :disabled="!ready" variant="soft" data-testid="mavlink-pause" @click="run(control.pause)">
+                    <UButton
+                        :disabled="!urgentReady"
+                        variant="soft"
+                        data-testid="mavlink-pause"
+                        @click="run(control.pause)"
+                    >
                         {{ $t("mavlinkGuidedPause") }}
                     </UButton>
-                    <UButton :disabled="!ready" color="warning" data-testid="mavlink-land" @click="ask('land')">
+                    <UButton :disabled="!urgentReady" color="warning" data-testid="mavlink-land" @click="ask('land')">
                         {{ $t("mavlinkGuidedLand") }}
                     </UButton>
                 </div>
 
                 <!-- The age changes each second: it stays out of the live region, which tells the state. -->
-                <p class="text-sm text-muted">
+                <p v-show="craftText" class="text-sm text-muted">
                     <output data-testid="mavlink-craft-state">{{ craftText }}</output>
                     <span v-if="craftAgeText" data-testid="mavlink-craft-age">{{ " " + craftAgeText }}</span>
                 </p>
@@ -168,10 +173,17 @@ If not, see <http://www.gnu.org/licenses/>.
                 </output>
             </div>
         </div>
+        <!-- Below the controls, so that Pause and Land stay directly under the map on a narrow screen. -->
+        <p class="text-sm text-muted" data-testid="mavlink-guided-legend">{{ $t("mavlinkGuidedMapLegend") }}</p>
 
         <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
             <p>{{ confirmBody }}</p>
-            <ul v-if="confirmDetails.length" class="list-disc ps-5 mt-2" data-testid="mavlink-guided-details">
+            <ul
+                v-if="confirmDetails.length"
+                class="list-disc ps-5 mt-2"
+                aria-live="polite"
+                data-testid="mavlink-guided-details"
+            >
                 <li
                     v-for="detail in confirmDetails"
                     :key="detail.text"
@@ -270,6 +282,8 @@ const COORDINATE_FORMAT = { maximumFractionDigits: 7, useGrouping: false };
 const { confirming, ask, cancel, take } = useMavlinkConfirmation<Action>();
 
 const ready = computed(() => mavlink.vehicleAlive && !busy.value);
+/** Pause and Land do not wait for the answer to another command: they are what stops a flight. */
+const urgentReady = computed(() => mavlink.vehicleAlive);
 
 // Actions by flight state, as the vehicle reports it. An unknown state disables nothing, and Pause and Land
 // are never disabled by it: the report could be wrong.

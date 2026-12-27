@@ -65,7 +65,7 @@ export const DEFAULT_ORBIT_SETTINGS: OrbitSettings = { holdRadiusCm: 200, maxVel
 /** Something the conversion could not carry, by the plan's waypoint position (0-based). */
 export interface MissionLoss {
     waypoint: number;
-    kind: "figure8" | "yaw_rate" | "vertRate" | "yawBehaviour";
+    kind: "figure8" | "wingOrbit" | "yaw_rate" | "vertRate" | "yawBehaviour";
 }
 
 // The firmware's units: the Flight Plan tab rounds to these when it writes the CLI.
@@ -87,6 +87,11 @@ export function orbitPeriodDs(speedCmS: number, settings: OrbitSettings): number
     const cruiseMps = Math.max(cappedCmS / 100, FP_MIN_CRUISE_MPS);
     const rateRads = Math.min(cruiseMps, radiusM * FP_PATTERN_MAX_RATE_RADS) / radiusM;
     return Math.min(Math.round((10 * 2 * Math.PI) / rateRads), 0xffff);
+}
+
+/** A NAV_WAYPOINT with a pass radius is a fly-by; the firmware reads any radius but 0 as one. */
+export function isFlyBy(item: Pick<MissionItem, "param3">): boolean {
+    return item.param3 !== 0 && !Number.isNaN(item.param3);
 }
 
 /** Commands whose item has no position and no altitude, so no coordinate frame: MAV_FRAME_MISSION. */
@@ -118,7 +123,7 @@ function item(command: number, fields: Partial<MissionItem> = {}): MissionItem {
  */
 export function planToMissionItems(
     plan: readonly PlanWaypoint[],
-    options: { orbit?: OrbitSettings } = {},
+    options: { orbit?: OrbitSettings; fixedWing?: boolean } = {},
 ): { items: MissionItem[]; losses: MissionLoss[]; waypoints: number[] } {
     const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const items: MissionItem[] = [];
@@ -166,7 +171,13 @@ export function planToMissionItems(
                     // No MAVLink command flies a figure 8; it becomes a timed hold.
                     losses.push({ waypoint: index, kind: "figure8" });
                 }
-                if (wp.pattern === "none" || wp.pattern === "figure8") {
+                // A fixed wing circles at its loiter radius and cruise speed (flight_plan_nav_wing.c), which
+                // are not known here, so the turns of its orbit cannot be given: it becomes a timed hold.
+                const wingOrbit = options.fixedWing === true && wp.pattern !== "none" && wp.pattern !== "figure8";
+                if (wingOrbit) {
+                    losses.push({ waypoint: index, kind: "wingOrbit" });
+                }
+                if (wp.pattern === "none" || wp.pattern === "figure8" || wingOrbit) {
                     // The firmware reads LOITER_TIME as a hold with no pattern, LOITER_TURNS as an orbit.
                     items.push(item(MAV_CMD.NAV_LOITER_TIME, { ...position, param1: durationDs / 10 }));
                 } else {
@@ -339,12 +350,7 @@ export function missionItemsToPlan(
                 if (ds === null) {
                     return reject("value");
                 }
-                const type =
-                    it.command === MAV_CMD.NAV_LOITER_TIME
-                        ? "hold"
-                        : it.param3 > 0 || it.param3 < 0
-                          ? "flyby"
-                          : "flyover";
+                const type = it.command === MAV_CMD.NAV_LOITER_TIME ? "hold" : isFlyBy(it) ? "flyby" : "flyover";
                 return add(type, { ...place, duration: ds / MINUTES_TO_DECISECONDS });
             }
             case MAV_CMD.NAV_LOITER_TURNS: {
@@ -424,7 +430,7 @@ export function compareMissions(
         if (positional && Math.abs(got.speed - wanted.speed) > 0.01) {
             differences.push({ waypoint, kind: "speed" });
         }
-        if (wanted.item.command === MAV_CMD.NAV_WAYPOINT && wanted.item.param3 > 0 !== got.item.param3 > 0) {
+        if (wanted.item.command === MAV_CMD.NAV_WAYPOINT && isFlyBy(wanted.item) !== isFlyBy(got.item)) {
             differences.push({ waypoint, kind: "flyover" });
         }
         const wantedDuration = durationDs(wanted, orbit);

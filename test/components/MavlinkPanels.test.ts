@@ -879,6 +879,34 @@ describe("MavlinkGuidedPanel", () => {
         expect(pause).toHaveBeenCalledOnce();
     });
 
+    it("keeps Pause and Land available while another command waits for its answer", async () => {
+        let answer: (result: { result: number }) => void = () => {};
+        control.takeoff = vi.fn(
+            () => new Promise((resolve) => (answer = resolve)),
+        ) as unknown as typeof control.takeoff;
+        const pause = accepted();
+        control.pause = pause;
+        const wrapper = shallowMount(MavlinkGuidedPanel, mountOptions);
+        const disabled = (testId: string) =>
+            ((wrapper.findComponent(`[data-testid="${testId}"]`) as VueWrapper).props() as { disabled?: boolean })
+                .disabled;
+
+        await click(wrapper, "mavlink-takeoff");
+        await click(wrapper, "mavlink-guided-confirm");
+        expect(control.takeoff).toHaveBeenCalledOnce();
+        expect(disabled("mavlink-takeoff")).toBe(true);
+        expect(disabled("mavlink-pause")).toBe(false);
+        expect(disabled("mavlink-land")).toBe(false);
+
+        await click(wrapper, "mavlink-pause");
+        expect(pause).toHaveBeenCalledOnce();
+        // The first command still waits: the other actions stay off until it is answered.
+        expect(disabled("mavlink-takeoff")).toBe(true);
+        answer({ result: MAV_RESULT.ACCEPTED });
+        await flushPromises();
+        expect(disabled("mavlink-takeoff")).toBe(false);
+    });
+
     it("goes to the clicked point at the set altitude once confirmed", async () => {
         const goTo = accepted();
         control.goTo = goTo;

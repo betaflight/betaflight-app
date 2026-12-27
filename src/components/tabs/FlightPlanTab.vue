@@ -19,7 +19,7 @@
                 v-show="view === 'plan'"
                 role="tabpanel"
                 :aria-label="$t('flightPlanViewPlan')"
-                class="flex flex-col gap-[25px]"
+                class="flex flex-col gap-6"
                 data-testid="flight-plan-view-plan"
             >
                 <p v-if="isConnected && !fcHasFlightPlan" class="text-sm text-muted" data-testid="flight-plan-no-msp">
@@ -70,7 +70,8 @@
 
         <!-- Clear Confirmation Dialog -->
         <Dialog v-model="showClearDialog" :title="$t('flightPlanClearTitle')">
-            <p v-html="$t('flightPlanConfirmClear')"></p>
+            <p>{{ $t("flightPlanConfirmClear") }}</p>
+            <p v-if="canUseFC" class="mt-2" data-testid="flight-plan-clear-fc">{{ $t("flightPlanConfirmClearFC") }}</p>
 
             <template #footer>
                 <div class="flex gap-2 justify-end">
@@ -78,7 +79,7 @@
                         {{ $t("cancel") }}
                     </UButton>
                     <UButton color="error" @click="confirmClear">
-                        {{ $t("flightPlanClear") }}
+                        {{ $t("flightPlanClearPlan") }}
                     </UButton>
                 </div>
             </template>
@@ -103,7 +104,7 @@
         <!-- Bottom toolbar: the MSP transfer, which belongs to the plan -->
         <div v-if="view === 'plan'" class="content_toolbar toolbar_fixed_bottom">
             <UButton variant="soft" color="error" :disabled="isSaving" @click="handleClear">
-                {{ $t("flightPlanClear") }}
+                {{ $t("flightPlanClearPlan") }}
             </UButton>
             <UButton variant="soft" :disabled="!canUseFC || isSaving" @click="handleLoad">
                 {{ $t("flightPlanLoadFromFC") }}

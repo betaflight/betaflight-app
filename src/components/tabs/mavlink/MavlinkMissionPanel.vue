@@ -40,7 +40,7 @@ If not, see <http://www.gnu.org/licenses/>.
             <div class="flex flex-wrap gap-2 justify-end">
                 <UButton
                     variant="soft"
-                    :loading="mission.busy"
+                    :loading="mission.reading"
                     :disabled="mission.busy || mavlink.missionUnsupported"
                     data-testid="mavlink-mission-read"
                     @click="planRead.readIntoEditor()"
@@ -161,7 +161,6 @@ import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useUnreadableLines } from "@/composables/useUnreadableLines";
 import { MAV_MISSION_RESULT } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
-import { planToMissionItems } from "@/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkControlStore } from "@/stores/mavlinkControl";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
@@ -201,6 +200,7 @@ function resultText(result: number | null): string {
 
 const NOTE_KEYS: Record<string, string> = {
     figure8: "mavlinkMissionLossFigure8",
+    wingOrbit: "mavlinkMissionLossWingOrbit",
     flyover: "mavlinkMissionDiffFlyover",
     yaw_rate: "mavlinkMissionLossYawRate",
     vertRate: "mavlinkMissionLossVertRate",
@@ -226,7 +226,7 @@ const notes = computed(() => {
 
 /** What MAVLink cannot carry of the plan as it is now, for the upload confirmation. */
 const pendingLosses = computed(() =>
-    planToMissionItems(plan.value).losses.map((loss) => t(NOTE_KEYS[loss.kind], { waypoint: loss.waypoint + 1 })),
+    mission.planAsItems(plan.value).losses.map((loss) => t(NOTE_KEYS[loss.kind], { waypoint: loss.waypoint + 1 })),
 );
 
 const unreadableLines = useUnreadableLines();

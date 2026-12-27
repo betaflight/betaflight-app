@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useTranslation } from "i18next-vue";
 import type { CommandResult } from "../js/protocols/mavlink/commands";
 import { MAV_RESULT } from "../js/protocols/mavlink/definitions";
@@ -34,7 +34,9 @@ export interface CommandOutcome {
 export function useMavlinkCommandOutcome() {
     const { t } = useTranslation();
     const mavlink = useMavlinkStore();
-    const busy = ref(false);
+    /** The commands waiting for their answer: Pause or Land can be sent while another one waits. */
+    const pending = ref(0);
+    const busy = computed(() => pending.value > 0);
     const outcome = ref<CommandOutcome | null>(null);
 
     // An outcome belongs to the vehicle the command went to; another vehicle taking over clears it.
@@ -62,7 +64,7 @@ export function useMavlinkCommandOutcome() {
      * @param unsupportedKey - the message for MAV_RESULT_UNSUPPORTED, when a command has a known reason for it
      */
     async function run(task: () => Promise<CommandResult>, unsupportedKey = "mavlinkResultUnsupported"): Promise<void> {
-        busy.value = true;
+        pending.value++;
         outcome.value = null;
         const vehicleId = mavlink.vehicleId;
         try {
@@ -72,7 +74,7 @@ export function useMavlinkCommandOutcome() {
                 outcome.value = describe(result, unsupportedKey);
             }
         } finally {
-            busy.value = false;
+            pending.value--;
         }
     }
 

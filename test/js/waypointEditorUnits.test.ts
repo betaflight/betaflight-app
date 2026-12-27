@@ -177,6 +177,25 @@ describe("waypoint editing when display units change", () => {
         wrapper.unmount();
     });
 
+    it("keeps the time a fly-over stays at its point, which the form has no field for", async () => {
+        const wrapper = editor();
+        editingWaypointUid.value = "wp";
+        editingWaypoint.value = {
+            latitude: 1,
+            longitude: 2,
+            altitude: 400,
+            speed: 10,
+            type: "flyover",
+            duration: 0.5,
+            pattern: "none",
+        };
+        showEditorDialog.value = true;
+        await nextTick();
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "flyover", duration: 0.5 }));
+        wrapper.unmount();
+    });
+
     it("keeps pattern as none when editing a non-hold waypoint loaded from FC", async () => {
         const wrapper = editor();
         editingWaypointUid.value = "wp-none";

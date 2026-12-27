@@ -81,6 +81,12 @@ function formatDistance(meters: number): string {
 }
 
 /**
+ * The lowest altitude a waypoint can have, in feet AMSL: below the lowest land on Earth. The flight
+ * controller stores negative altitudes, and land below sea level is flown over too.
+ */
+export const MIN_ALTITUDE_FT = -1500;
+
+/**
  * A duration in minutes as it is shown. One read from a vehicle keeps its resolution of 0.1 s in storage;
  * at most two decimals of a minute are shown.
  */

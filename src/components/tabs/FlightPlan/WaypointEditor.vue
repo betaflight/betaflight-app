@@ -41,7 +41,7 @@
                 <UInputNumber
                     v-model="form.altitude"
                     :step="1"
-                    :min="0"
+                    :min="minAltitude"
                     :max="maxAltitude"
                     required
                     :aria-label="altitudeAriaLabel"
@@ -118,6 +118,7 @@ import Dialog from "@/components/elements/Dialog.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import {
+    MIN_ALTITUDE_FT,
     roundMinutes,
     useFlightPlanUnits,
     altitudeToUnit,
@@ -207,6 +208,7 @@ const altitudeLabel = computed(() => withUnit("flightPlanAltitudeWithUnit", alti
 const altitudeAriaLabel = computed(() => withUnit("flightPlanAltitudeAria", altitudeUnit.value));
 const speedLabel = computed(() => withUnit("flightPlanSpeedWithUnit", speedUnit.value));
 const speedAriaLabel = computed(() => withUnit("flightPlanSpeedAria", speedUnit.value));
+const minAltitude = computed(() => roundAltitude(MIN_ALTITUDE_FT));
 const maxAltitude = computed(() => roundAltitude(MAX_ALTITUDE_FT));
 const maxSpeed = computed(() => roundSpeed(MAX_SPEED_KTS));
 
@@ -329,13 +331,19 @@ watch(
 const durationForSave = () =>
     loadedWaypoint && form.duration === roundMinutes(loadedWaypoint.duration) ? loadedWaypoint.duration : form.duration;
 
+// A fly-over or fly-by can have a time to stay at its point, which the flight controller and a vehicle's
+// mission store. The form has no field for it, so an edit keeps it.
+const hasDwell = (type: string) => type === "flyover" || type === "flyby";
+const dwellForSave = () =>
+    loadedWaypoint && hasDwell(loadedWaypoint.type) && hasDwell(form.type) ? loadedWaypoint.duration : 0;
+
 // Display-unit form values → stored feet / knots.
 const altitudeForSave = () => {
     if (convertedAltitude && form.altitude === convertedAltitude.shown) return convertedAltitude.stored;
     if (loadedWaypoint && form.altitude === roundAltitude(loadedWaypoint.altitude)) {
         return loadedWaypoint.altitude;
     }
-    return Math.min(MAX_ALTITUDE_FT, altitudeFromDisplay(form.altitude));
+    return Math.max(MIN_ALTITUDE_FT, Math.min(MAX_ALTITUDE_FT, altitudeFromDisplay(form.altitude)));
 };
 
 const speedForSave = () => {
@@ -384,6 +392,7 @@ const buildPayload = () => {
                 longitude: form.longitude,
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
+                duration: dwellForSave(),
             };
     }
 };

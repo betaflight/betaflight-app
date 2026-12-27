@@ -211,6 +211,26 @@ describe("the automatic mission read with the mission store", () => {
         expect(mission.possiblyOutdated).toBe(false);
     });
 
+    it("drops the report of an upload when the mission is cleared", async () => {
+        await mission.uploadPlan([wp({ altitude: 900 })]);
+        expect(mission.lastUpload).not.toBeNull();
+        await mission.clear();
+        expect(mission.lastUpload).toBeNull();
+        expect(mission.items).toEqual([]);
+    });
+
+    it("says that it reads while a read runs, and not during an upload", async () => {
+        const read = mission.download();
+        expect(mission.reading).toBe(true);
+        await read;
+        expect(mission.reading).toBe(false);
+
+        const upload = mission.uploadPlan([wp({ altitude: 900 })]);
+        expect(mission.busy).toBe(true);
+        expect(mission.reading).toBe(false);
+        await upload;
+    });
+
     it("stays busy until the last of two transfers is over", async () => {
         const read = mission.download();
         const upload = mission.uploadPlan([wp({ altitude: 900 })]);

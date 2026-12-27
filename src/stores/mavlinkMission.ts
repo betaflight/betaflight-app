@@ -77,6 +77,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     /** The transfers running or queued: the client runs them one at a time. */
     const transfers = ref(0);
     const busy = computed(() => transfers.value > 0);
+    /** The reads the user or the app asked for that are running or queued; an upload's read-back is not one. */
+    const reads = ref(0);
+    const reading = computed(() => reads.value > 0);
     /** When `items` was read (ms since the epoch); null before a read. */
     const readAt = ref<number | null>(null);
     /** The last read did not finish, so `items` is not what the vehicle has now, or is missing. */
@@ -175,6 +178,16 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         };
     }
 
+    /** What the conversion between a plan and mission items depends on for this vehicle. */
+    function conversionOptions(): { orbit: OrbitSettings; fixedWing: boolean } {
+        return { orbit: orbitSettings(), fixedWing: mavlink.vehicle?.type === MAV_TYPE.FIXED_WING };
+    }
+
+    /** The plan as the mission items an upload sends to this vehicle, with what they do not carry. */
+    function planAsItems(plan: readonly PlanWaypoint[]): ReturnType<typeof planToMissionItems> {
+        return planToMissionItems(plan, conversionOptions());
+    }
+
     /**
      * Runs a transfer on the current vehicle's client. Resolves null when there is none, or when the vehicle
      * changed while it ran: its result belongs to the old vehicle, and the new one's state was reset.
@@ -218,6 +231,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      * before the transfer is over, so that nothing waiting for `busy` sees the state of before the read.
      */
     async function download(): Promise<boolean> {
+        reads.value++;
         const read = await run(async (c) => {
             const start = readStart();
             const result = await c.download();
@@ -232,18 +246,13 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             }
             publish(result.items, result.missionId, start);
             return true;
-        });
+        }).finally(() => reads.value--);
         return read === true;
     }
 
     /** The mission as last read, as Flight Plan tab waypoints; null when none was read. */
     function itemsAsPlan(): ReturnType<typeof missionItemsToPlan> | null {
-        return items.value
-            ? missionItemsToPlan(items.value, {
-                  orbit: orbitSettings(),
-                  fixedWing: mavlink.vehicle?.type === MAV_TYPE.FIXED_WING,
-              })
-            : null;
+        return items.value ? missionItemsToPlan(items.value, conversionOptions()) : null;
     }
 
     /** Call after the stored plan was written, or may have been, outside this link. */
@@ -258,7 +267,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      * refuses the upload, and the refusal is reported.
      */
     async function uploadPlan(plan: readonly PlanWaypoint[]): Promise<MissionUploadReport | null> {
-        const intended = planToMissionItems(plan, { orbit: orbitSettings() });
+        const intended = planAsItems(plan);
         // A count of 0 clears the vehicle's mission: a plan MAVLink can carry none of is not sent.
         if (client && intended.items.length === 0) {
             lastUpload.value = { result: null, empty: true, losses: intended.losses, differences: [], verified: false };
@@ -304,6 +313,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             const result = await c.clear();
             if (c === client && result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
                 publish([], 0, start);
+                // The report of an upload is about a mission that is gone.
+                lastUpload.value = null;
             }
             return result;
         });
@@ -317,6 +328,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         items,
         loadedMissionId,
         busy,
+        reading,
         readAt,
         readFailed,
         possiblyOutdated,
@@ -328,6 +340,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         stale,
         download,
         itemsAsPlan,
+        planAsItems,
         markPossiblyOutdated,
         uploadPlan,
         clear,

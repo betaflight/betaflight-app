@@ -34,6 +34,7 @@ import {
 } from "../../src/js/protocols/mavlink/definitions";
 import { MavlinkMissionClient } from "../../src/js/protocols/mavlink/mission";
 import {
+    isFlyBy,
     compareMissions,
     frameAltitudeReference,
     missionItemsToPlan,
@@ -529,6 +530,30 @@ describe("missionItemsToPlan", () => {
         expect(waypoints[1].speed).toBe(0);
     });
 
+    it("sends an orbit to a fixed wing as a timed hold, and lists that", () => {
+        const plan = [
+            wp({ type: "hold", pattern: "orbit", duration: 2 }),
+            wp({ type: "hold", pattern: "circle", duration: 1 }),
+            wp({ type: "hold", pattern: "none", duration: 1 }),
+        ];
+        const wing = planToMissionItems(plan, { fixedWing: true });
+        const holds = wing.items.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
+        expect(holds.map((it) => it.command)).toEqual([
+            MAV_CMD.NAV_LOITER_TIME,
+            MAV_CMD.NAV_LOITER_TIME,
+            MAV_CMD.NAV_LOITER_TIME,
+        ]);
+        expect(holds.map((it) => it.param1)).toEqual([120, 60, 60]);
+        expect(wing.losses).toEqual([
+            { waypoint: 0, kind: "wingOrbit" },
+            { waypoint: 1, kind: "wingOrbit" },
+        ]);
+
+        const multirotor = planToMissionItems(plan);
+        expect(multirotor.losses).toEqual([]);
+        expect(multirotor.items.filter((it) => it.command === MAV_CMD.NAV_LOITER_TURNS)).toHaveLength(2);
+    });
+
     it("leaves out an orbit of a fixed wing, whose period is not the multirotor's", () => {
         const items = firmwareItems([
             { type: "FLYOVER", latitude: 1, longitude: 2, altitude: 3048, speed: 500 },
@@ -543,6 +568,13 @@ describe("missionItemsToPlan", () => {
             expect.objectContaining({ item: orbitItem, command: MAV_CMD.NAV_LOITER_TURNS, kind: "wingOrbit" }),
         ]);
         expect(missionItemsToPlan(items).waypoints.map((w) => w.type)).toEqual(["flyover", "hold"]);
+    });
+
+    it("takes any pass radius but 0 as a fly-by, as the firmware does", () => {
+        expect(isFlyBy({ param3: 5 })).toBe(true);
+        expect(isFlyBy({ param3: -5 })).toBe(true);
+        expect(isFlyBy({ param3: 0 })).toBe(false);
+        expect(isFlyBy({ param3: Number.NaN })).toBe(false);
     });
 
     it("caps a waypoint's speed at the maximum velocity for the orbit period, as the firmware does", () => {

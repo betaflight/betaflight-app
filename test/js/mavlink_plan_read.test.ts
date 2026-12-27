@@ -48,12 +48,12 @@ vi.mock("../../src/composables/useFlightPlan", async () => {
 });
 
 import type { SerialProtocol } from "../../src/js/serial";
-import { MAV_CMD, MAV_FRAME } from "../../src/js/protocols/mavlink/definitions";
+import { MAV_AUTOPILOT, MAV_CMD, MAV_FRAME, MAV_STATE, MAV_TYPE } from "../../src/js/protocols/mavlink/definitions";
 import { planToMissionItems, type PlanWaypoint } from "../../src/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "../../src/stores/mavlink";
 import { useMavlinkMissionStore } from "../../src/stores/mavlinkMission";
 import { useMavlinkPlanReadStore } from "../../src/stores/mavlinkPlanRead";
-import { FakeTransport, FakeVehicle, vehicleHeartbeat } from "./mavlinkFakes";
+import { FakeTransport, FakeVehicle, vehicleFrame, vehicleHeartbeat } from "./mavlinkFakes";
 
 const wp = (overrides: Partial<PlanWaypoint> = {}): PlanWaypoint => ({
     latitude: -33.85,
@@ -174,6 +174,30 @@ describe("useMavlinkPlanReadStore", () => {
             await mavlink.disconnect();
             expect(planRead.loaded).toBeNull();
         });
+    });
+
+    it("converts for a fixed wing when the vehicle says it is one", async () => {
+        const orbit = wp({ type: "hold", pattern: "orbit", duration: 2 });
+        expect(mission.planAsItems([orbit]).losses).toEqual([]);
+        vehicle.mission = planToMissionItems([wp(), orbit]).items;
+
+        // Another vehicle on the link, as a new aircraft: a fixed wing.
+        await mavlink.disconnect();
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        transport.receive(
+            vehicleFrame("HEARTBEAT", {
+                type: MAV_TYPE.FIXED_WING,
+                autopilot: MAV_AUTOPILOT.BETAFLIGHT,
+                base_mode: 0x51,
+                custom_mode: 7,
+                system_status: MAV_STATE.STANDBY,
+            }),
+        );
+        expect(mission.planAsItems([orbit]).losses).toEqual([{ waypoint: 0, kind: "wingOrbit" }]);
+
+        await planRead.readIntoEditor();
+        expect(planRead.loaded?.waypoints.map((w) => w.type)).toEqual(["flyover"]);
+        expect(planRead.loaded?.unreadable.map((entry) => entry.kind)).toEqual(["wingOrbit"]);
     });
 
     it("never replaces waypoints without the user's answer", async () => {

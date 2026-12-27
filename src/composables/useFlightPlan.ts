@@ -28,6 +28,7 @@ import MSPCodes from "../js/msp/MSPCodes";
 import { readArmed } from "../js/msp/armedState";
 import { isMspCancelled } from "../js/msp/mspErrors";
 import { exitAndReconnect, findCliError, isConnectionClosedError, send } from "./useMspCliSession";
+import { MIN_ALTITUDE_FT } from "./useFlightPlanUnits";
 import { withSaveFailureMessage } from "./useSaving";
 
 const STORAGE_KEY = "flightPlans";
@@ -157,11 +158,16 @@ const editingWaypoint = computed(() => {
 
 // The one slot each modifier type needs, and the message when it is missing or negative.
 const MODIFIER_SLOTS: Partial<
-    Record<string, { slot: "altitude" | "duration" | "speed"; key: string; fallback: string }>
+    Record<string, { slot: "altitude" | "duration" | "speed"; min: number; key: string; fallback: string }>
 > = {
-    alt_change: { slot: "altitude", key: "flightPlanInvalidAltitude", fallback: "Altitude must be positive" },
-    delay: { slot: "duration", key: "flightPlanInvalidDuration", fallback: "Duration must be positive" },
-    yaw_rate: { slot: "speed", key: "flightPlanInvalidYawRate", fallback: "Yaw rate must be positive" },
+    alt_change: {
+        slot: "altitude",
+        min: MIN_ALTITUDE_FT,
+        key: "flightPlanAltitudeTooLow",
+        fallback: "Altitude too low",
+    },
+    delay: { slot: "duration", min: 0, key: "flightPlanInvalidDuration", fallback: "Duration must be positive" },
+    yaw_rate: { slot: "speed", min: 0, key: "flightPlanInvalidYawRate", fallback: "Yaw rate must be positive" },
 };
 
 function validateModifierWaypoint(waypointData: WaypointInput): boolean {
@@ -170,7 +176,7 @@ function validateModifierWaypoint(waypointData: WaypointInput): boolean {
         return true;
     }
     const value = waypointData[rule.slot];
-    if (value === undefined || !Number.isFinite(value) || value < 0) {
+    if (value === undefined || !Number.isFinite(value) || value < rule.min) {
         gui_log(i18n.getMessage(rule.key) || rule.fallback);
         return false;
     }
@@ -192,8 +198,8 @@ function validatePositionalWaypoint(waypointData: WaypointInput): boolean {
         gui_log(i18n.getMessage("flightPlanInvalidLongitude"));
         return false;
     }
-    if (isInvalidSlot(altitude, 0)) {
-        gui_log(i18n.getMessage("flightPlanInvalidAltitude") || "Altitude must be positive");
+    if (isInvalidSlot(altitude, MIN_ALTITUDE_FT)) {
+        gui_log(i18n.getMessage("flightPlanAltitudeTooLow"));
         return false;
     }
     return true;

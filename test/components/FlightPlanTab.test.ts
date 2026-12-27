@@ -134,12 +134,14 @@ async function mountTab({ withGlobalDialog = false } = {}) {
 }
 
 async function triggerClearConfirm(wrapper: ReturnType<typeof mount>) {
-    const clearButton = wrapper.findAll(".content_toolbar button").find((b) => b.text().trim() === "flightPlanClear");
+    const clearButton = wrapper
+        .findAll(".content_toolbar button")
+        .find((b) => b.text().trim() === "flightPlanClearPlan");
     expect(clearButton).toBeDefined();
     await clearButton!.trigger("click");
     const confirmButton = wrapper
         .findAll('.dialog[data-title="flightPlanClearTitle"] button')
-        .find((b) => b.text().trim() === "flightPlanClear");
+        .find((b) => b.text().trim() === "flightPlanClearPlan");
     expect(confirmButton).toBeDefined();
     await confirmButton!.trigger("click");
     await flushPromises();
@@ -266,11 +268,11 @@ describe("FlightPlanTab clear flow", () => {
 
         const clearButton = wrapper
             .findAll(".content_toolbar button")
-            .find((b) => b.text().trim() === "flightPlanClear");
+            .find((b) => b.text().trim() === "flightPlanClearPlan");
         await clearButton!.trigger("click");
         const confirmButton = wrapper
             .findAll('.dialog[data-title="flightPlanClearTitle"] button')
-            .find((b) => b.text().trim() === "flightPlanClear");
+            .find((b) => b.text().trim() === "flightPlanClearPlan");
         await confirmButton!.trigger("click");
 
         // User adds a new waypoint while the FC clear command is still in flight

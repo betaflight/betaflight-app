@@ -26,7 +26,9 @@ If not, see <http://www.gnu.org/licenses/>.
             class="text-sm text-muted"
             data-testid="mavlink-mission-read-at"
         >
-            {{ $t("mavlinkMissionAsLastRead", { time: new Date(mission.readAt).toLocaleTimeString() }) }}
+            {{
+                $t("mavlinkMissionAsLastRead", { time: new Date(mission.readAt).toLocaleTimeString(i18next.language) })
+            }}
         </p>
         <output v-if="currentItemText" class="block text-sm" data-testid="mavlink-mission-current">
             {{ currentItemText }}
@@ -57,7 +59,7 @@ import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
 /** The Fly view's mission: the vehicle's own, as last read. It is tracked here and changed in Plan. */
-const { t } = useTranslation();
+const { t, i18next } = useTranslation();
 const mavlink = useMavlinkStore();
 const mission = useMavlinkMissionStore();
 

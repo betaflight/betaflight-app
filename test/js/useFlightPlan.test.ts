@@ -130,14 +130,25 @@ describe("useFlightPlan", () => {
         });
     });
 
-    it("rejects out-of-range coordinates and negative altitude", async () => {
+    it("rejects out-of-range coordinates and an altitude below any land", async () => {
         const { useFlightPlan } = await loadFlightPlan();
         const plan = useFlightPlan();
 
         expect(plan.addWaypoint({ latitude: 91, longitude: 0 })).toBe(false);
         expect(plan.addWaypoint({ latitude: 0, longitude: -181 })).toBe(false);
-        expect(plan.addWaypoint({ latitude: 0, longitude: 0, altitude: -1 })).toBe(false);
+        expect(plan.addWaypoint({ latitude: 0, longitude: 0, altitude: -1501 })).toBe(false);
+        expect(plan.addWaypoint({ type: "alt_change", altitude: -1501 })).toBe(false);
         expect(plan.waypoints.value).toHaveLength(0);
+    });
+
+    it("takes an altitude below sea level, which the flight controller stores, and lets it be edited", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+
+        expect(plan.addWaypoint({ latitude: 52, longitude: 5, altitude: -15 })).toBe(true);
+        expect(plan.addWaypoint({ type: "alt_change", altitude: -10 })).toBe(true);
+        expect(plan.updateWaypoint(plan.waypoints.value[0].uid, { speed: 12 })).toBe(true);
+        expect(plan.waypoints.value[0]).toMatchObject({ altitude: -15, speed: 12 });
     });
 
     it("rejects non-finite coordinates and altitude", async () => {

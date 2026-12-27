@@ -20,7 +20,7 @@ If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
     <UiBox v-if="reasons.length" role="status" data-testid="mavlink-mission-notice" highlight>
-        <ul class="text-sm">
+        <ul :class="['text-sm', { 'list-disc ps-5': reasons.length > 1 }]">
             <li v-for="reason in reasons" :key="reason" :data-testid="`mavlink-mission-notice-${reason}`">
                 {{ $t(REASON_KEYS[reason]) }}
             </li>

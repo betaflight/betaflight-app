@@ -25,6 +25,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <!-- The add-port button sits inside the field, so the field is as wide as the select below. -->
                 <UInput
                     v-model="target"
+                    :aria-label="$t('mavlinkTarget')"
                     :placeholder="$t('mavlinkTargetPlaceholder')"
                     :disabled="connected || connecting"
                     size="xs"
@@ -53,6 +54,7 @@ If not, see <http://www.gnu.org/licenses/>.
             <SettingRow v-if="isSerialTarget" :label="$t('mavlinkBaudRate')">
                 <USelect
                     v-model="baudRate"
+                    :aria-label="$t('mavlinkBaudRate')"
                     :items="baudItems"
                     :disabled="connected || connecting"
                     size="xs"

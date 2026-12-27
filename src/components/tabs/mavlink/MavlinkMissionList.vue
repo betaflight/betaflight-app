@@ -26,10 +26,15 @@ If not, see <http://www.gnu.org/licenses/>.
         </p>
         <p v-else-if="mission.items === null" class="text-sm text-muted">{{ $t("mavlinkMissionNotRead") }}</p>
         <p v-else-if="mission.items.length === 0" class="text-sm text-muted">{{ $t("mavlinkMissionEmpty") }}</p>
-        <table v-else class="text-sm w-full" data-testid="mavlink-mission-items">
+        <table
+            v-else
+            class="text-sm w-full"
+            :aria-label="$t('mavlinkMissionTitle')"
+            data-testid="mavlink-mission-items"
+        >
             <thead>
                 <tr class="text-left text-muted">
-                    <th class="pr-2">#</th>
+                    <th class="pr-2" :aria-label="$t('mavlinkMissionItemNumber')">#</th>
                     <th class="pr-2">{{ $t("mavlinkMissionItem") }}</th>
                     <th class="text-right">{{ $t("mavlinkMissionValue") }}</th>
                 </tr>
@@ -54,7 +59,7 @@ If not, see <http://www.gnu.org/licenses/>.
 import { useTranslation } from "i18next-vue";
 import { MAV_CMD, MAV_FRAME } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
-import { frameAltitudeReference, type MissionItem } from "@/js/protocols/mavlink/missionItems";
+import { isFlyBy, frameAltitudeReference, type MissionItem } from "@/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
@@ -76,7 +81,7 @@ const LABELS: Record<number, string> = {
 
 function itemLabel(item: MissionItem): string {
     if (item.command === MAV_CMD.NAV_WAYPOINT) {
-        return t(item.param3 > 0 ? "flightPlanTypeFlyby" : "flightPlanTypeFlyover");
+        return t(isFlyBy(item) ? "flightPlanTypeFlyby" : "flightPlanTypeFlyover");
     }
     const key = LABELS[item.command];
     return key ? t(key) : mavlinkEnumName(MAV_CMD, item.command);
