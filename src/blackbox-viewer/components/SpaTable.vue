@@ -53,10 +53,10 @@ import { computed } from "vue";
 type SpaValue = string | number | null;
 
 export interface SpaRow {
-    label: string;
-    mode: SpaValue;
-    center: SpaValue;
-    width: SpaValue;
+  label: string;
+  mode: SpaValue;
+  center: SpaValue;
+  width: SpaValue;
 }
 
 const props = defineProps<{
