@@ -3,7 +3,7 @@
         <div :class="['content_wrapper flight-plan-content', { 'has-toolbar-text': toolbarText }]">
             <!-- Title and Documentation -->
             <div class="cf_column">
-                <div class="tab_title" role="heading" aria-level="1" v-html="$t('tabFlightPlan')"></div>
+                <h1 class="tab_title" v-html="$t('tabFlightPlan')"></h1>
                 <WikiButton docUrl="flight_plan" />
             </div>
 

@@ -25,15 +25,15 @@ If not, see <http://www.gnu.org/licenses/>.
         </UiBox>
         <div class="grid grid-cols-[2fr_1fr] max-[1055px]:grid-cols-1 gap-4">
             <div ref="mapContainerRef" class="map-container">
-                <div
+                <!-- A section with a label is a region. Focusable: the arrow keys move the map, + and - zoom it. -->
+                <section
                     ref="mapRef"
                     class="map"
-                    role="region"
                     tabindex="0"
                     :aria-label="$t('mavlinkGuidedMapLabel')"
                     :aria-describedby="mapKeyboardId"
                     data-testid="mavlink-guided-map"
-                ></div>
+                ></section>
                 <output v-if="isLoading" class="map-loading">{{ $t("flightPlanLoading") }}</output>
             </div>
 
@@ -182,7 +182,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                     <UButton
                         :disabled="!ready"
-                        :loading="isRunning(speedCommand)"
+                        :loading="isRunning('mavlinkGuidedSetSpeed') || isRunning('mavlinkGuidedResetSpeed')"
                         variant="soft"
                         data-testid="mavlink-speed"
                         @click="run(speedCommand, () => control.changeSpeed(speed))"

@@ -447,7 +447,8 @@ const totalFlightTime = computed(() => {
     let delay = 0;
     let from: Waypoint | null = null;
     for (const wp of sortedWaypoints.value) {
-        const wait = wp.duration > 0 ? wp.duration : 0;
+        // `|| 0`: a duration that is not a number counts as none.
+        const wait = Math.max(wp.duration || 0, 0);
         if (wp.type === "delay") {
             // Of several delays before one leg the firmware keeps the last (drainModifiers).
             delay = wait;
@@ -457,12 +458,14 @@ const totalFlightTime = computed(() => {
             continue;
         }
         if (from) {
-            if (!(wp.speed > 0)) {
+            // `|| 0`: a speed that is not a number counts as the default speed.
+            const speed = wp.speed || 0;
+            if (speed <= 0) {
                 return t("flightPlanFlightTimeDefaultSpeed");
             }
             const distanceNM =
                 calculateDistance(from.latitude, from.longitude, wp.latitude, wp.longitude) * METERS_TO_NAUTICAL_MILES;
-            minutes += Math.max((distanceNM / wp.speed) * 60, delay);
+            minutes += Math.max((distanceNM / speed) * 60, delay);
         }
         delay = 0;
         minutes += wait;

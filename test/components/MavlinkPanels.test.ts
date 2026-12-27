@@ -1395,6 +1395,28 @@ describe("MavlinkGuidedPanel", () => {
         expect(wrapper.text()).toContain("mavlinkGuidedPause: mavlinkResultAccepted");
     });
 
+    // The speed button is Set speed or Reset speed by its field, which stays on while a command waits.
+    it("keeps the progress on the speed button when its field is cleared while Set speed waits", async () => {
+        let answer: (result: CommandResult) => void = () => {};
+        control.changeSpeed = vi.fn(
+            () => new Promise((resolve) => (answer = resolve)),
+        ) as unknown as typeof control.changeSpeed;
+        const wrapper = shallowMount(MavlinkGuidedPanel, mountOptions);
+        const loading = () => wrapper.find('[data-testid="mavlink-speed"]').attributes("loading");
+        const field = wrapper.findComponent('[aria-label="mavlinkGuidedSpeed"]') as VueWrapper;
+        field.vm.$emit("update:modelValue", 7);
+        await flushPromises();
+        await click(wrapper, "mavlink-speed");
+        expect(loading()).toBe("true");
+        field.vm.$emit("update:modelValue", null);
+        await flushPromises();
+        expect(loading()).toBe("true");
+        answer({ result: MAV_RESULT.ACCEPTED, resultParam2: 0 });
+        await flushPromises();
+        expect(loading()).toBe("false");
+        expect(wrapper.text()).toContain("mavlinkGuidedSetSpeed: mavlinkResultAccepted");
+    });
+
     it("says why single buttons are off, and one reason alone when nothing can be sent", async () => {
         const wrapper = shallowMount(MavlinkGuidedPanel, mountOptions);
         await flushPromises();

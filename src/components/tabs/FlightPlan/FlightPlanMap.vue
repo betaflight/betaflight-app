@@ -2,14 +2,13 @@
     <UiBox :title="$t('flightPlanMap')" type="neutral" collapsible class="flight-plan-map">
         <div ref="mapContainerRef" class="map-container">
             <!-- Focusable: with the focus on it, the arrow keys move the map and + and - zoom it. -->
-            <div
+            <section
                 ref="mapRef"
                 class="map"
-                role="region"
                 tabindex="0"
                 :aria-label="$t('flightPlanMap')"
                 :aria-describedby="instructionsId"
-            ></div>
+            ></section>
             <output v-if="isLoading" class="map-loading">
                 <span class="loading-message">
                     {{ $t("flightPlanLoading") }}
