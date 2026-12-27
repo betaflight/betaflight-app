@@ -22,7 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { OSD } from "../../../src/components/tabs/osd/osd";
-import { API_VERSION_1_48, API_VERSION_1_49 } from "../../../src/js/data_storage";
+import { API_VERSION_1_49, API_VERSION_1_50 } from "../../../src/js/data_storage";
 import MSP from "../../../src/js/msp";
 import MSPCodes from "../../../src/js/msp/MSPCodes";
 import { SYM } from "../../../src/js/utils/osdFont";
@@ -82,25 +82,25 @@ describe("OSD decimal compass bar", () => {
         vi.restoreAllMocks();
     });
 
-    it("is not offered before API 1.49", () => {
-        expect(selectFields(API_VERSION_1_48)).not.toContain(ELEMENT);
+    it("is not offered before API 1.50", () => {
+        expect(selectFields(API_VERSION_1_49)).not.toContain(ELEMENT);
     });
 
     it.each(FIRMWARE_LAYOUTS)("follows the firmware enum order with $buildOptions", ({ buildOptions, gatedFields }) => {
-        const names = selectFields(API_VERSION_1_49, buildOptions);
+        const names = selectFields(API_VERSION_1_50, buildOptions);
 
         expect(names.slice(names.indexOf("BATTERY_PROFILE_NAME") + 1)).toEqual([...gatedFields, ELEMENT]);
     });
 
     it("is listed once when the fields are chosen again on reconnect", () => {
-        selectFields(API_VERSION_1_49);
-        const names = selectFields(API_VERSION_1_49);
+        selectFields(API_VERSION_1_50);
+        const names = selectFields(API_VERSION_1_50);
 
         expect(names.filter((name) => name === ELEMENT)).toHaveLength(1);
     });
 
     it("previews what the firmware draws when facing north", () => {
-        selectFields(API_VERSION_1_49);
+        selectFields(API_VERSION_1_50);
         const { preview } = OSD.ALL_DISPLAY_FIELDS[ELEMENT];
         const text = typeof preview === "function" ? preview(OSD.data) : preview;
 
@@ -109,7 +109,7 @@ describe("OSD decimal compass bar", () => {
     });
 
     it("has English texts for its name and description", () => {
-        selectFields(API_VERSION_1_49);
+        selectFields(API_VERSION_1_50);
         const { text, desc } = OSD.ALL_DISPLAY_FIELDS[ELEMENT];
 
         expect(messages).toHaveProperty([text, "message"], expect.stringMatching(/\S/));
@@ -119,7 +119,7 @@ describe("OSD decimal compass bar", () => {
     it.each(FIRMWARE_LAYOUTS)(
         "reads and writes its own firmware slot with $buildOptions",
         async ({ buildOptions, gatedFields }) => {
-            const names = selectFields(API_VERSION_1_49, buildOptions);
+            const names = selectFields(API_VERSION_1_50, buildOptions);
             const slot = names.indexOf("BATTERY_PROFILE_NAME") + 1 + gatedFields.length;
             const positions: number[] = Array(slot + 1).fill(0);
             positions[slot] = 0x2825; // Profiles 1 and 3, x = 5, y = 1.

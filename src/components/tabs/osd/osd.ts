@@ -29,6 +29,7 @@ import {
     API_VERSION_1_47,
     API_VERSION_1_48,
     API_VERSION_1_49,
+    API_VERSION_1_50,
 } from "../../../js/data_storage";
 import semver from "semver";
 import { have_sensor } from "../../../js/sensor_helpers";
@@ -2049,6 +2050,9 @@ function buildGatedDisplayFields(fcStore: FcStore, F: typeof OSD.ALL_DISPLAY_FIE
         if (hasPitot) {
             fields = fields.concat([F.PITOT_AIRSPEED]);
         }
+    }
+
+    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_50)) {
         fields = fields.concat([F.DECIMAL_COMPASS_BAR]);
     }
 
