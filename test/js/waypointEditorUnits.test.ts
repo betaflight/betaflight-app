@@ -364,6 +364,16 @@ describe("WaypointEditor", () => {
         },
     );
 
+    // A hold of 0.1 s shows 0 min. As a fly-over it starts from 0, which is what is saved: not the 0.1 s.
+    it("does not bring back a stored duration that the change of type reset", async () => {
+        const wrapper = editor();
+        await open(stored({ type: "hold", duration: 1 / 600, pattern: "none" }));
+        await setType(wrapper, "flyover");
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "flyover", duration: 0 }));
+        wrapper.unmount();
+    });
+
     it("does not take a yaw rate for a speed, or a speed for a yaw rate, when the type changes", async () => {
         const wrapper = editor();
         await open(stored({ latitude: 0, longitude: 0, altitude: 0, speed: 90, type: "yaw_rate" }));

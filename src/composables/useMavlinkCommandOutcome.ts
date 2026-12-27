@@ -30,6 +30,22 @@ export interface CommandOutcome {
     text: string;
 }
 
+/** The text key for how the vehicle answered a command. */
+function resultKey(result: CommandResult, unsupportedKey: string): string {
+    switch (result.result) {
+        case MAV_RESULT.ACCEPTED:
+            return "mavlinkResultAccepted";
+        case MAV_RESULT.TEMPORARILY_REJECTED:
+            return "mavlinkResultTemporarilyRejected";
+        case MAV_RESULT.UNSUPPORTED:
+            return unsupportedKey;
+        case null:
+            return result.superseded ? "mavlinkResultSuperseded" : "mavlinkResultNoAnswer";
+        default:
+            return "mavlinkResultRefused";
+    }
+}
+
 /**
  * Runs vehicle commands and words the vehicle's answer for the user. The outcome shown is the
  * newest command's: an urgent command can be sent while another one waits, and the older one's answer
@@ -52,21 +68,6 @@ export function useMavlinkCommandOutcome() {
         () => mavlink.vehicleId,
         () => (outcome.value = null),
     );
-
-    function resultKey(result: CommandResult, unsupportedKey: string): string {
-        switch (result.result) {
-            case MAV_RESULT.ACCEPTED:
-                return "mavlinkResultAccepted";
-            case MAV_RESULT.TEMPORARILY_REJECTED:
-                return "mavlinkResultTemporarilyRejected";
-            case MAV_RESULT.UNSUPPORTED:
-                return unsupportedKey;
-            case null:
-                return result.superseded ? "mavlinkResultSuperseded" : "mavlinkResultNoAnswer";
-            default:
-                return "mavlinkResultRefused";
-        }
-    }
 
     /**
      * @param command - the message key of the command's name, as on its button: the outcome names it,

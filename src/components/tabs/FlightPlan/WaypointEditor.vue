@@ -267,6 +267,13 @@ watch(
     },
     { flush: "sync" },
 );
+/** The duration a waypoint starts from when its type changes to the other kind. */
+const durationOnKindChange = (type: string) => {
+    if (loadedWaypoint && lastsItsDuration(loadedWaypoint.type) === lastsItsDuration(type)) {
+        return roundMinutes(loadedWaypoint.duration);
+    }
+    return lastsItsDuration(type) ? DEFAULT_HOLD_MIN : 0;
+};
 watch(
     () => form.type,
     (type, previous) => {
@@ -274,9 +281,7 @@ watch(
         // A duration means something else on the other kind of waypoint: it starts from that kind's
         // default, or from the stored value when the type goes back to the kind that was loaded.
         if (lastsItsDuration(type) !== lastsItsDuration(previous)) {
-            const loadedKind = loadedWaypoint && lastsItsDuration(loadedWaypoint.type) === lastsItsDuration(type);
-            const fresh = lastsItsDuration(type) ? DEFAULT_HOLD_MIN : 0;
-            form.duration = loadedKind ? roundMinutes(loadedWaypoint!.duration) : fresh;
+            form.duration = durationOnKindChange(type);
         }
         // A waypoint made a hold starts from a hold's pattern, as a new hold does; the stored pattern
         // comes back when the type returns to the hold that was loaded.
@@ -456,9 +461,13 @@ watch(
     },
 );
 
-// A duration that was not changed keeps the value it was stored with.
+// A duration that was not changed keeps the value it was stored with. Not after the type changed to the
+// other kind of waypoint: the duration started afresh then, and a stored value that rounds to the same
+// number is not what the field shows.
 const durationForSave = () =>
-    loadedWaypoint && form.duration === roundMinutes(loadedWaypoint.duration)
+    loadedWaypoint &&
+    lastsItsDuration(loadedWaypoint.type) === lastsItsDuration(form.type) &&
+    form.duration === roundMinutes(loadedWaypoint.duration)
         ? loadedWaypoint.duration
         : Math.min(MAX_DURATION_MIN, form.duration ?? 0);
 

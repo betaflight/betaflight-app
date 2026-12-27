@@ -37,7 +37,7 @@ vi.mock("../../src/js/connection_session", () => ({
 // The real send() and findCliError() run on the mocked MSP, so a reply with ###ERROR is checked.
 vi.mock("../../src/composables/useMspCliSession", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/composables/useMspCliSession")>()),
-    exitAndReconnect: vi.fn(async () => {}),
+    exitAndReconnect: vi.fn(async () => ({ ok: true, error: null })),
 }));
 
 const eepromReply = (unsupported: number) => ({ unsupported }) as MspResponse;
@@ -53,7 +53,7 @@ async function loadFlightPlan() {
     const { readArmed } = await import("../../src/js/msp/armedState");
     vi.mocked(MSP.promise).mockReset().mockResolvedValue(SAVED);
     vi.mocked(readArmed).mockReset().mockResolvedValue(false);
-    vi.mocked(exitAndReconnect).mockClear();
+    vi.mocked(exitAndReconnect).mockReset().mockResolvedValue({ ok: true, error: null });
     markPossiblyOutdated.mockClear();
     const { gui_log } = await import("../../src/js/gui_log");
     return {
@@ -554,6 +554,27 @@ describe("useFlightPlan", () => {
 
             expect(exitAndReconnect).toHaveBeenCalledTimes(1);
             expect(guiLog).not.toHaveBeenCalledWith("flightPlanSavedToFC");
+        });
+
+        // The `exit` did not go out, so the FC did not restart: the tab does not say that it did.
+        it("does not say that the FC restarts when the exit could not be sent", async () => {
+            const { plan, MSP, exitAndReconnect, guiLog } = await planWithCli();
+            MSP.promise.mockImplementation(async () => REFUSED);
+            exitAndReconnect.mockResolvedValue({ ok: false, error: new Error("not sent") });
+
+            expect(await plan.saveToFC()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCSaveError" });
+            expect(guiLog).not.toHaveBeenCalledWith("flightPlanFCSaveReverted");
+        });
+
+        it("answers false for a load that failed, and true for one that ran", async () => {
+            const { plan, MSP } = await planWithCli();
+            MSP.send_cli_command.mockImplementation((_command, callback) => callback?.(["###ERROR: no"], null));
+            expect(await plan.loadFromFC()).toBe(false);
+            expect(plan.fcOutcome.value).toEqual({ ok: false, text: "flightPlanFCLoadError" });
+
+            MSP.send_cli_command.mockImplementation((_command, callback) => callback?.(["ok"], null));
+            expect(await plan.loadFromFC()).toBe(true);
         });
 
         // A tab change cancels the wait, but the FC got the request.

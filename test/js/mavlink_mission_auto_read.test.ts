@@ -177,6 +177,32 @@ describe("the automatic mission read with the mission store", () => {
         expect(mission.stale).toBe(false);
     });
 
+    // The report is newer than what the read brings: the read does not hide it.
+    it("reads again when the vehicle reports another mission while a read runs", async () => {
+        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        let reported = false;
+        transport.send.mockImplementation(async (data: Uint8Array) => {
+            vehicle.accept(data);
+            if (!reported && reads() === 2) {
+                reported = true;
+                transport.receive(
+                    vehicleFrame("MISSION_CURRENT", {
+                        seq: 0,
+                        total: 1,
+                        mission_state: MISSION_STATE.NOT_STARTED,
+                        mission_mode: 0,
+                        mission_id: vehicle.missionId() + 1,
+                    }),
+                );
+            }
+            return { bytesSent: data.length };
+        });
+        reportMission();
+        await settle();
+        expect(reported).toBe(true);
+        expect(reads()).toBe(3);
+    });
+
     it("reads again when the mission is the one of the first read once more, after an upload", async () => {
         const first = vehicle.mission;
         await mission.uploadPlan([wp({ altitude: 900 })]);

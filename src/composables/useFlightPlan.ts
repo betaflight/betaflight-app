@@ -172,15 +172,17 @@ const { runSave } = useSaving();
  * Runs one exchange with the flight controller; a second one is refused while it runs.
  * @returns true when it ran to the end, false when it failed, was cancelled or was refused
  */
-async function runExchange(kind: FcExchange, run: () => Promise<void>): Promise<boolean> {
+async function runExchange(kind: FcExchange, run: () => Promise<void | boolean>): Promise<boolean> {
     if (state.fcExchange !== null) {
         return false;
     }
     state.fcExchange = kind;
     try {
-        return await runSave(async () => {
+        // An exchange that reports its own failure, as a read does, returns false and throws nothing.
+        let ended = true;
+        const ran = await runSave(async () => {
             try {
-                await run();
+                ended = (await run()) !== false;
             } finally {
                 if (kind !== "load") {
                     // The mission read over MAVLink may no longer be the stored plan, also when the
@@ -190,6 +192,7 @@ async function runExchange(kind: FcExchange, run: () => Promise<void>): Promise<
                 }
             }
         });
+        return ran && ended;
     } finally {
         state.fcExchange = null;
     }
@@ -625,7 +628,9 @@ export function useFlightPlan() {
             reportFC(false, i18n.getMessage("flightPlanFCLoadError"));
             // Fall back to localStorage
             loadPlan();
+            return false;
         }
+        return true;
     };
 
     // An armed FC ignores CLI commands, so send none unless the FC reports that it is disarmed.
@@ -686,8 +691,9 @@ export function useFlightPlan() {
             }
             // The FC RAM can hold a plan that is not complete or not saved. `exit` reboots the FC
             // with the plan in the EEPROM, so that the FC cannot fly a partial plan.
-            await exitAndReconnect();
-            throw withSaveFailureMessage(error, i18n.getMessage(failure.reverted));
+            // An `exit` that did not go out leaves the FC as it is: nothing is said about a restart then.
+            const { ok: exited } = await exitAndReconnect();
+            throw withSaveFailureMessage(error, i18n.getMessage(exited ? failure.reverted : failure.failed));
         }
     };
 

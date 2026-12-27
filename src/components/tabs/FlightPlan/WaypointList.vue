@@ -16,7 +16,8 @@
             {{ $t("flightPlanNoWaypoints") }}
         </p>
         <!-- A row is selected with its button and moved with the arrow buttons, so the keyboard and a
-             screen reader can do what a click and a drag do. -->
+             screen reader can do what a click and a drag do. The button holds the number and the text:
+             a click on either selects the row, with no click handler on the row itself. -->
         <!-- role="list": a list without markers is not announced as one by every screen reader. -->
         <ol v-else ref="listRef" role="list" class="waypoints" :aria-label="$t('flightPlanWaypointList')">
             <li
@@ -30,66 +31,71 @@
                 draggable="true"
                 data-testid="waypoint-item"
                 :data-uid="waypoint.uid"
-                @click="selectWaypoint(waypoint.uid)"
                 @dragstart="handleDragStart($event, waypoint.uid)"
                 @dragover="handleDragOver($event, waypoint.uid)"
                 @dragleave="handleDragLeave($event)"
                 @drop="handleDrop($event, waypoint.uid)"
                 @dragend="handleDragEnd($event)"
             >
-                <div class="waypoint-order" aria-hidden="true">{{ waypoint.order + 1 }}</div>
                 <button
                     type="button"
                     class="waypoint-info"
                     :aria-current="selectedWaypointUid === waypoint.uid ? 'true' : undefined"
                     data-testid="waypoint-select"
                     data-action="select"
-                    @click.stop="selectWaypoint(waypoint.uid)"
+                    @click="selectWaypoint(waypoint.uid)"
                 >
+                    <span class="waypoint-order" aria-hidden="true">{{ waypoint.order + 1 }}</span>
                     <span class="sr-only">{{ waypoint.order + 1 }}.</span>
-                    <span class="waypoint-coords">
-                        <template v-if="!hasWaypointPosition(waypoint.type)">
-                            {{ getWaypointTypeLabel(waypoint.type) }}
-                        </template>
-                        <template v-else>
-                            {{ waypoint.latitude.toFixed(COORDINATE_DECIMALS) }}°,
-                            {{ waypoint.longitude.toFixed(COORDINATE_DECIMALS) }}°
-                        </template>
-                    </span>
-                    <span class="waypoint-details">
-                        <template v-if="waypoint.type === 'alt_change'">
-                            {{ $t("flightPlanTypeAltChange") }} → {{ formatAltitude(waypoint.altitude) }}
-                            {{ $t("flightPlanAmsl") }}
-                        </template>
-                        <template v-else-if="waypoint.type === 'delay'">
-                            {{ $t("flightPlanTypeDelay") }}: {{ roundMinutes(waypoint.duration) }}
-                            {{ MINUTES_UNIT }}
-                        </template>
-                        <template v-else-if="waypoint.type === 'yaw_rate'">
-                            {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }} °/s
-                        </template>
-                        <template v-else-if="waypoint.type === 'rtl'">
-                            {{ $t("flightPlanRtlDetails") }}
-                        </template>
-                        <template v-else>
-                            {{ formatAltitude(waypoint.altitude) }} {{ $t("flightPlanAmsl") }} ·
-                            {{ speedText(waypoint.speed) }} ·
-                            {{ getWaypointTypeLabel(waypoint.type) }}
-                            <span v-if="waypoint.type === 'hold'" class="hold-details">
-                                · {{ roundMinutes(waypoint.duration) }} {{ MINUTES_UNIT }} ·
-                                {{ getPatternLabel(waypoint.pattern) }}
-                            </span>
-                            <!-- The time another waypoint stays at its point before the flight goes on. -->
-                            <span v-else-if="waypoint.duration > 0" class="hold-details" data-testid="waypoint-dwell">
-                                ·
-                                {{
-                                    $t("flightPlanDwell", {
-                                        duration: roundMinutes(waypoint.duration),
-                                        unit: MINUTES_UNIT,
-                                    })
-                                }}
-                            </span>
-                        </template>
+                    <span class="waypoint-text">
+                        <span class="waypoint-coords">
+                            <template v-if="!hasWaypointPosition(waypoint.type)">
+                                {{ getWaypointTypeLabel(waypoint.type) }}
+                            </template>
+                            <template v-else>
+                                {{ waypoint.latitude.toFixed(COORDINATE_DECIMALS) }}°,
+                                {{ waypoint.longitude.toFixed(COORDINATE_DECIMALS) }}°
+                            </template>
+                        </span>
+                        <span class="waypoint-details">
+                            <template v-if="waypoint.type === 'alt_change'">
+                                {{ $t("flightPlanTypeAltChange") }} → {{ formatAltitude(waypoint.altitude) }}
+                                {{ $t("flightPlanAmsl") }}
+                            </template>
+                            <template v-else-if="waypoint.type === 'delay'">
+                                {{ $t("flightPlanTypeDelay") }}: {{ roundMinutes(waypoint.duration) }}
+                                {{ MINUTES_UNIT }}
+                            </template>
+                            <template v-else-if="waypoint.type === 'yaw_rate'">
+                                {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }} °/s
+                            </template>
+                            <template v-else-if="waypoint.type === 'rtl'">
+                                {{ $t("flightPlanRtlDetails") }}
+                            </template>
+                            <template v-else>
+                                {{ formatAltitude(waypoint.altitude) }} {{ $t("flightPlanAmsl") }} ·
+                                {{ speedText(waypoint.speed) }} ·
+                                {{ getWaypointTypeLabel(waypoint.type) }}
+                                <span v-if="waypoint.type === 'hold'" class="hold-details">
+                                    · {{ roundMinutes(waypoint.duration) }} {{ MINUTES_UNIT }} ·
+                                    {{ getPatternLabel(waypoint.pattern) }}
+                                </span>
+                                <!-- The time another waypoint stays at its point before the flight goes on. -->
+                                <span
+                                    v-else-if="waypoint.duration > 0"
+                                    class="hold-details"
+                                    data-testid="waypoint-dwell"
+                                >
+                                    ·
+                                    {{
+                                        $t("flightPlanDwell", {
+                                            duration: roundMinutes(waypoint.duration),
+                                            unit: MINUTES_UNIT,
+                                        })
+                                    }}
+                                </span>
+                            </template>
+                        </span>
                     </span>
                 </button>
                 <div class="flex gap-1 flex-shrink-0">
@@ -254,8 +260,9 @@ async function move(waypoint: Waypoint, delta: -1 | 1): Promise<void> {
         return;
     }
     await announce(t("flightPlanWaypointMoved", { from, to: from + delta }));
-    const pressed = rowControl(waypoint.uid, delta === -1 ? "up" : "down");
-    (pressed?.disabled ? rowControl(waypoint.uid, delta === -1 ? "down" : "up") : pressed)?.focus();
+    const [same, other] = delta === -1 ? (["up", "down"] as const) : (["down", "up"] as const);
+    const pressed = rowControl(waypoint.uid, same);
+    (pressed?.disabled ? rowControl(waypoint.uid, other) : pressed)?.focus();
 }
 
 const showDeleteDialog = ref(false);
@@ -468,6 +475,8 @@ const handleDragEnd = (event: DragEvent) => {
     }
 
     .waypoint-info {
+        display: flex;
+        align-items: center;
         flex: 1;
         min-width: 0;
         text-align: start;
@@ -479,6 +488,11 @@ const handleDragEnd = (event: DragEvent) => {
     .waypoint-info:focus-visible {
         outline: none;
         box-shadow: 0 0 0 2px var(--ui-border-inverted);
+    }
+
+    .waypoint-text {
+        flex: 1;
+        min-width: 0;
     }
 
     .waypoint-coords,

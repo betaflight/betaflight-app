@@ -684,6 +684,15 @@ describe("missionItemsToPlan", () => {
             expect(missionItemsToPlan([orbit], { orbit: ORBIT, orbitKnown: true }).unreadable).toEqual([]);
         });
 
+        it("reads a waypoint at the editor's lowest altitude, which a float32 puts a little below it", () => {
+            // -1500 ft is -457.2 m, and -457.20001220703125 m on the wire.
+            const lowest = Math.fround(-457.2);
+            expect(lowest).toBeLessThan(-457.2);
+            const { waypoints, unreadable } = missionItemsToPlan([item({ z: lowest })]);
+            expect(unreadable).toEqual([]);
+            expect(waypoints[0].altitude).toBeCloseTo(-1500, 6);
+        });
+
         it("leaves out a waypoint below the editor's lowest altitude, which could not be edited or moved", () => {
             // -1500 ft is -457.2 m.
             const { waypoints, unreadable } = missionItemsToPlan([item({ z: -400 }), item({ z: -500 })]);

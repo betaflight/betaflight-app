@@ -210,10 +210,13 @@ async function write(id: string, value: number): Promise<void> {
 
 /** How the last save ended, until a setting changes or the list is replaced. */
 const saveOutcome = ref<{ ok: boolean; text: string } | null>(null);
+/** Counts the lists there were: a save that ends after its list was replaced says nothing about the new one. */
+let listCount = 0;
 // A read, and the end of a session, replace the list: what was said about the old one goes with it.
 watch(
     () => params.params,
     () => {
+        listCount++;
         saveOutcome.value = null;
         clearRecord(rowErrors);
         clearRecord(requested);
@@ -241,10 +244,14 @@ function saveFailure(result: Extract<ParamWriteResult, { ok: false }>): string {
 async function save(): Promise<void> {
     saving.value = true;
     saveOutcome.value = null;
+    const list = listCount;
     try {
         const result = await params.save();
         const text = result.ok ? t("mavlinkParamsSaved") : saveFailure(result);
-        saveOutcome.value = { ok: result.ok, text };
+        // The log keeps the outcome also when another vehicle's list is shown by now.
+        if (list === listCount) {
+            saveOutcome.value = { ok: result.ok, text };
+        }
         gui_log(text);
     } finally {
         saving.value = false;

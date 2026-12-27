@@ -181,7 +181,7 @@ export function planToMissionItems(
         }
 
         switch (wp.type) {
-            case "hold":
+            case "hold": {
                 if (wp.pattern === "figure8") {
                     // No MAVLink command flies a figure 8; it becomes a timed hold.
                     losses.push({ waypoint: index, kind: "figure8" });
@@ -211,6 +211,7 @@ export function planToMissionItems(
                     );
                 }
                 break;
+            }
             case "land":
             case "takeoff":
                 // The firmware flies a land's duration as a loiter before the descent and a takeoff's as
@@ -267,9 +268,9 @@ export interface MissionUnreadable {
 }
 
 /** The firmware's limit on an altitude (telemetry/mavlink_frame.c, MAVLINK_FRAME_ALT_LIMIT_M). */
-const ALTITUDE_LIMIT_M = 1_000_000;
+const ALTITUDE_LIMIT_CM = 1_000_000 * 100;
 /** The editor's lowest altitude: a waypoint below it could not be edited or moved. */
-const ALTITUDE_MIN_M = (MIN_ALTITUDE_FT * FEET_TO_CM) / 100;
+const ALTITUDE_MIN_CM = Math.round(MIN_ALTITUDE_FT * FEET_TO_CM);
 
 const AMSL_FRAMES = new Set<number>([MAV_FRAME.GLOBAL, MAV_FRAME.GLOBAL_INT]);
 
@@ -287,6 +288,129 @@ function secondsToDs(seconds: number): number | null {
     return Number.isFinite(seconds) && seconds >= 0 && ds <= UINT16_MAX ? ds : null;
 }
 
+/** Why an item is no waypoint of the editor, or null. */
+type UnreadableKind = MissionUnreadable["kind"];
+/** What an item gives a waypoint; the rest of the waypoint is the default. */
+type WaypointFields = Partial<PlanWaypoint> & { type: string };
+
+/**
+ * The speed in effect after a DO_CHANGE_SPEED item, in cm/s; null when the item cannot be read. Ground
+ * speed or air speed, as the firmware takes both; -1 keeps the speed, -2 is the default.
+ */
+function speedAfter(it: MissionItem, speedCmS: number): number | null {
+    const typed = it.param1 === SPEED_TYPE.GROUNDSPEED || it.param1 === SPEED_TYPE.AIRSPEED;
+    if (!typed || !Number.isFinite(it.param2)) {
+        return null;
+    }
+    if (it.param2 === -2) {
+        return 0;
+    }
+    if (it.param2 === -1) {
+        return speedCmS;
+    }
+    const next = Math.round(it.param2 * 100);
+    return it.param2 <= 0 || next > UINT16_MAX ? null : next;
+}
+
+/** An item's altitude is one the editor has. In whole centimetres, as it is stored: a float32 of the lowest altitude is a little below it. */
+function altitudeReadable(z: number): boolean {
+    const altitudeCm = Math.round(z * 100);
+    return Number.isFinite(z) && altitudeCm >= ALTITUDE_MIN_CM && altitudeCm <= ALTITUDE_LIMIT_CM;
+}
+
+/** What keeps an item out of the editor before its command is looked at: its command, frame, altitude or position. */
+function unreadableKind(it: MissionItem): UnreadableKind | null {
+    // An unlimited loiter has no waypoint in the editor.
+    const positional = isPositionalItem(it.command) && it.command !== MAV_CMD.NAV_LOITER_UNLIM;
+    const hasAltitude = positional || it.command === MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT;
+    if (!hasAltitude) {
+        const placeless = it.command === MAV_CMD.NAV_DELAY || it.command === MAV_CMD.NAV_RETURN_TO_LAUNCH;
+        return placeless ? null : "command";
+    }
+    if (!AMSL_FRAMES.has(it.frame)) {
+        return "frame";
+    }
+    if (!altitudeReadable(it.z)) {
+        return "altitude";
+    }
+    if (positional && !(Math.abs(it.x) <= 90e7 && Math.abs(it.y) <= 180e7)) {
+        return "position";
+    }
+    return null;
+}
+
+/** A NAV_WAYPOINT or NAV_LOITER_TIME item as a waypoint. */
+function timedWaypoint(it: MissionItem, place: Partial<PlanWaypoint>): WaypointFields | UnreadableKind {
+    const ds = secondsToDs(it.param1);
+    if (ds === null) {
+        return "value";
+    }
+    const passing = isFlyBy(it) ? "flyby" : "flyover";
+    const type = it.command === MAV_CMD.NAV_LOITER_TIME ? "hold" : passing;
+    return { type, ...place, duration: ds / MINUTES_TO_DECISECONDS };
+}
+
+/** A NAV_LOITER_TURNS item as a hold with an orbit. */
+function orbitWaypoint(
+    it: MissionItem,
+    place: Partial<PlanWaypoint>,
+    speedCmS: number,
+    options: MissionConversionOptions,
+): WaypointFields | UnreadableKind {
+    // A fixed wing circles at its loiter radius and cruise speed (flight_plan_nav_wing.c), which
+    // are not known here: its turns are no duration that can be given.
+    if (options.fixedWing) {
+        return "wingOrbit";
+    }
+    if (options.orbitKnown === false) {
+        return "orbitSettings";
+    }
+    const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
+    // The period depends on the radius flown: the item's own when it gives one.
+    const radiusCm = it.param3 > 0 ? it.param3 * 100 : orbit.holdRadiusCm;
+    const ds = Math.round(it.param1 * orbitPeriodDs(speedCmS, { ...orbit, holdRadiusCm: radiusCm }));
+    // A value that is not a number fails both comparisons.
+    if (!Number.isFinite(ds) || it.param1 < 0 || ds > UINT16_MAX) {
+        return "value";
+    }
+    return { type: "hold", ...place, duration: ds / MINUTES_TO_DECISECONDS, pattern: "orbit" };
+}
+
+/** An item that `unreadableKind` let through as a waypoint, with the speed in effect. */
+function itemToWaypoint(
+    it: MissionItem,
+    speedCmS: number,
+    options: MissionConversionOptions,
+): WaypointFields | UnreadableKind {
+    const place = {
+        latitude: it.x / 1e7,
+        longitude: it.y / 1e7,
+        altitude: Math.round(it.z * 100) / FEET_TO_CM,
+        speed: speedCmS / KNOTS_TO_CMS,
+    };
+    switch (it.command) {
+        case MAV_CMD.NAV_WAYPOINT:
+        case MAV_CMD.NAV_LOITER_TIME:
+            return timedWaypoint(it, place);
+        case MAV_CMD.NAV_LOITER_TURNS:
+            return orbitWaypoint(it, place, speedCmS, options);
+        case MAV_CMD.NAV_LAND:
+            return { type: "land", ...place };
+        case MAV_CMD.NAV_TAKEOFF:
+            return { type: "takeoff", ...place };
+        case MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT:
+            return { type: "alt_change", altitude: place.altitude };
+        case MAV_CMD.NAV_DELAY: {
+            // A negative param1 is a time of day, which the firmware refuses.
+            const ds = secondsToDs(it.param1);
+            return ds === null ? "value" : { type: "delay", duration: ds / MINUTES_TO_DECISECONDS };
+        }
+        default:
+            // NAV_RETURN_TO_LAUNCH keeps the speed in effect, as the firmware stores it.
+            return { type: "rtl", speed: place.speed };
+    }
+}
+
 /**
  * Converts mission items read from a vehicle to Flight Plan tab waypoints: the inverse of planToMissionItems,
  * for the commands that function sends. A speed item sets the speed of the waypoints after it. Values keep
@@ -302,37 +426,17 @@ export function missionItemsToPlan(
     items: readonly MissionItem[],
     options: MissionConversionOptions = {},
 ): { waypoints: PlanWaypoint[]; unreadable: MissionUnreadable[] } {
-    const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const waypoints: PlanWaypoint[] = [];
     const unreadable: MissionUnreadable[] = [];
     let speedCmS = 0;
 
     items.forEach((it, index) => {
-        const reject = (kind: MissionUnreadable["kind"]) =>
+        const reject = (kind: UnreadableKind) =>
             unreadable.push({ item: index, command: it.command, frame: it.frame, kind });
-        const add = (type: string, fields: Partial<PlanWaypoint> = {}) =>
-            waypoints.push({
-                latitude: 0,
-                longitude: 0,
-                altitude: 0,
-                speed: 0,
-                type,
-                duration: 0,
-                pattern: "none",
-                ...fields,
-            });
 
         if (it.command === MAV_CMD.DO_CHANGE_SPEED) {
-            // Ground speed or air speed, as the firmware takes both; -1 keeps the speed, -2 is the default.
-            const typed = it.param1 === SPEED_TYPE.GROUNDSPEED || it.param1 === SPEED_TYPE.AIRSPEED;
-            const next = Math.round(it.param2 * 100);
-            if (!typed || !Number.isFinite(it.param2)) {
-                reject("value");
-            } else if (it.param2 === -2) {
-                speedCmS = 0;
-            } else if (it.param2 === -1) {
-                // No change.
-            } else if (it.param2 <= 0 || next > UINT16_MAX) {
+            const next = speedAfter(it, speedCmS);
+            if (next === null) {
                 reject("value");
             } else {
                 speedCmS = next;
@@ -340,70 +444,20 @@ export function missionItemsToPlan(
             return;
         }
 
-        // An unlimited loiter has no waypoint in the editor.
-        const positional = isPositionalItem(it.command) && it.command !== MAV_CMD.NAV_LOITER_UNLIM;
-        const hasAltitude = positional || it.command === MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT;
-        if (!hasAltitude && it.command !== MAV_CMD.NAV_DELAY && it.command !== MAV_CMD.NAV_RETURN_TO_LAUNCH) {
-            return reject("command");
+        const read = unreadableKind(it) ?? itemToWaypoint(it, speedCmS, options);
+        if (typeof read === "string") {
+            reject(read);
+            return;
         }
-        if (hasAltitude && !AMSL_FRAMES.has(it.frame)) {
-            return reject("frame");
-        }
-        if (hasAltitude && !(Number.isFinite(it.z) && it.z >= ALTITUDE_MIN_M && it.z <= ALTITUDE_LIMIT_M)) {
-            return reject("altitude");
-        }
-        if (positional && !(Math.abs(it.x) <= 90e7 && Math.abs(it.y) <= 180e7)) {
-            return reject("position");
-        }
-        const place = {
-            latitude: it.x / 1e7,
-            longitude: it.y / 1e7,
-            altitude: Math.round(it.z * 100) / FEET_TO_CM,
-            speed: speedCmS / KNOTS_TO_CMS,
-        };
-
-        switch (it.command) {
-            case MAV_CMD.NAV_WAYPOINT:
-            case MAV_CMD.NAV_LOITER_TIME: {
-                const ds = secondsToDs(it.param1);
-                if (ds === null) {
-                    return reject("value");
-                }
-                const type = it.command === MAV_CMD.NAV_LOITER_TIME ? "hold" : isFlyBy(it) ? "flyby" : "flyover";
-                return add(type, { ...place, duration: ds / MINUTES_TO_DECISECONDS });
-            }
-            case MAV_CMD.NAV_LOITER_TURNS: {
-                // A fixed wing circles at its loiter radius and cruise speed (flight_plan_nav_wing.c), which
-                // are not known here: its turns are no duration that can be given.
-                if (options.fixedWing) {
-                    return reject("wingOrbit");
-                }
-                if (options.orbitKnown === false) {
-                    return reject("orbitSettings");
-                }
-                // The period depends on the radius flown: the item's own when it gives one.
-                const radiusCm = it.param3 > 0 ? it.param3 * 100 : orbit.holdRadiusCm;
-                const ds = Math.round(it.param1 * orbitPeriodDs(speedCmS, { ...orbit, holdRadiusCm: radiusCm }));
-                if (!(it.param1 >= 0) || !(ds <= UINT16_MAX)) {
-                    return reject("value");
-                }
-                return add("hold", { ...place, duration: ds / MINUTES_TO_DECISECONDS, pattern: "orbit" });
-            }
-            case MAV_CMD.NAV_LAND:
-                return add("land", place);
-            case MAV_CMD.NAV_TAKEOFF:
-                return add("takeoff", place);
-            case MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT:
-                return add("alt_change", { altitude: place.altitude });
-            case MAV_CMD.NAV_DELAY: {
-                // A negative param1 is a time of day, which the firmware refuses.
-                const ds = secondsToDs(it.param1);
-                return ds === null ? reject("value") : add("delay", { duration: ds / MINUTES_TO_DECISECONDS });
-            }
-            default:
-                // NAV_RETURN_TO_LAUNCH keeps the speed in effect, as the firmware stores it.
-                return add("rtl", { speed: place.speed });
-        }
+        waypoints.push({
+            latitude: 0,
+            longitude: 0,
+            altitude: 0,
+            speed: 0,
+            duration: 0,
+            pattern: "none",
+            ...read,
+        });
     });
     return { waypoints, unreadable };
 }

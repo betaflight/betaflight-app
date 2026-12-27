@@ -34,7 +34,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     :aria-describedby="mapKeyboardId"
                     data-testid="mavlink-guided-map"
                 ></div>
-                <div v-if="isLoading" class="map-loading" role="status">{{ $t("flightPlanLoading") }}</div>
+                <output v-if="isLoading" class="map-loading">{{ $t("flightPlanLoading") }}</output>
             </div>
 
             <div class="flex flex-col gap-2">

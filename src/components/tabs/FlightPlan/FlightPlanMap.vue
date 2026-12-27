@@ -10,11 +10,11 @@
                 :aria-label="$t('flightPlanMap')"
                 :aria-describedby="instructionsId"
             ></div>
-            <div v-if="isLoading" class="map-loading" role="status">
-                <div class="loading-message">
+            <output v-if="isLoading" class="map-loading">
+                <span class="loading-message">
                     {{ $t("flightPlanLoading") }}
-                </div>
-            </div>
+                </span>
+            </output>
         </div>
         <div :id="instructionsId" class="mt-2 text-sm text-muted">
             <p>{{ $t("flightPlanMapInstructions") }}</p>

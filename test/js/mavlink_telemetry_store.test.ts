@@ -270,6 +270,31 @@ describe("useMavlinkTelemetryStore", () => {
         expect(telemetry.statusTexts).toEqual([]);
     });
 
+    // The Fly view makes the store when it opens, which can be after the vehicle was adopted.
+    it("starts afresh on a takeover when the store was made after the first vehicle was adopted", async () => {
+        setActivePinia(createPinia());
+        const lateTransport = new FakeTransport();
+        const link = useMavlinkStore();
+        link.setLinkOptions({
+            heartbeatIntervalMs: 0,
+            createTransport: () => lateTransport as unknown as SerialProtocol,
+        });
+        await link.connect("tcp://127.0.0.1:5762");
+        lateTransport.receive(vehicleHeartbeat());
+        const late = useMavlinkTelemetryStore();
+        lateTransport.receive(gpsFixFrame(3));
+        lateTransport.receive(positionFrame(-33.85, 151.21));
+        expect(late.lastFix).not.toBeNull();
+
+        await vi.advanceTimersByTimeAsync(3000);
+        lateTransport.receive(vehicleHeartbeat({ sysid: 2 }));
+        expect(link.vehicle?.sysid).toBe(2);
+        expect(late.lastFix).toBeNull();
+        expect(late.gps).toBeNull();
+        expect(late.landedState).toBeNull();
+        await link.disconnect();
+    });
+
     it("starts afresh when another aircraft returns on the same ids", async () => {
         transport.receive(sysStatus(16_800, 0, 50));
         await vi.advanceTimersByTimeAsync(3000);

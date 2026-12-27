@@ -526,6 +526,21 @@ describe("MavlinkParamsPanel", () => {
         expect(notRead().exists()).toBe(false);
     });
 
+    // Another vehicle took over while the save waited: the old vehicle's save ends unanswered.
+    it("does not show a save's outcome for a list that replaced the one it saved", async () => {
+        const store = withParams();
+        store.unsaved = true;
+        let answer: (result: { ok: false; reason: "timeout" }) => void = () => {};
+        store.save = vi.fn(() => new Promise<{ ok: false; reason: "timeout" }>((resolve) => (answer = resolve)));
+        const wrapper = shallowMount(MavlinkParamsPanel, mountOptions);
+        await click(wrapper, "mavlink-params-save");
+        store.params = store.params.map((param) => ({ ...param }));
+        await flushPromises();
+        answer({ ok: false, reason: "timeout" });
+        await flushPromises();
+        expect(wrapper.find('[data-testid="mavlink-params-save-outcome"]').exists()).toBe(false);
+    });
+
     it("says by the Save button how the save ended, and why it failed as far as that is known", async () => {
         const store = withParams();
         store.unsaved = true;
@@ -611,6 +626,47 @@ describe("useMavlinkSettingsRead", () => {
         transport.receive(vehicleFrame("AUTOPILOT_VERSION", autopilotVersionFields(), { sysid: 2 }));
         await flushPromises();
         expect(load).toHaveBeenCalledTimes(2);
+        await mavlink.disconnect();
+    });
+
+    it("stays settled for the present vehicle when an earlier vehicle's read ends later", async () => {
+        vi.useFakeTimers();
+        setActivePinia(createPinia());
+        const transport = new FakeTransport();
+        const mavlink = useMavlinkStore();
+        mavlink.setLinkOptions({
+            heartbeatIntervalMs: 0,
+            createTransport: () => transport as unknown as SerialProtocol,
+        });
+        const params = useMavlinkParamsStore();
+        const ends: (() => void)[] = [];
+        params.load = vi.fn(() => new Promise<void>((resolve) => ends.push(resolve)));
+        let settled: { value: boolean } = { value: false };
+        shallowMount(
+            defineComponent({
+                setup() {
+                    settled = useMavlinkSettingsRead().settled;
+                    return () => null;
+                },
+            }),
+            mountOptions,
+        );
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        transport.receive(vehicleHeartbeat());
+        transport.receive(vehicleFrame("AUTOPILOT_VERSION", autopilotVersionFields()));
+        await flushPromises();
+        await vi.advanceTimersByTimeAsync(3000);
+        transport.receive(vehicleHeartbeat({ sysid: 2 }));
+        transport.receive(vehicleFrame("AUTOPILOT_VERSION", autopilotVersionFields(), { sysid: 2 }));
+        await flushPromises();
+        expect(ends).toHaveLength(2);
+
+        ends[1]();
+        await flushPromises();
+        expect(settled.value).toBe(true);
+        ends[0]();
+        await flushPromises();
+        expect(settled.value).toBe(true);
         await mavlink.disconnect();
     });
 

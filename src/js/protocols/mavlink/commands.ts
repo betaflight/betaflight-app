@@ -187,7 +187,8 @@ export class MavlinkCommandClient {
         let call: Promise<CommandResult>;
         if (options.urgent && !this.disposed) {
             this.epoch++;
-            for (const cancel of [...this.cancellers]) {
+            // A canceller takes itself out of the set, which a set allows while it is iterated.
+            for (const cancel of this.cancellers) {
                 cancel(SUPERSEDED);
             }
             // An answer to the command this one replaced can still be on its way, and names the same
@@ -243,7 +244,7 @@ export class MavlinkCommandClient {
     /** Ends pending commands as unanswered and sends nothing more, queued commands included. */
     dispose(): void {
         this.disposed = true;
-        for (const cancel of [...this.cancellers]) {
+        for (const cancel of this.cancellers) {
             cancel(UNANSWERED);
         }
         this.waiters.clear();

@@ -55,8 +55,12 @@ export function useMavlinkSettingsRead(): { settled: ComputedRef<boolean> } {
             }
             startedFor = vehicle;
             // A read that failed has ended too: the store keeps the failure for the Settings box.
+            // A read that another vehicle's read replaced ends too, and later than that one can: it says
+            // nothing about the present vehicle.
             void params.load().finally(() => {
-                finishedFor.value = vehicle;
+                if (vehicleKey.value === vehicle) {
+                    finishedFor.value = vehicle;
+                }
             });
         },
         { immediate: true },

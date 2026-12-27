@@ -257,9 +257,12 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         items.value = read;
         loadedMissionId.value = missionId;
         // What the transfer reported is the vehicle's mission now; its next MISSION_CURRENT can be a
-        // second away, and until then the mission just read would count as changed.
-        vehicleMissionId.value = missionId;
-        vehicleTotal.value = read.length;
+        // second away, and until then the mission just read would count as changed. Not when the vehicle
+        // reported another mission while the read ran: that report is newer than what was read.
+        if (vehicleMissionId.value === readFor) {
+            vehicleMissionId.value = missionId;
+            vehicleTotal.value = read.length;
+        }
         readAt.value = Date.now();
         readFailed.value = false;
         readForMissionId.value = readFor;

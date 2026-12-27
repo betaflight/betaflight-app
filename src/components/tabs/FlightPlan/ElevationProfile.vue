@@ -432,6 +432,16 @@ const maxGroundElevation = computed(() => {
 // to that: it slows the leg after it so that the leg takes at least the delay (legCruiseCapMps). A
 // waypoint with speed 0 is flown at the vehicle's default speed, which the plan does not know: no time
 // is given then.
+/** A time in minutes as text: whole minutes, with hours from 60 on. */
+function minutesText(minutes: number): string {
+    const rounded = Math.round(minutes);
+    if (rounded < 1) {
+        return minutes > 0 ? `< 1 ${MINUTES_UNIT}` : `0 ${MINUTES_UNIT}`;
+    }
+    return rounded < 60
+        ? `${rounded} ${MINUTES_UNIT}`
+        : `${Math.floor(rounded / 60)} ${HOURS_UNIT} ${rounded % 60} ${MINUTES_UNIT}`;
+}
 const totalFlightTime = computed(() => {
     let minutes = 0;
     let delay = 0;
@@ -458,13 +468,7 @@ const totalFlightTime = computed(() => {
         minutes += wait;
         from = wp;
     }
-    const rounded = Math.round(minutes);
-    if (rounded < 1) {
-        return minutes > 0 ? `< 1 ${MINUTES_UNIT}` : `0 ${MINUTES_UNIT}`;
-    }
-    return rounded < 60
-        ? `${rounded} ${MINUTES_UNIT}`
-        : `${Math.floor(rounded / 60)} ${HOURS_UNIT} ${rounded % 60} ${MINUTES_UNIT}`;
+    return minutesText(minutes);
 });
 
 // Combined maximum for y-axis scaling (considers both flight path and terrain)
@@ -539,7 +543,7 @@ const areaPathOf = (points: ChartPoint[]) => {
         return "";
     }
     const baseY = chartHeight - padding.bottom;
-    return `${linePathOf(points)} L ${points[points.length - 1].x} ${baseY} L ${points[0].x} ${baseY} Z`;
+    return `${linePathOf(points)} L ${points.at(-1)!.x} ${baseY} L ${points[0].x} ${baseY} Z`;
 };
 
 // The route's line and the fill below it
