@@ -159,38 +159,24 @@
 
                     <!-- The figures of the waypoint under the pointer, or else of the selected one: a waypoint
                          can be selected from the list with the keyboard and on the chart by touch. -->
-                    <g v-if="detailPoint" data-testid="elevation-detail" class="hover-tooltip">
+                    <g v-if="detailPoint && detailBox" data-testid="elevation-detail" class="hover-tooltip">
                         <rect
-                            :x="detailPoint.tooltipX - 50"
-                            :y="detailPoint.tooltipY - 40"
-                            width="100"
-                            height="38"
+                            :x="detailBox.x"
+                            :y="detailBox.y"
+                            :width="DETAIL_BOX.width"
+                            :height="DETAIL_BOX.height"
                             class="tooltip-bg"
                             rx="3"
                         />
                         <text
-                            :x="detailPoint.tooltipX"
-                            :y="detailPoint.tooltipY - 25"
+                            v-for="(line, index) in detailBox.lines"
+                            :key="index"
+                            :x="detailBox.x + DETAIL_BOX.width / 2"
+                            :y="detailBox.y + DETAIL_BOX.firstLine + index * DETAIL_BOX.lineHeight"
                             class="tooltip-text"
                             text-anchor="middle"
                         >
-                            WP{{ detailPoint.order + 1 }}
-                        </text>
-                        <text
-                            :x="detailPoint.tooltipX"
-                            :y="detailPoint.tooltipY - 12"
-                            class="tooltip-text"
-                            text-anchor="middle"
-                        >
-                            {{ $t("flightPlanAlt") }}: {{ formatAltitude(detailPoint.altitude) }}
-                        </text>
-                        <text
-                            :x="detailPoint.tooltipX"
-                            :y="detailPoint.tooltipY + 1"
-                            class="tooltip-text"
-                            text-anchor="middle"
-                        >
-                            {{ $t("flightPlanDist") }}: {{ formatDistance(detailPoint.distance) }}
+                            {{ line }}
                         </text>
                     </g>
                 </svg>
@@ -595,6 +581,29 @@ const detailPoint = computed<HoveredPoint | null>(() => {
     const index = scaledProfilePoints.value.findIndex((point) => point.uid === selectedWaypointUid.value);
     const point = scaledProfilePoints.value[index];
     return point ? { ...point, index, tooltipX: point.x, tooltipY: point.y } : null;
+});
+
+/** The box of figures: its size, and where its lines of text sit in it. */
+const DETAIL_BOX = { width: 100, height: 44, gap: 10, firstLine: 13, lineHeight: 13 };
+/**
+ * Where the figures are drawn: above their marker and clear of it, below it when there is no room
+ * above, and inside the chart at either end.
+ */
+const detailBox = computed(() => {
+    const point = detailPoint.value;
+    if (!point) {
+        return null;
+    }
+    const above = point.tooltipY - DETAIL_BOX.gap - DETAIL_BOX.height;
+    return {
+        x: Math.min(Math.max(point.tooltipX - DETAIL_BOX.width / 2, 0), chartWidth - DETAIL_BOX.width),
+        y: above >= 0 ? above : point.tooltipY + DETAIL_BOX.gap,
+        lines: [
+            `WP${point.order + 1}`,
+            `${t("flightPlanAlt")}: ${formatAltitude(point.altitude)}`,
+            `${t("flightPlanDist")}: ${formatDistance(point.distance)}`,
+        ],
+    };
 });
 
 const handleMarkerHover = (point: ScaledProfilePoint, index: number) => {

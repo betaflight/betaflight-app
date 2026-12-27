@@ -214,6 +214,18 @@ describe("ElevationProfile", () => {
         expect(detail.text()).toContain("WP2");
         expect(detail.text()).toContain("250");
 
+        // Clear of its marker and inside the chart, with every line of text inside the box.
+        const marker = wrapper.find(".waypoint-marker.selected");
+        const box = detail.find("rect");
+        const [top, height] = [Number(box.attributes("y")), Number(box.attributes("height"))];
+        const markerY = Number(marker.attributes("cy"));
+        expect(top >= 0 && (top + height < markerY || top > markerY)).toBe(true);
+        expect(Number(box.attributes("x")) + Number(box.attributes("width"))).toBeLessThanOrEqual(800);
+        for (const line of detail.findAll("text")) {
+            const y = Number(line.attributes("y"));
+            expect(y > top && y < top + height).toBe(true);
+        }
+
         // The waypoint under the pointer comes first.
         await wrapper.findAll(".waypoint-marker")[0]!.trigger("mouseenter");
         expect(wrapper.find('[data-testid="elevation-detail"]').text()).toContain("WP1");
