@@ -30,13 +30,18 @@ export interface CommandOutcome {
     text: string;
 }
 
-/** Runs vehicle commands one at a time and words the flight controller's answer for the user. */
+/**
+ * Runs vehicle commands and words the flight controller's answer for the user. The outcome shown is the
+ * newest command's: an urgent command can be sent while another one waits, and the older one's answer
+ * must not be read as the newer one's.
+ */
 export function useMavlinkCommandOutcome() {
     const { t } = useTranslation();
     const mavlink = useMavlinkStore();
     /** The commands waiting for their answer: Pause or Land can be sent while another one waits. */
     const pending = ref(0);
     const busy = computed(() => pending.value > 0);
+    let newest = 0;
     const outcome = ref<CommandOutcome | null>(null);
 
     // An outcome belongs to the vehicle the command went to; another vehicle taking over clears it.
@@ -54,7 +59,7 @@ export function useMavlinkCommandOutcome() {
             case MAV_RESULT.UNSUPPORTED:
                 return { ok: false, text: t(unsupportedKey) };
             case null:
-                return { ok: false, text: t("mavlinkResultNoAnswer") };
+                return { ok: false, text: t(result.superseded ? "mavlinkResultSuperseded" : "mavlinkResultNoAnswer") };
             default:
                 return { ok: false, text: t("mavlinkResultRefused") };
         }
@@ -67,10 +72,11 @@ export function useMavlinkCommandOutcome() {
         pending.value++;
         outcome.value = null;
         const vehicleId = mavlink.vehicleId;
+        const call = ++newest;
         try {
             const result = await task();
             // A command cancelled by a vehicle change says nothing about the vehicle now shown.
-            if (mavlink.vehicleId === vehicleId) {
+            if (mavlink.vehicleId === vehicleId && call === newest) {
                 outcome.value = describe(result, unsupportedKey);
             }
         } finally {

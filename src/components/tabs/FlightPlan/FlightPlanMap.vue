@@ -1,8 +1,8 @@
 <template>
     <UiBox :title="$t('flightPlanMap')" type="neutral" collapsible class="flight-plan-map">
         <div ref="mapContainerRef" class="map-container">
-            <div ref="mapRef" class="map"></div>
-            <div v-if="isLoading" class="map-loading">
+            <div ref="mapRef" class="map" role="region" :aria-label="$t('flightPlanMap')"></div>
+            <div v-if="isLoading" class="map-loading" role="status">
                 <div class="loading-message">
                     {{ $t("flightPlanLoading") }}
                 </div>
@@ -479,7 +479,7 @@ watch(
         background: var(--surface-100);
         border-radius: 4px;
         font-size: 0.75rem;
-        color: var(--surface-700);
+        color: var(--surface-900);
         text-align: center;
     }
 

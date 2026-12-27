@@ -5,13 +5,13 @@
             <slot name="label"></slot>
             <span v-if="label" class="font-medium">{{ label }}</span>
         </div>
-        <HelpIcon v-if="help" :text="help" class="text-dimmed" />
+        <HelpIcon v-if="help" :text="help" :subject="label" class="text-muted" />
         <slot name="trailing"></slot>
     </div>
 </template>
 
 <script setup lang="ts">
-import HelpIcon from "./HelpIcon.vue";
+import HelpIcon from "../../components/elements/HelpIcon.vue";
 
 defineProps({
     label: {

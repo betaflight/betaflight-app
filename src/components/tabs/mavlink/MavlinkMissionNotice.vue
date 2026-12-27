@@ -29,7 +29,7 @@ If not, see <http://www.gnu.org/licenses/>.
             <UButton
                 variant="soft"
                 size="xs"
-                :loading="mission.busy"
+                :loading="mission.reading"
                 :disabled="mission.busy || !mavlink.vehicleAlive"
                 data-testid="mavlink-mission-notice-read"
                 @click="mission.download()"

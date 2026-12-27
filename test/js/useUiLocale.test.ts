@@ -1,6 +1,26 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { computed, createApp, h, nextTick } from "vue";
-import i18nextBase from "i18next";
+import i18nextBase, { type i18n as I18n } from "i18next";
 import I18NextVue from "i18next-vue";
 import UApp from "@nuxt/ui/components/App.vue";
 import { useLocale } from "@nuxt/ui/composables";
@@ -46,7 +66,10 @@ describe("i18n.getUiLocale", () => {
     it("falls back to English rather than throwing on a value that is not a code", () => {
         // A stored preference is whatever localStorage happened to hold.
         for (const notACode of [null, undefined, 42, true, {}, ["ar"]]) {
-            expect(i18n.getUiLocale(notACode).code, `threw or mismatched on ${typeof notACode}`).toBe("en");
+            expect(
+                i18n.getUiLocale(notACode as unknown as string).code,
+                `threw or mismatched on ${typeof notACode}`,
+            ).toBe("en");
         }
     });
 });
@@ -66,11 +89,11 @@ class InertResizeObserver {
  * useLocale() — so that a useUiLocale() which failed to react to `languageChanged`, or a
  * UApp that never received the locale, fails here rather than passing.
  */
-function mountAppWithI18next(i18next) {
+function mountAppWithI18next(i18next: I18n) {
     const probe = {
         setup() {
             const { dir } = useLocale();
-            // Same derivation as both HelpIcon components.
+            // Same derivation as the HelpIcon component.
             const tooltipSide = computed(() => (dir.value === "rtl" ? "left" : "right"));
 
             return () => h("div", { "data-dir": dir.value, "data-side": tooltipSide.value });
@@ -92,7 +115,7 @@ function mountAppWithI18next(i18next) {
 
     return {
         read: () => {
-            const el = host.querySelector("[data-dir]");
+            const el = host.querySelector<HTMLElement>("[data-dir]");
 
             return { dir: el?.dataset.dir, side: el?.dataset.side };
         },
@@ -110,9 +133,9 @@ async function flushLanguageChange() {
 }
 
 describe("useUiLocale", () => {
-    let originalResizeObserver;
-    let i18next;
-    let mounted;
+    let originalResizeObserver: typeof ResizeObserver;
+    let i18next: I18n;
+    let mounted: ReturnType<typeof mountAppWithI18next> | undefined;
 
     beforeEach(async () => {
         originalResizeObserver = globalThis.ResizeObserver;

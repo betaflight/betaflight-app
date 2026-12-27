@@ -1,20 +1,24 @@
 <template>
     <UiBox :title="$t('flightPlanWaypointList')" type="neutral" collapsible class="waypoint-list">
         <div class="flex justify-end">
-            <UButton
-                icon="i-lucide-plus"
-                size="xs"
-                :aria-label="$t('flightPlanAddWaypoint')"
-                @click="handleAddWaypoint"
-            />
+            <UTooltip :text="$t('flightPlanAddWaypoint')">
+                <UButton
+                    icon="i-lucide-plus"
+                    size="xs"
+                    :aria-label="$t('flightPlanAddWaypoint')"
+                    @click="handleAddWaypoint"
+                />
+            </UTooltip>
         </div>
 
         <UiBox type="neutral" highlight class="mb-3" v-if="!waypoints.length">
             <p v-html="$t('flightPlanNoWaypoints')"></p>
         </UiBox>
-        <div v-else class="waypoints">
-            <div
-                v-for="waypoint in sortedWaypoints"
+        <!-- A row is selected with its button and moved with the arrow buttons, so the keyboard and a
+             screen reader can do what a click and a drag do. -->
+        <ol v-else class="waypoints" :aria-label="$t('flightPlanWaypointList')">
+            <li
+                v-for="(waypoint, index) in sortedWaypoints"
                 :key="waypoint.uid"
                 class="waypoint-item"
                 :class="{
@@ -22,6 +26,7 @@
                     'drag-over': dragOverUid === waypoint.uid,
                 }"
                 draggable="true"
+                data-testid="waypoint-item"
                 @click="selectWaypoint(waypoint.uid)"
                 @dragstart="handleDragStart($event, waypoint.uid)"
                 @dragover="handleDragOver($event, waypoint.uid)"
@@ -29,17 +34,24 @@
                 @drop="handleDrop($event, waypoint.uid)"
                 @dragend="handleDragEnd($event)"
             >
-                <div class="waypoint-order">{{ waypoint.order + 1 }}</div>
-                <div class="waypoint-info">
-                    <div class="waypoint-coords">
+                <div class="waypoint-order" aria-hidden="true">{{ waypoint.order + 1 }}</div>
+                <button
+                    type="button"
+                    class="waypoint-info"
+                    :aria-pressed="selectedWaypointUid === waypoint.uid"
+                    data-testid="waypoint-select"
+                    @click.stop="selectWaypoint(waypoint.uid)"
+                >
+                    <span class="sr-only">{{ waypoint.order + 1 }}.</span>
+                    <span class="waypoint-coords">
                         <template v-if="!hasWaypointPosition(waypoint.type)">
                             {{ getWaypointTypeLabel(waypoint.type) }}
                         </template>
                         <template v-else>
                             {{ waypoint.latitude.toFixed(6) }}°, {{ waypoint.longitude.toFixed(6) }}°
                         </template>
-                    </div>
-                    <div class="waypoint-details">
+                    </span>
+                    <span class="waypoint-details">
                         <template v-if="waypoint.type === 'alt_change'">
                             {{ $t("flightPlanTypeAltChange") }} → {{ formatAltitude(waypoint.altitude) }}
                             {{ $t("flightPlanAmsl") }}
@@ -49,7 +61,7 @@
                             {{ $t("flightPlanMinutesUnit") }}
                         </template>
                         <template v-else-if="waypoint.type === 'yaw_rate'">
-                            {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }}°/s
+                            {{ $t("flightPlanTypeYawRate") }}: {{ waypoint.speed }} {{ $t("flightPlanYawRateUnit") }}
                         </template>
                         <template v-else-if="waypoint.type === 'rtl'">
                             {{ $t("flightPlanRtlDetails") }}
@@ -62,29 +74,29 @@
                                 ({{ roundMinutes(waypoint.duration) }} {{ $t("flightPlanMinutesUnit") }},
                                 {{ getPatternLabel(waypoint.pattern) }})
                             </span>
+                            <!-- The time another waypoint stays at its point before the flight goes on. -->
+                            <span v-else-if="waypoint.duration > 0" class="hold-details" data-testid="waypoint-dwell">
+                                ({{ $t("flightPlanDwell", { minutes: roundMinutes(waypoint.duration) }) }})
+                            </span>
                         </template>
-                    </div>
-                </div>
+                    </span>
+                </button>
                 <div class="flex gap-1 flex-shrink-0">
-                    <UButton
-                        icon="i-lucide-pencil"
-                        size="xs"
-                        variant="soft"
-                        color="primary"
-                        :aria-label="$t('edit')"
-                        @click.stop="handleEdit(waypoint.uid)"
-                    />
-                    <UButton
-                        icon="i-lucide-trash-2"
-                        size="xs"
-                        variant="soft"
-                        color="error"
-                        :aria-label="$t('delete')"
-                        @click.stop="handleRemove(waypoint.uid)"
-                    />
+                    <UTooltip v-for="action in rowActions(waypoint, index)" :key="action.name" :text="action.label">
+                        <UButton
+                            :icon="action.icon"
+                            size="xs"
+                            variant="soft"
+                            :color="action.color"
+                            :disabled="action.disabled"
+                            :aria-label="action.label"
+                            :data-testid="`waypoint-${action.name}`"
+                            @click.stop="action.run()"
+                        />
+                    </UTooltip>
                 </div>
-            </div>
-        </div>
+            </li>
+        </ol>
     </UiBox>
 
     <!-- Delete Confirmation Dialog -->
@@ -108,7 +120,8 @@
 import { onScopeDispose, ref } from "vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import UiBox from "@/components/elements/UiBox.vue";
-import { useFlightPlan } from "@/composables/useFlightPlan";
+import { useTranslation } from "i18next-vue";
+import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { roundMinutes, useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
 import { i18n } from "@/js/localization";
 
@@ -121,10 +134,61 @@ const {
     openAddWaypoint,
     removeWaypoint,
     reorderWaypoints,
+    moveWaypoint,
     getWaypointTypeLabel,
     hasWaypointPosition,
 } = useFlightPlan();
 const { formatAltitude, formatSpeed } = useFlightPlanUnits();
+
+const { t } = useTranslation();
+
+interface RowAction {
+    name: string;
+    icon: string;
+    label: string;
+    color: "primary" | "neutral" | "error";
+    disabled: boolean;
+    run: () => void;
+}
+
+/** A row's buttons, each named with the waypoint's number. */
+function rowActions(waypoint: Waypoint, index: number): RowAction[] {
+    const number = waypoint.order + 1;
+    return [
+        {
+            name: "up",
+            icon: "i-lucide-arrow-up",
+            label: t("flightPlanMoveWaypointUp", { number }),
+            color: "neutral",
+            disabled: index === 0,
+            run: () => moveWaypoint(waypoint.uid, -1),
+        },
+        {
+            name: "down",
+            icon: "i-lucide-arrow-down",
+            label: t("flightPlanMoveWaypointDown", { number }),
+            color: "neutral",
+            disabled: index === sortedWaypoints.value.length - 1,
+            run: () => moveWaypoint(waypoint.uid, 1),
+        },
+        {
+            name: "edit",
+            icon: "i-lucide-pencil",
+            label: t("flightPlanEditWaypointNumber", { number }),
+            color: "primary",
+            disabled: false,
+            run: () => handleEdit(waypoint.uid),
+        },
+        {
+            name: "delete",
+            icon: "i-lucide-trash-2",
+            label: t("flightPlanDeleteWaypointNumber", { number }),
+            color: "error",
+            disabled: false,
+            run: () => handleRemove(waypoint.uid),
+        },
+    ];
+}
 
 const showDeleteDialog = ref(false);
 const waypointToDelete = ref<string | null>(null);
@@ -292,14 +356,15 @@ const handleDragEnd = (event: DragEvent) => {
         border-inline-start: 3px solid var(--primary-700);
     }
 
+    /* Text on the primary yellow is the palette's darkest primary, in both themes: white on it is 1.7:1. */
     .waypoint-item.selected .waypoint-order {
-        background: var(--surface-50);
-        color: var(--primary-500);
+        background: var(--color-primary-950);
+        color: var(--color-primary-100);
     }
 
     .waypoint-item.selected .waypoint-coords,
     .waypoint-item.selected .waypoint-details {
-        color: var(--surface-50);
+        color: var(--color-primary-950);
     }
 
     .waypoint-order {
@@ -307,7 +372,7 @@ const handleDragEnd = (event: DragEvent) => {
         height: 28px;
         border-radius: 50%;
         background: var(--primary-500);
-        color: var(--surface-50);
+        color: var(--color-primary-950);
         display: flex;
         align-items: center;
         justify-content: center;
@@ -316,9 +381,28 @@ const handleDragEnd = (event: DragEvent) => {
         flex-shrink: 0;
     }
 
+    .waypoints {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
     .waypoint-info {
         flex: 1;
         min-width: 0;
+        text-align: start;
+        cursor: inherit;
+        border-radius: 0.25rem;
+    }
+
+    /* A box shadow: main.less removes every outline. */
+    .waypoint-info:focus-visible {
+        box-shadow: 0 0 0 2px var(--ui-border-inverted);
+    }
+
+    .waypoint-coords,
+    .waypoint-details {
+        display: block;
     }
 
     .waypoint-coords {
@@ -329,7 +413,7 @@ const handleDragEnd = (event: DragEvent) => {
 
     .waypoint-details {
         font-size: 0.75rem;
-        color: var(--surface-700);
+        color: var(--surface-900);
         margin-top: 0.2rem;
     }
 

@@ -15,10 +15,12 @@
                     <strong>{{ $t("flightPlanMaxAlt") }}:</strong> {{ formatAltitude(maxAltitude) }}
                 </span>
                 <span class="stat">
-                    <strong>{{ $t("flightPlanGroundElev") }}:</strong> {{ formatAltitude(groundElevation) }}
+                    <strong>{{ $t("flightPlanGroundElev") }}:</strong>
+                    {{ groundKnown ? formatAltitude(groundElevation) : "–" }}
                 </span>
                 <span class="stat">
-                    <strong>{{ $t("flightPlanMaxGroundElev") }}:</strong> {{ formatAltitude(maxGroundElevation) }}
+                    <strong>{{ $t("flightPlanMaxGroundElev") }}:</strong>
+                    {{ groundKnown ? formatAltitude(maxGroundElevation) : "–" }}
                 </span>
             </div>
 
@@ -49,7 +51,7 @@
                             class="axis-label"
                             text-anchor="end"
                         >
-                            {{ tick.value }}{{ altitudeUnit }}
+                            {{ tick.value }} {{ altitudeUnit }}
                         </text>
                     </g>
 
@@ -84,7 +86,7 @@
 
                     <!-- Average ground elevation reference line -->
                     <line
-                        v-if="groundElevation > 0"
+                        v-if="groundKnown"
                         :x1="padding.left"
                         :y1="scaleY(groundElevation)"
                         :x2="chartWidth - padding.right"
@@ -92,7 +94,7 @@
                         class="ground-line"
                     />
                     <text
-                        v-if="groundElevation > 0"
+                        v-if="groundKnown"
                         :x="chartWidth - padding.right - 5"
                         :y="scaleY(groundElevation) - 3"
                         class="ground-label"
@@ -103,7 +105,7 @@
 
                     <!-- Maximum ground elevation reference line -->
                     <line
-                        v-if="maxGroundElevation > 0"
+                        v-if="groundKnown"
                         :x1="padding.left"
                         :y1="scaleY(maxGroundElevation)"
                         :x2="chartWidth - padding.right"
@@ -111,7 +113,7 @@
                         class="max-ground-line"
                     />
                     <text
-                        v-if="maxGroundElevation > 0"
+                        v-if="groundKnown"
                         :x="chartWidth - padding.right - 5"
                         :y="scaleY(maxGroundElevation) - 3"
                         class="max-ground-label"
@@ -397,6 +399,9 @@ const maxAltitude = computed(() => {
     return Math.round(Math.max(...waypoints.value.map((wp) => wp.altitude)));
 });
 
+// Ground at or below sea level is ground too: whether it is known is not read from its value.
+const groundKnown = computed(() => terrainSamples.value.length > 0);
+
 // Max ground elevation from terrain samples
 const maxGroundElevation = computed(() => {
     if (terrainSamples.value.length === 0) {
@@ -446,20 +451,27 @@ const totalFlightTime = computed(() => {
 
 // Combined maximum for y-axis scaling (considers both flight path and terrain)
 const combinedMax = computed(() => {
-    return Math.max(maxAltitude.value, maxGroundElevation.value);
+    return groundKnown.value ? Math.max(maxAltitude.value, maxGroundElevation.value) : maxAltitude.value;
+});
+
+// The chart starts at sea level, or below it when a waypoint or the ground is lower.
+const combinedMin = computed(() => {
+    const lowestGround = groundKnown.value ? Math.min(...terrainSamples.value.map((sample) => sample.elevation)) : 0;
+    return Math.min(0, minAltitude.value, Math.floor(lowestGround));
 });
 
 // Y-axis ticks. Tick values are round numbers in the selected display unit;
 // the chart itself is scaled in feet, so each tick converts back for its y position.
 const yAxisTicks = computed(() => {
-    const min = 0; // Always start at sea level (0 ft AMSL)
+    const min = altitudeToDisplay(combinedMin.value);
     const max = altitudeToDisplay(combinedMax.value);
     const range = max - min;
     const tickCount = 5;
     const step = Math.ceil(range / (tickCount - 1) / 10) * 10 || 50; // Round to nearest 10
 
     const ticks = [];
-    const startValue = Math.floor(min / step) * step;
+    // The first round value at or above the lowest: sea level unless the chart goes below it.
+    const startValue = Math.ceil(min / step) * step;
 
     for (let i = 0; i < tickCount; i++) {
         const value = startValue + i * step;
@@ -478,12 +490,12 @@ const scaleX = (distance: number) => {
 };
 
 const scaleY = (altitude: number) => {
-    const min = 0; // Always start at sea level (0 ft AMSL)
+    const min = combinedMin.value;
     const max = combinedMax.value; // Use combined max to include terrain heights
     const range = max - min || 100; // Default range if all altitudes are the same
     const plotHeight = chartHeight - padding.top - padding.bottom;
 
-    // Add 10% padding to top only (keep bottom at 0)
+    // Add 10% padding to top only (keep the bottom at the lowest value)
     const paddedMin = min;
     const paddedMax = max + range * 0.1;
     const paddedRange = paddedMax - paddedMin;

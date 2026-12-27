@@ -25,8 +25,14 @@ If not, see <http://www.gnu.org/licenses/>.
         </UiBox>
         <div class="grid grid-cols-1 xl:grid-cols-[2fr_1fr] gap-4">
             <div ref="mapContainerRef" class="map-container">
-                <div ref="mapRef" class="map" data-testid="mavlink-guided-map"></div>
-                <div v-if="isLoading" class="map-loading">{{ $t("flightPlanLoading") }}</div>
+                <div
+                    ref="mapRef"
+                    class="map"
+                    role="region"
+                    :aria-label="$t('mavlinkGuidedMapLabel')"
+                    data-testid="mavlink-guided-map"
+                ></div>
+                <div v-if="isLoading" class="map-loading" role="status">{{ $t("flightPlanLoading") }}</div>
             </div>
 
             <div class="flex flex-col gap-2">
@@ -53,7 +59,7 @@ If not, see <http://www.gnu.org/licenses/>.
                 <p class="text-sm text-muted">
                     {{
                         target
-                            ? $t("mavlinkGuidedTarget", { lat: target.lat.toFixed(6), lon: target.lon.toFixed(6) })
+                            ? $t("mavlinkGuidedTarget", { lat: target.lat.toFixed(7), lon: target.lon.toFixed(7) })
                             : $t("mavlinkGuidedPickTarget")
                     }}
                 </p>
@@ -63,6 +69,7 @@ If not, see <http://www.gnu.org/licenses/>.
                         :min="-90"
                         :max="90"
                         :step="0.000001"
+                        :step-snapping="false"
                         :format-options="COORDINATE_FORMAT"
                         size="xs"
                         orientation="vertical"
@@ -77,6 +84,7 @@ If not, see <http://www.gnu.org/licenses/>.
                         :min="-180"
                         :max="180"
                         :step="0.000001"
+                        :step-snapping="false"
                         :format-options="COORDINATE_FORMAT"
                         size="xs"
                         orientation="vertical"
@@ -164,7 +172,10 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                 </div>
 
-                <p v-if="flightStateNote" class="text-sm text-muted" data-testid="mavlink-flight-state-note">
+                <p v-if="!mavlink.vehicle" class="text-sm text-muted" data-testid="mavlink-guided-no-vehicle">
+                    {{ $t("mavlinkGuidedNoVehicle") }}
+                </p>
+                <p v-else-if="flightStateNote" class="text-sm text-muted" data-testid="mavlink-flight-state-note">
                     {{ $t(flightStateNote) }}
                 </p>
 
@@ -174,7 +185,9 @@ If not, see <http://www.gnu.org/licenses/>.
             </div>
         </div>
         <!-- Below the controls, so that Pause and Land stay directly under the map on a narrow screen. -->
-        <p class="text-sm text-muted" data-testid="mavlink-guided-legend">{{ $t("mavlinkGuidedMapLegend") }}</p>
+        <p v-if="mavlink.vehicle" class="text-sm text-muted" data-testid="mavlink-guided-legend">
+            {{ $t("mavlinkGuidedMapLegend") }}
+        </p>
 
         <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
             <p>{{ confirmBody }}</p>
@@ -198,7 +211,7 @@ If not, see <http://www.gnu.org/licenses/>.
                     <UButton
                         v-if="offerRead"
                         variant="soft"
-                        :loading="mission.busy"
+                        :loading="mission.reading"
                         :disabled="mission.busy"
                         data-testid="mavlink-guided-read-first"
                         @click="mission.download()"
@@ -402,7 +415,7 @@ function targetDetails(): ConfirmDetail[] {
     }
     const distance = distanceFromCraft(point);
     return [
-        { text: t("mavlinkGuidedTarget", { lat: point.lat.toFixed(6), lon: point.lon.toFixed(6) }) },
+        { text: t("mavlinkGuidedTarget", { lat: point.lat.toFixed(7), lon: point.lon.toFixed(7) }) },
         {
             text:
                 distance === null
@@ -613,8 +626,8 @@ watch(() => [mission.items, mission.currentSeq], updateMission);
 <style lang="less">
 .mavlink-guided {
     .map-container {
-        min-height: 360px;
-        border-radius: 4px;
+        min-height: 22.5rem;
+        border-radius: 0.25rem;
         overflow: hidden;
         border: 1px solid var(--surface-500);
         background: var(--surface-100);
@@ -624,7 +637,7 @@ watch(() => [mission.items, mission.currentSeq], updateMission);
     .map {
         width: 100%;
         height: 100%;
-        min-height: 360px;
+        min-height: 22.5rem;
     }
 
     .map-loading {

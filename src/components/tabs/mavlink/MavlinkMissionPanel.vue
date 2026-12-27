@@ -36,19 +36,28 @@ If not, see <http://www.gnu.org/licenses/>.
                     </ul>
                 </UiBox>
             </div>
+            <output
+                v-if="mission.lastClear"
+                :class="['block text-sm', mission.lastClear.result === ACCEPTED ? 'text-muted' : 'text-error']"
+                data-testid="mavlink-mission-clear-report"
+            >
+                {{ clearText(mission.lastClear.result) }}
+            </output>
 
+            <!-- Not while the plan is written over USB/MSP: both write the same stored plan. -->
             <div class="flex flex-wrap gap-2 justify-end">
                 <UButton
                     variant="soft"
                     :loading="mission.reading"
-                    :disabled="mission.busy || mavlink.missionUnsupported"
+                    :disabled="unavailable"
                     data-testid="mavlink-mission-read"
                     @click="planRead.readIntoEditor()"
                 >
                     {{ $t("mavlinkMissionRead") }}
                 </UButton>
                 <UButton
-                    :disabled="mission.busy || mavlink.missionUnsupported || plan.length === 0"
+                    :loading="mission.uploading"
+                    :disabled="unavailable || plan.length === 0"
                     data-testid="mavlink-mission-upload"
                     @click="ask('upload')"
                 >
@@ -57,7 +66,8 @@ If not, see <http://www.gnu.org/licenses/>.
                 <UButton
                     color="error"
                     variant="soft"
-                    :disabled="mission.busy || mavlink.missionUnsupported"
+                    :loading="mission.clearing"
+                    :disabled="unavailable"
                     data-testid="mavlink-mission-clear"
                     @click="ask('clear')"
                 >
@@ -110,7 +120,7 @@ If not, see <http://www.gnu.org/licenses/>.
                         data-testid="mavlink-mission-confirm"
                         @click="confirm"
                     >
-                        {{ confirmTitle }}
+                        {{ confirmLabel }}
                     </UButton>
                 </div>
             </template>
@@ -177,11 +187,39 @@ const ACCEPTED = MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED;
 // A confirmation belongs to the vehicle it was asked about; another vehicle taking over withdraws it.
 const { confirming, ask, cancel, take } = useMavlinkConfirmation<"upload" | "clear">();
 const plan = computed(() => sortedWaypoints.value);
+
+const props = defineProps<{
+    /** The plan is being written to the flight controller over USB/MSP. */
+    planWriteBusy?: boolean;
+}>();
+
+/** No transfer can start: one runs, the vehicle is silent or has no mission protocol, or MSP writes the plan. */
+const unavailable = computed(
+    () => mission.busy || mavlink.missionUnsupported || !mavlink.vehicleAlive || props.planWriteBusy === true,
+);
 const report = computed(() => mission.lastUpload);
 
 const confirmTitle = computed(() =>
+    confirming.value === "upload" ? t("mavlinkMissionUploadTitle") : t("mavlinkMissionClear"),
+);
+const confirmLabel = computed(() =>
     confirming.value === "upload" ? t("mavlinkMissionUpload", { count: plan.value.length }) : t("mavlinkMissionClear"),
 );
+
+function clearText(result: number | null): string {
+    switch (result) {
+        case MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED:
+            return t("mavlinkMissionCleared");
+        case MAV_MISSION_RESULT.MAV_MISSION_DENIED:
+            return t("mavlinkMissionDenied");
+        case null:
+            return t("mavlinkResultNoAnswer");
+        default:
+            return t("mavlinkMissionClearRefused", {
+                reason: mavlinkEnumName(MAV_MISSION_RESULT, result, "MAV_MISSION_"),
+            });
+    }
+}
 
 function resultText(result: number | null): string {
     switch (result) {
@@ -201,6 +239,8 @@ function resultText(result: number | null): string {
 const NOTE_KEYS: Record<string, string> = {
     figure8: "mavlinkMissionLossFigure8",
     wingOrbit: "mavlinkMissionLossWingOrbit",
+    orbitSettings: "mavlinkMissionLossOrbitSettings",
+    stationDuration: "mavlinkMissionLossStationDuration",
     flyover: "mavlinkMissionDiffFlyover",
     yaw_rate: "mavlinkMissionLossYawRate",
     vertRate: "mavlinkMissionLossVertRate",

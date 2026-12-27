@@ -19,6 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
+import { FEET_TO_CM, KNOTS_TO_CMS, MINUTES_TO_DECISECONDS, MIN_ALTITUDE_FT } from "../../flight_plan_limits";
 import { MAV_CMD, MAV_FRAME, SPEED_TYPE } from "./definitions";
 
 /** The MISSION_ITEM_INT fields a mission is made of. x and y are degrees * 1e7. */
@@ -65,13 +66,17 @@ export const DEFAULT_ORBIT_SETTINGS: OrbitSettings = { holdRadiusCm: 200, maxVel
 /** Something the conversion could not carry, by the plan's waypoint position (0-based). */
 export interface MissionLoss {
     waypoint: number;
-    kind: "figure8" | "wingOrbit" | "yaw_rate" | "vertRate" | "yawBehaviour";
+    kind: "figure8" | "wingOrbit" | "orbitSettings" | "stationDuration" | "yaw_rate" | "vertRate" | "yawBehaviour";
 }
 
-// The firmware's units: the Flight Plan tab rounds to these when it writes the CLI.
-const FEET_TO_CM = 30.48;
-const KNOTS_TO_CMS = 51.4444;
-const MINUTES_TO_DECISECONDS = 600;
+/** What the conversion between a plan and mission items depends on for one vehicle. */
+export interface MissionConversionOptions {
+    /** The firmware's orbit timing; its defaults when not given. */
+    orbit?: OrbitSettings;
+    /** False when `orbit` was not read from the vehicle, so an orbit's turns would be a guess. */
+    orbitKnown?: boolean;
+    fixedWing?: boolean;
+}
 
 // flight/flight_plan_nav.c, orbitPeriodAtRadiusDs
 const FP_MIN_CRUISE_MPS = 1;
@@ -123,7 +128,7 @@ function item(command: number, fields: Partial<MissionItem> = {}): MissionItem {
  */
 export function planToMissionItems(
     plan: readonly PlanWaypoint[],
-    options: { orbit?: OrbitSettings; fixedWing?: boolean } = {},
+    options: MissionConversionOptions = {},
 ): { items: MissionItem[]; losses: MissionLoss[]; waypoints: number[] } {
     const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const items: MissionItem[] = [];
@@ -177,6 +182,10 @@ export function planToMissionItems(
                 if (wingOrbit) {
                     losses.push({ waypoint: index, kind: "wingOrbit" });
                 }
+                // The turns are worked out with the vehicle's hold radius and maximum velocity.
+                if (!wingOrbit && wp.pattern !== "none" && wp.pattern !== "figure8" && options.orbitKnown === false) {
+                    losses.push({ waypoint: index, kind: "orbitSettings" });
+                }
                 if (wp.pattern === "none" || wp.pattern === "figure8" || wingOrbit) {
                     // The firmware reads LOITER_TIME as a hold with no pattern, LOITER_TURNS as an orbit.
                     items.push(item(MAV_CMD.NAV_LOITER_TIME, { ...position, param1: durationDs / 10 }));
@@ -192,10 +201,13 @@ export function planToMissionItems(
                 }
                 break;
             case "land":
-                items.push(item(MAV_CMD.NAV_LAND, position));
-                break;
             case "takeoff":
-                items.push(item(MAV_CMD.NAV_TAKEOFF, position));
+                // The firmware flies a land's duration as a loiter before the descent and a takeoff's as
+                // one after the climb; the mission protocol stores neither (mavlink_mission.c).
+                if (durationDs > 0) {
+                    losses.push({ waypoint: index, kind: "stationDuration" });
+                }
+                items.push(item(wp.type === "land" ? MAV_CMD.NAV_LAND : MAV_CMD.NAV_TAKEOFF, position));
                 break;
             case "alt_change":
                 items.push(item(MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT, { z: position.z }));
@@ -240,11 +252,13 @@ export interface MissionUnreadable {
     command: number;
     /** The item's MAV_FRAME, for `frame`. */
     frame: number;
-    kind: "command" | "frame" | "position" | "altitude" | "value" | "wingOrbit";
+    kind: "command" | "frame" | "position" | "altitude" | "value" | "wingOrbit" | "orbitSettings";
 }
 
 /** The firmware's limit on an altitude (telemetry/mavlink_frame.c, MAVLINK_FRAME_ALT_LIMIT_M). */
 const ALTITUDE_LIMIT_M = 1_000_000;
+/** The editor's lowest altitude: a waypoint below it could not be edited or moved. */
+const ALTITUDE_MIN_M = (MIN_ALTITUDE_FT * FEET_TO_CM) / 100;
 /** The firmware stores speeds in cm/s and durations in deciseconds, both as uint16_t. */
 const UINT16_MAX = 0xffff;
 
@@ -272,12 +286,12 @@ function secondsToDs(seconds: number): number | null {
  *
  * Nothing is guessed: an item with another command, an altitude that is not AMSL, or a value out of range is
  * listed in `unreadable` and left out. The mission protocol does not report a waypoint's climb rate or yaw
- * behaviour, reads a figure 8 as a plain hold, and leaves yaw rate waypoints out; none of that can be known
- * from the items.
+ * behaviour, or how long a land or takeoff waypoint stays, reads a figure 8 as a plain hold, and leaves yaw
+ * rate waypoints out; none of that can be known from the items.
  */
 export function missionItemsToPlan(
     items: readonly MissionItem[],
-    options: { orbit?: OrbitSettings; fixedWing?: boolean } = {},
+    options: MissionConversionOptions = {},
 ): { waypoints: PlanWaypoint[]; unreadable: MissionUnreadable[] } {
     const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const waypoints: PlanWaypoint[] = [];
@@ -317,12 +331,8 @@ export function missionItemsToPlan(
             return;
         }
 
-        const positional =
-            it.command === MAV_CMD.NAV_WAYPOINT ||
-            it.command === MAV_CMD.NAV_LOITER_TIME ||
-            it.command === MAV_CMD.NAV_LOITER_TURNS ||
-            it.command === MAV_CMD.NAV_LAND ||
-            it.command === MAV_CMD.NAV_TAKEOFF;
+        // An unlimited loiter has no waypoint in the editor.
+        const positional = isPositionalItem(it.command) && it.command !== MAV_CMD.NAV_LOITER_UNLIM;
         const hasAltitude = positional || it.command === MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT;
         if (!hasAltitude && it.command !== MAV_CMD.NAV_DELAY && it.command !== MAV_CMD.NAV_RETURN_TO_LAUNCH) {
             return reject("command");
@@ -330,7 +340,7 @@ export function missionItemsToPlan(
         if (hasAltitude && !AMSL_FRAMES.has(it.frame)) {
             return reject("frame");
         }
-        if (hasAltitude && !(Number.isFinite(it.z) && Math.abs(it.z) <= ALTITUDE_LIMIT_M)) {
+        if (hasAltitude && !(Number.isFinite(it.z) && it.z >= ALTITUDE_MIN_M && it.z <= ALTITUDE_LIMIT_M)) {
             return reject("altitude");
         }
         if (positional && !(Math.abs(it.x) <= 90e7 && Math.abs(it.y) <= 180e7)) {
@@ -358,6 +368,9 @@ export function missionItemsToPlan(
                 // are not known here: its turns are no duration that can be given.
                 if (options.fixedWing) {
                     return reject("wingOrbit");
+                }
+                if (options.orbitKnown === false) {
+                    return reject("orbitSettings");
                 }
                 // The period depends on the radius flown: the item's own when it gives one.
                 const radiusCm = it.param3 > 0 ? it.param3 * 100 : orbit.holdRadiusCm;
@@ -433,6 +446,7 @@ export function compareMissions(
         if (wanted.item.command === MAV_CMD.NAV_WAYPOINT && isFlyBy(wanted.item) !== isFlyBy(got.item)) {
             differences.push({ waypoint, kind: "flyover" });
         }
+        // Each side converts at the radius its item gives: the vehicle reports the one it flies.
         const wantedDuration = durationDs(wanted, orbit);
         const keptDuration = durationDs(got, orbit);
         if (
@@ -455,8 +469,10 @@ export function compareMissions(
  */
 function durationDs(entry: { item: MissionItem; speed: number }, orbit: OrbitSettings): number | null {
     switch (entry.item.command) {
-        case MAV_CMD.NAV_LOITER_TURNS:
-            return entry.item.param1 * orbitPeriodDs(Math.round(entry.speed * 100), orbit);
+        case MAV_CMD.NAV_LOITER_TURNS: {
+            const holdRadiusCm = entry.item.param3 > 0 ? entry.item.param3 * 100 : orbit.holdRadiusCm;
+            return entry.item.param1 * orbitPeriodDs(Math.round(entry.speed * 100), { ...orbit, holdRadiusCm });
+        }
         case MAV_CMD.NAV_WAYPOINT:
         case MAV_CMD.NAV_LOITER_TIME:
         case MAV_CMD.NAV_DELAY:

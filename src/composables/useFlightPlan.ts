@@ -28,19 +28,17 @@ import MSPCodes from "../js/msp/MSPCodes";
 import { readArmed } from "../js/msp/armedState";
 import { isMspCancelled } from "../js/msp/mspErrors";
 import { exitAndReconnect, findCliError, isConnectionClosedError, send } from "./useMspCliSession";
-import { MIN_ALTITUDE_FT } from "./useFlightPlanUnits";
+import { FEET_TO_CM, KNOTS_TO_CMS, MINUTES_TO_DECISECONDS, MIN_ALTITUDE_FT } from "../js/flight_plan_limits";
+import { altitudeToUnit, useFlightPlanUnits } from "./useFlightPlanUnits";
 import { withSaveFailureMessage } from "./useSaving";
+
+const { unitSystem, altitudeUnit } = useFlightPlanUnits();
 
 const STORAGE_KEY = "flightPlans";
 const DEFAULT_ALTITUDE = 400;
 const DEFAULT_TYPE = "flyover";
 const DEFAULT_SPEED = 10; // knots
 const MAX_VERT_RATE_CMS = 0xffff; // firmware uint16_t vertRate
-
-// Unit conversion constants (configurator ↔ firmware)
-const FEET_TO_CM = 30.48;
-const KNOTS_TO_CMS = 51.4444;
-const MINUTES_TO_DECISECONDS = 600;
 
 // Type mapping (configurator → firmware)
 const TYPE_TO_CLI: Record<string, string | undefined> = {
@@ -135,7 +133,24 @@ const state = reactive({
     showEditorDialog: false,
     /** Counts the times the whole plan was replaced by one from the FC or a vehicle. */
     planLoads: 0,
+    /** Why the last waypoint handed to addWaypoint or updateWaypoint was refused; null when it was not. */
+    validationError: null as string | null,
 });
+
+/** Refuses a waypoint: the reason goes to the log, and to the editor, which shows it by its fields. */
+function refuse(message: string): false {
+    state.validationError = message;
+    gui_log(message);
+    return false;
+}
+
+/** The lowest altitude in the unit the user works in. */
+function altitudeTooLowMessage(): string {
+    return i18n.getMessage("flightPlanAltitudeTooLow", {
+        limit: Math.round(altitudeToUnit(MIN_ALTITUDE_FT, unitSystem.value)),
+        unit: altitudeUnit.value,
+    });
+}
 
 // Shared computed properties
 const sortedWaypoints = computed(() => {
@@ -158,16 +173,11 @@ const editingWaypoint = computed(() => {
 
 // The one slot each modifier type needs, and the message when it is missing or negative.
 const MODIFIER_SLOTS: Partial<
-    Record<string, { slot: "altitude" | "duration" | "speed"; min: number; key: string; fallback: string }>
+    Record<string, { slot: "altitude" | "duration" | "speed"; min: number; message: () => string }>
 > = {
-    alt_change: {
-        slot: "altitude",
-        min: MIN_ALTITUDE_FT,
-        key: "flightPlanAltitudeTooLow",
-        fallback: "Altitude too low",
-    },
-    delay: { slot: "duration", min: 0, key: "flightPlanInvalidDuration", fallback: "Duration must be positive" },
-    yaw_rate: { slot: "speed", min: 0, key: "flightPlanInvalidYawRate", fallback: "Yaw rate must be positive" },
+    alt_change: { slot: "altitude", min: MIN_ALTITUDE_FT, message: altitudeTooLowMessage },
+    delay: { slot: "duration", min: 0, message: () => i18n.getMessage("flightPlanInvalidDuration") },
+    yaw_rate: { slot: "speed", min: 0, message: () => i18n.getMessage("flightPlanInvalidYawRate") },
 };
 
 function validateModifierWaypoint(waypointData: WaypointInput): boolean {
@@ -177,8 +187,7 @@ function validateModifierWaypoint(waypointData: WaypointInput): boolean {
     }
     const value = waypointData[rule.slot];
     if (value === undefined || !Number.isFinite(value) || value < rule.min) {
-        gui_log(i18n.getMessage(rule.key) || rule.fallback);
-        return false;
+        return refuse(rule.message());
     }
     return true;
 }
@@ -191,16 +200,13 @@ function isInvalidSlot(value: number | undefined, min: number, max = Infinity): 
 function validatePositionalWaypoint(waypointData: WaypointInput): boolean {
     const { latitude, longitude, altitude } = waypointData;
     if (isInvalidSlot(latitude, -90, 90)) {
-        gui_log(i18n.getMessage("flightPlanInvalidLatitude"));
-        return false;
+        return refuse(i18n.getMessage("flightPlanInvalidLatitude"));
     }
     if (isInvalidSlot(longitude, -180, 180)) {
-        gui_log(i18n.getMessage("flightPlanInvalidLongitude"));
-        return false;
+        return refuse(i18n.getMessage("flightPlanInvalidLongitude"));
     }
     if (isInvalidSlot(altitude, MIN_ALTITUDE_FT)) {
-        gui_log(i18n.getMessage("flightPlanAltitudeTooLow"));
-        return false;
+        return refuse(altitudeTooLowMessage());
     }
     return true;
 }
@@ -208,6 +214,7 @@ function validatePositionalWaypoint(waypointData: WaypointInput): boolean {
 export function useFlightPlan() {
     // Validate waypoint data
     const validateWaypoint = (waypointData: WaypointInput) => {
+        state.validationError = null;
         // Modifier types and RTL carry no horizontal position — skip coord checks but
         // still validate the slot that's meaningful for each modifier type.
         if (!hasWaypointPosition(waypointData.type)) {
@@ -377,6 +384,23 @@ export function useFlightPlan() {
         return true;
     };
 
+    // Move a waypoint one place up (-1) or down (1) in the plan: the list's way to reorder without dragging.
+    const moveWaypoint = (uid: string, delta: -1 | 1) => {
+        const ordered = [...state.waypoints].sort((a, b) => a.order - b.order);
+        const from = ordered.findIndex((wp) => wp.uid === uid);
+        const to = from + delta;
+        if (from === -1 || to < 0 || to >= ordered.length) {
+            return false;
+        }
+        [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+        ordered.forEach((wp, idx) => {
+            wp.order = idx;
+        });
+        state.waypoints = ordered;
+        savePlan();
+        return true;
+    };
+
     // Clear all waypoints, or only the confirmed subset when provided
     const clearPlan = (uidsToClear?: ReadonlySet<string>) => {
         if (uidsToClear) {
@@ -400,8 +424,8 @@ export function useFlightPlan() {
         console.log("Cleared all waypoints");
     };
 
-    // Replace the whole plan with waypoints from another source (a mission read over MAVLink). The values
-    // were checked by that source; the selection goes and the plan is saved locally, as loadFromFC does.
+    // Replace the whole plan with waypoints from another source (a mission read over MAVLink), which left
+    // out what the editor cannot hold; the selection goes and the plan is saved locally, as loadFromFC does.
     const replacePlan = (waypointData: readonly Omit<Waypoint, "uid" | "order">[]) => {
         state.waypoints = waypointData.map((data, order) => ({ ...data, uid: crypto.randomUUID(), order }));
         state.selectedWaypointUid = null;
@@ -419,6 +443,7 @@ export function useFlightPlan() {
 
     // Start editing waypoint
     const editWaypoint = (uid: string) => {
+        state.validationError = null;
         state.editingWaypointUid = uid;
         state.showEditorDialog = true;
         console.log("Editing waypoint:", uid);
@@ -426,6 +451,7 @@ export function useFlightPlan() {
 
     // Open editor in add mode
     const openAddWaypoint = () => {
+        state.validationError = null;
         state.editingWaypointUid = null;
         state.showEditorDialog = true;
         console.log("Opening waypoint editor in add mode");
@@ -474,11 +500,13 @@ export function useFlightPlan() {
             uid: crypto.randomUUID(),
             latitude: Number.parseFloat(parts[3]),
             longitude: Number.parseFloat(parts[4]),
-            altitude: Math.round(altCm / FEET_TO_CM),
+            // The values keep the firmware's resolution, so that a plan loaded and saved again is the same
+            // plan; the list and the editor round what they show.
+            altitude: altCm / FEET_TO_CM,
             // YAW_RATE stores degrees/sec in the speed slot, not cm/s.
-            speed: type === "yaw_rate" ? speedRaw : Math.round((speedRaw / KNOTS_TO_CMS) * 10) / 10,
+            speed: type === "yaw_rate" ? speedRaw : speedRaw / KNOTS_TO_CMS,
             type,
-            duration: Math.round((durationDs / MINUTES_TO_DECISECONDS) * 10) / 10,
+            duration: durationDs / MINUTES_TO_DECISECONDS,
             pattern: CLI_TO_PATTERN[patternName] ?? defaultPatternFor(type),
             order: Number.parseInt(parts[2], 10),
         };
@@ -641,6 +669,7 @@ export function useFlightPlan() {
         positionalWaypoints, // Already a computed property
         selectedWaypointUid: computed(() => state.selectedWaypointUid),
         editingWaypointUid: computed(() => state.editingWaypointUid),
+        validationError: computed(() => state.validationError),
         showEditorDialog: computed({
             get: () => state.showEditorDialog,
             set: (value: boolean) => {
@@ -663,6 +692,7 @@ export function useFlightPlan() {
         updateWaypoint,
         removeWaypoint,
         reorderWaypoints,
+        moveWaypoint,
         clearPlan,
         replacePlan,
         selectWaypoint,

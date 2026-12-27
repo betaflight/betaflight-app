@@ -193,6 +193,57 @@ describe("useFlightPlan", () => {
         expect(isModifierWaypointType("flyover")).toBe(false);
     });
 
+    it("keeps the firmware's resolution on a load, so that a load and a save change nothing", async () => {
+        const { useFlightPlan, MSP } = await loadFlightPlan();
+        // A fly-over that stays 2 s, a 5 s hold, 123.45 m and 3.33 m/s: all finer than the editor shows.
+        const fcLines = [
+            "waypoint insert 0 52.1000000 5.1000000 12345 333 FLYOVER 20 NONE",
+            "waypoint insert 1 52.1000000 5.2000000 -4000 0 HOLD 50 NONE",
+        ];
+        const sent: string[] = [];
+        MSP.send_cli_command.mockImplementation((command, callback) => {
+            sent.push(command);
+            callback?.(command === "waypoint list" ? fcLines : ["ok"], null);
+        });
+        const plan = useFlightPlan();
+        await plan.loadFromFC();
+        expect(plan.waypoints.value[0].duration).toBeCloseTo(20 / 600, 9);
+        expect(plan.waypoints.value[0].duration).toBeGreaterThan(0);
+        expect(plan.waypoints.value[1].altitude).toBeCloseTo(-4000 / 30.48, 9);
+
+        await plan.saveToFC();
+        expect(sent.filter((command) => command.startsWith("waypoint insert "))).toEqual(fcLines);
+    });
+
+    it("moves a waypoint one place up or down, and not past either end", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        for (const latitude of [1, 2, 3]) {
+            plan.addWaypoint({ latitude, longitude: 0 });
+        }
+        const order = () => plan.sortedWaypoints.value.map((wp) => wp.latitude);
+        const uid = (latitude: number) => plan.waypoints.value.find((wp) => wp.latitude === latitude)!.uid;
+
+        expect(plan.moveWaypoint(uid(1), 1)).toBe(true);
+        expect(order()).toEqual([2, 1, 3]);
+        expect(plan.moveWaypoint(uid(3), -1)).toBe(true);
+        expect(order()).toEqual([2, 3, 1]);
+        expect(plan.sortedWaypoints.value.map((wp) => wp.order)).toEqual([0, 1, 2]);
+        expect(plan.moveWaypoint(uid(2), -1)).toBe(false);
+        expect(plan.moveWaypoint(uid(1), 1)).toBe(false);
+        expect(order()).toEqual([2, 3, 1]);
+    });
+
+    it("gives the reason a waypoint was refused, and withdraws it with the next one that is accepted", async () => {
+        const { useFlightPlan } = await loadFlightPlan();
+        const plan = useFlightPlan();
+        expect(plan.validationError.value).toBeNull();
+        expect(plan.addWaypoint({ latitude: 91, longitude: 0 })).toBe(false);
+        expect(plan.validationError.value).toBe("flightPlanInvalidLatitude");
+        expect(plan.addWaypoint({ latitude: 1, longitude: 0 })).toBe(true);
+        expect(plan.validationError.value).toBeNull();
+    });
+
     it("round-trips waypoints through the CLI in firmware units", async () => {
         const { useFlightPlan, MSP } = await loadFlightPlan();
         const sent: string[] = [];
@@ -224,30 +275,30 @@ describe("useFlightPlan", () => {
             {
                 latitude: 47.1234567,
                 longitude: 8.7654321,
-                altitude: 100,
-                speed: 20,
+                altitude: expect.closeTo(100, 6),
+                speed: expect.closeTo(20, 1),
                 type: "hold",
-                duration: 0,
+                duration: expect.closeTo(0, 6),
                 pattern: "orbit",
                 order: 0,
             },
             {
                 latitude: 0,
                 longitude: 0,
-                altitude: 400,
-                speed: 30,
+                altitude: expect.closeTo(400, 6),
+                speed: expect.closeTo(30, 1),
                 type: "yaw_rate",
-                duration: 0,
+                duration: expect.closeTo(0, 6),
                 pattern: "none",
                 order: 1,
             },
             {
                 latitude: 0,
                 longitude: 0,
-                altitude: 400,
-                speed: 10,
+                altitude: expect.closeTo(400, 6),
+                speed: expect.closeTo(10, 1),
                 type: "rtl",
-                duration: 0,
+                duration: expect.closeTo(0, 6),
                 pattern: "none",
                 order: 2,
             },
@@ -274,10 +325,10 @@ describe("useFlightPlan", () => {
             {
                 latitude: 52.1,
                 longitude: 5.1,
-                altitude: 100,
-                speed: 0,
+                altitude: expect.closeTo(100, 6),
+                speed: expect.closeTo(0, 1),
                 type: "flyover",
-                duration: 0,
+                duration: expect.closeTo(0, 6),
                 pattern: "none",
                 vertRate: 0,
                 yawBehaviour: "DEFAULT",
@@ -286,10 +337,10 @@ describe("useFlightPlan", () => {
             {
                 latitude: 52.1,
                 longitude: 5.2,
-                altitude: 200,
-                speed: 20,
+                altitude: expect.closeTo(200, 6),
+                speed: expect.closeTo(20, 1),
                 type: "flyby",
-                duration: 0,
+                duration: expect.closeTo(0, 6),
                 pattern: "none",
                 vertRate: 250,
                 yawBehaviour: "FACE_NEXT",
@@ -298,10 +349,10 @@ describe("useFlightPlan", () => {
             {
                 latitude: 52.1,
                 longitude: 5.3,
-                altitude: 100,
-                speed: 0,
+                altitude: expect.closeTo(100, 6),
+                speed: expect.closeTo(0, 1),
                 type: "hold",
-                duration: 1,
+                duration: expect.closeTo(1, 6),
                 pattern: "none",
                 vertRate: 0,
                 yawBehaviour: "DEFAULT",

@@ -28,6 +28,7 @@ import {
     DEFAULT_ORBIT_SETTINGS,
     missionItemsToPlan,
     planToMissionItems,
+    type MissionConversionOptions,
     type MissionDifference,
     type MissionItem,
     type MissionLoss,
@@ -80,6 +81,11 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     /** The reads the user or the app asked for that are running or queued; an upload's read-back is not one. */
     const reads = ref(0);
     const reading = computed(() => reads.value > 0);
+    /** An upload, with its read-back, or a clear is running or queued. */
+    const uploads = ref(0);
+    const uploading = computed(() => uploads.value > 0);
+    const clears = ref(0);
+    const clearing = computed(() => clears.value > 0);
     /** When `items` was read (ms since the epoch); null before a read. */
     const readAt = ref<number | null>(null);
     /** The last read did not finish, so `items` is not what the vehicle has now, or is missing. */
@@ -92,6 +98,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     /** Counts the marks: a read answers for the plan as it was when the read started. */
     let outdatedMarks = 0;
     const lastUpload = shallowRef<MissionUploadReport | null>(null);
+    /** The answer to the last clear, until the next upload or clear: a MAV_MISSION_RESULT, null for none. */
+    const lastClear = shallowRef<{ result: number | null } | null>(null);
     /** MISSION_CURRENT: the item being flown or next, and the vehicle's count and id. */
     const currentSeq = ref<number | null>(null);
     const vehicleTotal = ref<number | null>(null);
@@ -125,14 +133,21 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     mavlink.subscribe((frame) => {
         client?.handleFrame(frame);
         const vehicle = mavlink.vehicle;
-        if (frame.name === "MISSION_CURRENT" && vehicle && frame.sysid === vehicle.sysid) {
+        // The autopilot's own report: another component of the same system may report a mission too.
+        if (
+            frame.name === "MISSION_CURRENT" &&
+            vehicle &&
+            frame.sysid === vehicle.sysid &&
+            frame.compid === vehicle.compid
+        ) {
             currentSeq.value = frame.fields.seq;
             vehicleTotal.value = missionTotal(frame.fields.total, frame.fields.mission_state);
             vehicleMissionId.value = frame.fields.mission_id;
             if (items.value !== null && !stale.value && !readFailed.value) {
                 readForMissionId.value = vehicleMissionId.value;
-                // The id is a hash of the stored plan: the same id after a save is the same mission.
-                if (vehicleMissionId.value !== 0) {
+                // The id is a hash of the stored plan: the same id after a save is the same mission. No
+                // mission, read as none, is the same too.
+                if (vehicleMissionId.value !== 0 || (vehicleTotal.value === 0 && items.value.length === 0)) {
                     possiblyOutdated.value = false;
                 }
             }
@@ -152,6 +167,7 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
             readFailed.value = false;
             possiblyOutdated.value = false;
             lastUpload.value = null;
+            lastClear.value = null;
             currentSeq.value = null;
             vehicleTotal.value = null;
             vehicleMissionId.value = 0;
@@ -178,9 +194,23 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         };
     }
 
-    /** What the conversion between a plan and mission items depends on for this vehicle. */
-    function conversionOptions(): { orbit: OrbitSettings; fixedWing: boolean } {
-        return { orbit: orbitSettings(), fixedWing: mavlink.vehicle?.type === MAV_TYPE.FIXED_WING };
+    /** Both orbit settings were read from the vehicle; otherwise orbitSettings() gives the firmware's defaults. */
+    function orbitSettingsKnown(): boolean {
+        return ["WP_HOLD_RADIUS", "AP_MAX_VEL"].every((id) => params.params.some((p) => p.id === id));
+    }
+
+    /**
+     * What the conversion between a plan and mission items depends on for this vehicle. A fixed wing is
+     * known by its heartbeat, which the firmware takes from the mixer (flying wing, airplane, custom
+     * airplane), while its orbit timing is the wing's when it was built with USE_WING. The two agree for
+     * a wing build set up as a wing; the build option itself is not reported over MAVLink.
+     */
+    function conversionOptions(): MissionConversionOptions {
+        return {
+            orbit: orbitSettings(),
+            orbitKnown: orbitSettingsKnown(),
+            fixedWing: mavlink.vehicle?.type === MAV_TYPE.FIXED_WING,
+        };
     }
 
     /** The plan as the mission items an upload sends to this vehicle, with what they do not carry. */
@@ -217,6 +247,10 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     function publish(read: MissionItem[], missionId: number, { marks, missionId: readFor }: ReadStart): void {
         items.value = read;
         loadedMissionId.value = missionId;
+        // What the transfer reported is the vehicle's mission now; its next MISSION_CURRENT can be a
+        // second away, and until then the mission just read would count as changed.
+        vehicleMissionId.value = missionId;
+        vehicleTotal.value = read.length;
         readAt.value = Date.now();
         readFailed.value = false;
         readForMissionId.value = readFor;
@@ -268,11 +302,13 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
      */
     async function uploadPlan(plan: readonly PlanWaypoint[]): Promise<MissionUploadReport | null> {
         const intended = planAsItems(plan);
+        lastClear.value = null;
         // A count of 0 clears the vehicle's mission: a plan MAVLink can carry none of is not sent.
         if (client && intended.items.length === 0) {
             lastUpload.value = { result: null, empty: true, losses: intended.losses, differences: [], verified: false };
             return lastUpload.value;
         }
+        uploads.value++;
         const report = await run(async (c) => {
             const upload = await c.upload(intended.items);
             if (upload.result !== MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
@@ -301,23 +337,28 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
                     : [],
                 verified: kept.items !== null,
             };
-        });
+        }).finally(() => uploads.value--);
         lastUpload.value = report;
         return report;
     }
 
     /** Clears the stored mission. Resolves with the MAV_MISSION_RESULT, or null with no answer. */
     async function clear(): Promise<number | null> {
+        lastClear.value = null;
+        clears.value++;
         return run(async (c) => {
             const start = readStart();
             const result = await c.clear();
-            if (c === client && result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
-                publish([], 0, start);
-                // The report of an upload is about a mission that is gone.
-                lastUpload.value = null;
+            if (c === client) {
+                lastClear.value = { result };
+                if (result === MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
+                    publish([], 0, start);
+                    // The report of an upload is about a mission that is gone.
+                    lastUpload.value = null;
+                }
             }
             return result;
-        });
+        }).finally(() => clears.value--);
     }
 
     function setClientOptions(options: MissionClientOptions): void {
@@ -329,10 +370,13 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         loadedMissionId,
         busy,
         reading,
+        uploading,
+        clearing,
         readAt,
         readFailed,
         possiblyOutdated,
         lastUpload,
+        lastClear,
         currentSeq,
         vehicleTotal,
         vehicleMissionId,

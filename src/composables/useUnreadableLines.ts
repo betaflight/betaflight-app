@@ -31,6 +31,7 @@ const UNREADABLE_KEYS: Record<MissionUnreadable["kind"], string> = {
     altitude: "mavlinkPlanUnreadableAltitude",
     value: "mavlinkPlanUnreadableValue",
     wingOrbit: "mavlinkPlanUnreadableWingOrbit",
+    orbitSettings: "mavlinkPlanUnreadableOrbitSettings",
 };
 
 /** Says, per item, why a read of the vehicle's mission left it out; items are numbered as in the mission list. */

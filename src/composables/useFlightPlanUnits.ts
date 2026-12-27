@@ -64,27 +64,21 @@ function speedFromDisplay(value: number): number {
 }
 
 function formatAltitude(feet: number): string {
-    return `${Math.round(altitudeToDisplay(feet))}${altitudeUnit.value}`;
+    return `${Math.round(altitudeToDisplay(feet))} ${altitudeUnit.value}`;
 }
 
 function formatSpeed(knots: number): string {
-    return `${Number(speedToDisplay(knots).toFixed(1))}${speedUnit.value}`;
+    return `${Number(speedToDisplay(knots).toFixed(1))} ${speedUnit.value}`;
 }
 
 function formatDistance(meters: number): string {
     if (!usesMetricLength.value) {
         const feet = meters / FEET_TO_METERS;
-        return feet < 5280 ? `${Math.round(feet)}ft` : `${(meters / 1609.344).toFixed(2)}mi`;
+        return feet < 5280 ? `${Math.round(feet)} ft` : `${(meters / 1609.344).toFixed(2)} mi`;
     }
-    if (meters < 1000) return `${Math.round(meters)}m`;
-    return `${(meters / 1000).toFixed(2)}km`;
+    if (meters < 1000) return `${Math.round(meters)} m`;
+    return `${(meters / 1000).toFixed(2)} km`;
 }
-
-/**
- * The lowest altitude a waypoint can have, in feet AMSL: below the lowest land on Earth. The flight
- * controller stores negative altitudes, and land below sea level is flown over too.
- */
-export const MIN_ALTITUDE_FT = -1500;
 
 /**
  * A duration in minutes as it is shown. One read from a vehicle keeps its resolution of 0.1 s in storage;

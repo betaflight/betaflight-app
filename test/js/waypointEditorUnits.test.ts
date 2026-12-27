@@ -30,6 +30,7 @@ const editingWaypointUid = ref<string | null>(null);
 const editingWaypoint = ref<unknown>(null);
 const addWaypoint = vi.fn<(waypoint: { speed: number }) => boolean>(() => true);
 const updateWaypoint = vi.fn(() => true);
+const validationError = ref<string | null>(null);
 vi.mock("@/composables/useFlightPlan", () => ({
     useFlightPlan: () => ({
         showEditorDialog,
@@ -40,6 +41,7 @@ vi.mock("@/composables/useFlightPlan", () => ({
         cancelEdit: vi.fn(),
         defaultPatternFor: (type: string | undefined) => (type === "hold" ? "circle" : "none"),
         hasWaypointPosition: (type: string) => !["yaw_rate", "alt_change", "delay", "rtl"].includes(type),
+        validationError,
     }),
 }));
 vi.mock("i18next-vue", () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -177,22 +179,125 @@ describe("waypoint editing when display units change", () => {
         wrapper.unmount();
     });
 
-    it("keeps the time a fly-over stays at its point, which the form has no field for", async () => {
-        const wrapper = editor();
+    /** The editor with the real number input: it is the one that rounds or snaps a value on blur. */
+    function realEditor() {
+        return mount(WaypointEditor, {
+            attachTo: document.body,
+            global: {
+                mocks: { $t: (key: string) => key },
+                stubs: { Dialog, SettingRow: Row, UInputNumber: InputNumber, USelect: true, UButton: Button },
+            },
+        });
+    }
+    const stored = (fields: Record<string, unknown>) => ({
+        latitude: 1,
+        longitude: 2,
+        altitude: 400,
+        speed: 10,
+        type: "flyover",
+        duration: 0,
+        pattern: "none",
+        ...fields,
+    });
+    async function open(waypoint: Record<string, unknown>) {
         editingWaypointUid.value = "wp";
-        editingWaypoint.value = {
-            latitude: 1,
-            longitude: 2,
-            altitude: 400,
-            speed: 10,
-            type: "flyover",
-            duration: 0.5,
-            pattern: "none",
-        };
+        editingWaypoint.value = waypoint;
+        showEditorDialog.value = true;
+        await nextTick();
+    }
+    async function passThrough(input: ReturnType<ReturnType<typeof realEditor>["find"]>) {
+        await input.trigger("focus");
+        await input.trigger("blur");
+        await nextTick();
+    }
+
+    it.each(["flyover", "flyby", "land", "takeoff"])(
+        "shows the time a %s waypoint stays at its point, and keeps it on an edit",
+        async (type) => {
+            const wrapper = editor();
+            await open(stored({ type, duration: 0.5 }));
+            const shown = wrapper.findAll("input").map((input) => Number((input.element as HTMLInputElement).value));
+            expect(shown).toContain(0.5);
+            await wrapper.find("form").trigger("submit");
+            expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type, duration: 0.5 }));
+            wrapper.unmount();
+        },
+    );
+
+    it("lets the time a waypoint stays be removed", async () => {
+        const wrapper = editor();
+        await open(stored({ type: "land", duration: 0.5 }));
+        const inputs = wrapper.findAll("input");
+        const last = inputs[inputs.length - 1]!;
+        await last.setValue("0");
+        // The real number input, when an earlier test mounted it, takes the value on blur.
+        await last.trigger("blur");
+        await nextTick();
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "land", duration: 0 }));
+        wrapper.unmount();
+    });
+
+    it("adds a waypoint that does not stay, and a hold that lasts a minute", async () => {
+        const wrapper = editor();
         showEditorDialog.value = true;
         await nextTick();
         await wrapper.find("form").trigger("submit");
-        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ type: "flyover", duration: 0.5 }));
+        expect(addWaypoint).toHaveBeenCalledWith(expect.objectContaining({ type: "flyover", duration: 0 }));
+        wrapper.unmount();
+    });
+
+    it("keeps a position's 7 decimals when its fields are only passed through", async () => {
+        const wrapper = realEditor();
+        await open(stored({ latitude: -33.8512345, longitude: 151.2098765 }));
+        const latitude = wrapper.find('input[aria-label="flightPlanLatitude"]');
+        const longitude = wrapper.find('input[aria-label="flightPlanLongitude"]');
+        expect((latitude.element as HTMLInputElement).value).toBe("-33.8512345");
+        await passThrough(latitude);
+        await passThrough(longitude);
+        expect((latitude.element as HTMLInputElement).value).toBe("-33.8512345");
+        expect((longitude.element as HTMLInputElement).value).toBe("151.2098765");
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith(
+            "wp",
+            expect.objectContaining({ latitude: -33.8512345, longitude: 151.2098765 }),
+        );
+        wrapper.unmount();
+    });
+
+    it("saves an untouched position as it was stored, finer than the field shows", async () => {
+        const wrapper = editor();
+        await open(stored({ latitude: -33.85123456789, longitude: 151.20987654321 }));
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith(
+            "wp",
+            expect.objectContaining({ latitude: -33.85123456789, longitude: 151.20987654321 }),
+        );
+        wrapper.unmount();
+    });
+
+    it("does not cut a hold longer than an hour that another ground station stored", async () => {
+        const longest = 65535 / 600;
+        const wrapper = realEditor();
+        await open(stored({ type: "hold", duration: longest, pattern: "none" }));
+        const duration = wrapper.find('input[aria-label="flightPlanDurationAria"]');
+        await passThrough(duration);
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ duration: longest }));
+        wrapper.unmount();
+    });
+
+    it("says by the fields why a waypoint was refused", async () => {
+        const wrapper = editor();
+        showEditorDialog.value = true;
+        await nextTick();
+        expect(wrapper.find('[data-testid="waypoint-editor-error"]').exists()).toBe(false);
+        validationError.value = "flightPlanAltitudeTooLow";
+        await nextTick();
+        const error = wrapper.find('[data-testid="waypoint-editor-error"]');
+        expect(error.text()).toBe("flightPlanAltitudeTooLow");
+        expect(error.attributes("role")).toBe("alert");
+        validationError.value = null;
         wrapper.unmount();
     });
 

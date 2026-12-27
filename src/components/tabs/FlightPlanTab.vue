@@ -1,6 +1,6 @@
 <template>
     <BaseTab tab-name="flight_plan">
-        <div class="content_wrapper">
+        <div ref="contentRef" class="content_wrapper flight-plan-content">
             <!-- Title and Documentation -->
             <div class="cf_column">
                 <div class="tab_title" v-html="$t('tabFlightPlan')"></div>
@@ -17,8 +17,10 @@
             <!-- Each view stays mounted once opened, so its map and inputs survive a change of view. -->
             <div
                 v-show="view === 'plan'"
+                :id="PANEL_IDS.plan"
                 role="tabpanel"
-                :aria-label="$t('flightPlanViewPlan')"
+                :aria-labelledby="tabIds.plan"
+                :aria-label="tabIds.plan ? undefined : $t('flightPlanViewPlan')"
                 class="flex flex-col gap-6"
                 data-testid="flight-plan-view-plan"
             >
@@ -37,15 +39,17 @@
                 <!-- Full-width Elevation Profile -->
                 <ElevationProfile />
 
-                <MavlinkMissionPanel />
+                <MavlinkMissionPanel :plan-write-busy="isSaving" />
             </div>
 
             <!-- Mounted on first use: the Fly map and its location lookup don't start before that. -->
             <div
                 v-if="flyOpened"
                 v-show="view === 'fly'"
+                :id="PANEL_IDS.fly"
                 role="tabpanel"
-                :aria-label="$t('flightPlanViewFly')"
+                :aria-labelledby="tabIds.fly"
+                :aria-label="tabIds.fly ? undefined : $t('flightPlanViewFly')"
                 class="flex flex-col gap-4"
                 data-testid="flight-plan-view-fly"
             >
@@ -86,7 +90,11 @@
         </Dialog>
 
         <!-- Load-from-FC Confirmation Dialog -->
-        <Dialog v-model="showLoadPromptDialog" :title="$t('flightPlanLoadPromptTitle')" :closeable="false">
+        <Dialog
+            v-model="showLoadPromptDialog"
+            :title="$t(loadAsked ? 'flightPlanLoadReplaceTitle' : 'flightPlanLoadPromptTitle')"
+            :closeable="false"
+        >
             <p v-html="$t('flightPlanLoadPromptBody')"></p>
 
             <template #footer>
@@ -103,13 +111,30 @@
 
         <!-- Bottom toolbar: the MSP transfer, which belongs to the plan -->
         <div v-if="view === 'plan'" class="content_toolbar toolbar_fixed_bottom">
-            <UButton variant="soft" color="error" :disabled="isSaving" @click="handleClear">
+            <UButton
+                variant="soft"
+                color="error"
+                :disabled="isSaving || waypoints.length === 0"
+                data-testid="flight-plan-clear"
+                @click="showClearDialog = true"
+            >
                 {{ $t("flightPlanClearPlan") }}
             </UButton>
-            <UButton variant="soft" :disabled="!canUseFC || isSaving" @click="handleLoad">
+            <UButton
+                variant="soft"
+                :disabled="!canUseFC || isSaving"
+                :loading="isLoading"
+                data-testid="flight-plan-load"
+                @click="handleLoad"
+            >
                 {{ $t("flightPlanLoadFromFC") }}
             </UButton>
-            <UButton :disabled="!canUseFC" :loading="isSaving" @click="handleSave">
+            <UButton
+                :disabled="!canUseFC || isSaving"
+                :loading="isWriting"
+                data-testid="flight-plan-save"
+                @click="handleSave"
+            >
                 {{ $t("flightPlanSaveToFC") }}
             </UButton>
         </div>
@@ -118,7 +143,7 @@
 
 <script setup lang="ts">
 import { useSaving } from "@/composables/useSaving";
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, nextTick, onMounted, watch } from "vue";
 import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
@@ -145,10 +170,11 @@ import { useFlightPlan } from "@/composables/useFlightPlan";
 import { useConnectionStore } from "@/stores/connection";
 import { useDialogStore } from "@/stores/dialog";
 import { useBuildOptions } from "@/composables/useBuildOptions";
-import { gui_log } from "@/js/gui_log";
-import { i18n } from "@/js/localization";
 
+// isSaving holds for every exchange with the flight controller over MSP, a load included: one runs at
+// a time. isWriting is the save or clear, for the Save button's progress; isLoading is the Load button's.
 const { isSaving, runSave } = useSaving();
+const isWriting = ref(false);
 const { t } = useTranslation();
 
 type View = "plan" | "fly";
@@ -159,11 +185,34 @@ watch(view, (next) => {
     if (next === "fly") {
         flyOpened.value = true;
     }
+    // After the switch has drawn its tabs again, and the Fly view exists.
+    void nextTick(linkPanels);
 });
 const viewItems = computed(() => [
     { label: t("flightPlanViewPlan"), value: "plan" },
     { label: t("flightPlanViewFly"), value: "fly" },
 ]);
+
+// The view switch renders its tabs without panels, so nothing links a tab to its view. Each view is
+// named by its tab here, and each tab is told which view it controls once that view exists.
+const PANEL_IDS: Record<View, string> = { plan: "flight-plan-view-plan", fly: "flight-plan-view-fly" };
+const contentRef = ref<HTMLElement | null>(null);
+const tabIds = ref<Partial<Record<View, string>>>({});
+function linkPanels(): void {
+    const tabs = [...(contentRef.value?.querySelectorAll<HTMLElement>('.subtab-nav [role="tab"]') ?? [])];
+    const ids: Partial<Record<View, string>> = {};
+    viewItems.value.forEach((item, index) => {
+        const tab = tabs[index];
+        const viewName = item.value as View;
+        if (tab?.id) {
+            ids[viewName] = tab.id;
+            if (viewName === "plan" || flyOpened.value) {
+                tab.setAttribute("aria-controls", PANEL_IDS[viewName]);
+            }
+        }
+    });
+    tabIds.value = ids;
+}
 
 const { settled: settingsSettled } = useMavlinkSettingsRead();
 useMavlinkMissionAutoRead({ settingsSettled, planWriteBusy: isSaving });
@@ -176,19 +225,22 @@ const mavlinkMission = useMavlinkMissionStore();
 function writeToFC(write: () => Promise<void>): Promise<boolean> {
     // Marked before the save is over for the automatic read, which waits for it: a read that starts after
     // the write answers for the plan as written, and clears the mark.
+    isWriting.value = true;
     return runSave(async () => {
         try {
             await write();
         } finally {
             mavlinkMission.markPossiblyOutdated();
         }
-    });
+    }).finally(() => (isWriting.value = false));
 }
 
 const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();
 const connectionStore = useConnectionStore();
 const { hasBuildOption } = useBuildOptions();
 const showClearDialog = ref(false);
+/** The load prompt was opened by Load from FC, not by the tab finding a plan on both sides. */
+const loadAsked = ref(false);
 const dialogStore = useDialogStore();
 // The load prompt waits while a global dialog (the problems report after a connect) is open.
 const loadPromptPending = ref(false);
@@ -216,13 +268,21 @@ watch(
     },
 );
 
+/** Loads the stored plan over MSP; nothing else is exchanged with the flight controller meanwhile. */
+const isLoading = ref(false);
+const load = () => {
+    isLoading.value = true;
+    return runSave(loadFromFC).finally(() => (isLoading.value = false));
+};
+
 onMounted(async () => {
+    linkPanels();
     loadPlan();
     localPlanLoaded.value = true;
 
     if (canUseFC.value) {
         if (waypoints.value.length === 0) {
-            await loadFromFC();
+            await load();
         } else {
             showLoadPromptDialog.value = true;
         }
@@ -240,16 +300,13 @@ const handleLoad = async () => {
     if (!canUseFC.value) {
         return;
     }
-    await loadFromFC();
-};
-
-const handleClear = () => {
-    if (waypoints.value.length === 0) {
-        gui_log(i18n.getMessage("flightPlanNoWaypoints") || "No waypoints to clear");
+    // A load replaces the plan in the editor: with waypoints there, it asks first.
+    if (waypoints.value.length > 0) {
+        loadAsked.value = true;
+        showLoadPromptDialog.value = true;
         return;
     }
-
-    showClearDialog.value = true;
+    await load();
 };
 
 const confirmClear = async () => {
@@ -267,10 +324,22 @@ const confirmClear = async () => {
 
 const confirmLoadFromFC = async () => {
     showLoadPromptDialog.value = false;
-    await loadFromFC();
+    loadAsked.value = false;
+    await load();
 };
 
 const declineLoadFromFC = () => {
     showLoadPromptDialog.value = false;
+    loadAsked.value = false;
 };
 </script>
+
+<style lang="less">
+/* The fixed toolbar's three buttons wrap to a second row on a narrow screen; the page keeps room for
+   both rows, so that its last box is not under them. */
+@media all and (max-width: 575px) {
+    .flight-plan-content.content_wrapper {
+        padding-bottom: 6.5rem;
+    }
+}
+</style>

@@ -138,6 +138,80 @@ describe("MavlinkCommandClient", () => {
         expect(commandsOf(vehicle)).toHaveLength(1);
     });
 
+    const commandIds = () =>
+        vehicle.received
+            .filter((f) => f.name === "COMMAND_LONG" || f.name === "COMMAND_INT")
+            .map((f) => (f.fields as Record<string, number>).command);
+
+    it("stops resending a waiting command once an urgent one is sent, so that it cannot undo it", async () => {
+        // The vehicle acts on a go-to but its answers are lost: without the pause ending it, the go-to
+        // would be sent again after the pause and fly the vehicle out of its hold.
+        vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
+        const goTo = client.sendWithPosition(MAV_CMD.DO_REPOSITION, [-1, 1, 0, Number.NaN], {
+            frame: MAV_FRAME.GLOBAL_RELATIVE_ALT,
+            lat: 1,
+            lon: 2,
+            alt: 30,
+        });
+        await vi.advanceTimersByTimeAsync(500);
+        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
+        expect(await goTo).toEqual({ result: null, resultParam2: 0, superseded: true });
+        expect((await pause).result).toBe(MAV_RESULT.ACCEPTED);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(commandIds()).toEqual([MAV_CMD.DO_REPOSITION, MAV_CMD.DO_PAUSE_CONTINUE]);
+    });
+
+    it("sends an urgent pause at once while a continue still waits for its answer", async () => {
+        // Both are DO_PAUSE_CONTINUE: the pause must not wait its turn behind the continue's resends.
+        vehicle.ignore.COMMAND_LONG = 1;
+        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
+        await vi.advanceTimersByTimeAsync(200);
+        vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
+        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
+        expect((await resume).superseded).toBe(true);
+        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0]);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect((await pause).result).toBe(MAV_RESULT.ACCEPTED);
+        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0]);
+    });
+
+    it("takes the last answer for an urgent command that replaced the same command", async () => {
+        // The continue was received after all, and its late ACCEPTED arrives first; the pause is refused.
+        // The vehicle answers in the order it received them, so the pause's answer is the last one.
+        vehicle.ignore.COMMAND_LONG = 2;
+        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
+        await vi.advanceTimersByTimeAsync(200);
+        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
+        await resume;
+        vehicle.ack(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
+        vehicle.ack(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.DENIED);
+        await vi.advanceTimersByTimeAsync(1000);
+        expect((await pause).result).toBe(MAV_RESULT.DENIED);
+    });
+
+    it("ends a queued command too when an urgent one is sent", async () => {
+        vehicle.ignore.COMMAND_LONG = 1;
+        vehicle.commandResults.set(MAV_CMD.NAV_RETURN_TO_LAUNCH, MAV_RESULT.ACCEPTED);
+        const first = client.send(MAV_CMD.DO_SET_MODE, [1, 3]);
+        const queued = client.send(MAV_CMD.DO_SET_MODE, [1, 4]);
+        await vi.advanceTimersByTimeAsync(100);
+        const urgent = client.send(MAV_CMD.NAV_RETURN_TO_LAUNCH, [], { urgent: true });
+        expect((await first).superseded).toBe(true);
+        expect((await queued).superseded).toBe(true);
+        expect((await urgent).result).toBe(MAV_RESULT.ACCEPTED);
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(commandIds()).toEqual([MAV_CMD.DO_SET_MODE, MAV_CMD.NAV_RETURN_TO_LAUNCH]);
+    });
+
+    it("sends a command asked for after an urgent one as usual", async () => {
+        vehicle.commandResults.set(MAV_CMD.NAV_LAND, MAV_RESULT.ACCEPTED);
+        vehicle.commandResults.set(MAV_CMD.DO_SET_MODE, MAV_RESULT.ACCEPTED);
+        expect((await client.send(MAV_CMD.NAV_LAND, [], { urgent: true })).result).toBe(MAV_RESULT.ACCEPTED);
+        const later = client.send(MAV_CMD.DO_SET_MODE, [1, 3]);
+        await vi.advanceTimersByTimeAsync(0);
+        expect((await later).result).toBe(MAV_RESULT.ACCEPTED);
+    });
+
     it("doesn't let a late acknowledgement of a resent command answer the next call", async () => {
         // The first send is lost, the resend is accepted; the firmware also answers every resend.
         vehicle.ignore.COMMAND_LONG = 1;
@@ -500,6 +574,30 @@ describe("guided commands", () => {
         await control.orbit({ lat: 1, lon: 2, alt: null }, null);
         expect(Number.isNaN(lastInt().param1)).toBe(true);
     });
+
+    it.each(["pause", "land", "returnToLaunch", "disarm"] as const)(
+        "ends a go-to that still waits for its answer when %s is sent",
+        async (urgent) => {
+            vehicle.commandResults.delete(MAV_CMD.DO_REPOSITION);
+            vehicle.commandResults.set(MAV_CMD.NAV_RETURN_TO_LAUNCH, MAV_RESULT.ACCEPTED);
+            vehicle.commandResults.set(MAV_CMD.COMPONENT_ARM_DISARM, MAV_RESULT.ACCEPTED);
+            vi.useFakeTimers();
+            try {
+                const goTo = control.goTo({ lat: 1, lon: 2, alt: null });
+                await vi.advanceTimersByTimeAsync(300);
+                const sent = control[urgent]();
+                expect((await goTo).superseded).toBe(true);
+                expect((await sent).result).toBe(MAV_RESULT.ACCEPTED);
+                await vi.advanceTimersByTimeAsync(5000);
+                const goTos = vehicle.received.filter(
+                    (f) => f.name === "COMMAND_INT" && f.fields.command === MAV_CMD.DO_REPOSITION,
+                );
+                expect(goTos).toHaveLength(1);
+            } finally {
+                vi.useRealTimers();
+            }
+        },
+    );
 
     it("pauses, continues, starts the mission and sets or resets the speed", async () => {
         await control.pause();

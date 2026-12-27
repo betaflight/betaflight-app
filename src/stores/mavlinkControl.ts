@@ -22,7 +22,12 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import type { MavlinkFrame } from "../js/protocols/mavlink/codec";
-import { MavlinkCommandClient, type CommandClientOptions, type CommandResult } from "../js/protocols/mavlink/commands";
+import {
+    MavlinkCommandClient,
+    type CommandClientOptions,
+    type CommandResult,
+    type CommandSendOptions,
+} from "../js/protocols/mavlink/commands";
 import {
     MAVLINK_MESSAGES,
     MAV_CMD,
@@ -218,8 +223,18 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         { immediate: true, flush: "sync" },
     );
 
-    function command(id: number, params: Parameters<MavlinkCommandClient["send"]>[1] = []): Promise<CommandResult> {
-        return client ? client.send(id, params) : Promise.resolve({ result: null, resultParam2: 0 });
+    /**
+     * The commands that stop or end a flight: pause, land, return to launch and disarm. They go out at
+     * once and end every command still waiting, which would otherwise be sent again after them.
+     */
+    const URGENT: CommandSendOptions = { urgent: true };
+
+    function command(
+        id: number,
+        params: Parameters<MavlinkCommandClient["send"]>[1] = [],
+        options: CommandSendOptions = {},
+    ): Promise<CommandResult> {
+        return client ? client.send(id, params, options) : Promise.resolve({ result: null, resultParam2: 0 });
     }
 
     /** Switches to a mode from the vehicle's list. */
@@ -234,21 +249,26 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     /** Disarms. In the air this stops the motors. */
     function disarm(): Promise<CommandResult> {
-        return command(MAV_CMD.COMPONENT_ARM_DISARM, [0, ARM_NO_FORCE]);
+        return command(MAV_CMD.COMPONENT_ARM_DISARM, [0, ARM_NO_FORCE], URGENT);
     }
 
     function returnToLaunch(): Promise<CommandResult> {
-        return command(MAV_CMD.NAV_RETURN_TO_LAUNCH);
+        return command(MAV_CMD.NAV_RETURN_TO_LAUNCH, [], URGENT);
     }
 
-    function guided(id: number, params: [number?, number?, number?, number?], target: Partial<GuidedTarget>) {
+    function guided(
+        id: number,
+        params: [number?, number?, number?, number?],
+        target: Partial<GuidedTarget>,
+        options: CommandSendOptions = {},
+    ) {
         return client
-            ? client.sendWithPosition(id, params, {
-                  frame: GUIDED_FRAME,
-                  lat: target.lat,
-                  lon: target.lon,
-                  alt: target.alt,
-              })
+            ? client.sendWithPosition(
+                  id,
+                  params,
+                  { frame: GUIDED_FRAME, lat: target.lat, lon: target.lon, alt: target.alt },
+                  options,
+              )
             : Promise.resolve({ result: null, resultParam2: 0 });
     }
 
@@ -259,7 +279,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     /** Lands where the vehicle is. */
     function land(): Promise<CommandResult> {
-        return guided(MAV_CMD.NAV_LAND, [0, 0, 0, Number.NaN], {});
+        return guided(MAV_CMD.NAV_LAND, [0, 0, 0, Number.NaN], {}, URGENT);
     }
 
     /** Flies to a point and holds there, switching the vehicle to guided flight. */
@@ -279,7 +299,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     /** Stops and holds where the vehicle is. */
     function pause(): Promise<CommandResult> {
-        return command(MAV_CMD.DO_PAUSE_CONTINUE, [0]);
+        return command(MAV_CMD.DO_PAUSE_CONTINUE, [0], URGENT);
     }
 
     /** Continues the mission a pause or guided command interrupted. */

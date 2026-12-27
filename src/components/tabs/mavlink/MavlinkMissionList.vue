@@ -26,36 +26,43 @@ If not, see <http://www.gnu.org/licenses/>.
         </p>
         <p v-else-if="mission.items === null" class="text-sm text-muted">{{ $t("mavlinkMissionNotRead") }}</p>
         <p v-else-if="mission.items.length === 0" class="text-sm text-muted">{{ $t("mavlinkMissionEmpty") }}</p>
-        <table
-            v-else
-            class="text-sm w-full"
-            :aria-label="$t('mavlinkMissionTitle')"
-            data-testid="mavlink-mission-items"
-        >
-            <thead>
-                <tr class="text-left text-muted">
-                    <th class="pr-2" :aria-label="$t('mavlinkMissionItemNumber')">#</th>
-                    <th class="pr-2">{{ $t("mavlinkMissionItem") }}</th>
-                    <th class="text-right">{{ $t("mavlinkMissionValue") }}</th>
-                </tr>
-            </thead>
-            <tbody>
-                <tr
-                    v-for="(item, seq) in mission.items"
-                    :key="seq"
-                    :class="{ 'font-semibold': seq === mission.currentSeq }"
-                    :aria-current="seq === mission.currentSeq ? 'step' : undefined"
-                >
-                    <td class="pr-2">{{ seq + 1 }}</td>
-                    <td class="pr-2">{{ itemLabel(item) }}</td>
-                    <td class="text-right">{{ itemValue(item) }}</td>
-                </tr>
-            </tbody>
-        </table>
+        <template v-else>
+            <!-- The item being flown or next, in words as well as in the list's bold row. -->
+            <output v-if="currentItemText" class="block text-sm" data-testid="mavlink-mission-current">
+                {{ currentItemText }}
+            </output>
+            <!-- Capped: at the full width of the Plan view a value is too far from its item to follow the row. -->
+            <table
+                class="text-sm w-full max-w-xl"
+                :aria-label="$t('mavlinkMissionTitle')"
+                data-testid="mavlink-mission-items"
+            >
+                <thead>
+                    <tr class="text-left text-muted">
+                        <th class="pr-2" :aria-label="$t('mavlinkMissionItemNumber')">#</th>
+                        <th class="pr-2">{{ $t("mavlinkMissionItem") }}</th>
+                        <th class="text-right">{{ $t("mavlinkMissionValue") }}</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <tr
+                        v-for="(item, seq) in mission.items"
+                        :key="seq"
+                        :class="{ 'font-semibold': seq === mission.currentSeq }"
+                        :aria-current="seq === mission.currentSeq ? 'step' : undefined"
+                    >
+                        <td class="pr-2">{{ seq + 1 }}</td>
+                        <td class="pr-2">{{ itemLabel(item) }}</td>
+                        <td class="text-right">{{ itemValue(item) }}</td>
+                    </tr>
+                </tbody>
+            </table>
+        </template>
     </div>
 </template>
 
 <script setup lang="ts">
+import { computed } from "vue";
 import { useTranslation } from "i18next-vue";
 import { MAV_CMD, MAV_FRAME } from "@/js/protocols/mavlink/definitions";
 import { mavlinkEnumName } from "@/js/protocols/mavlink/enumName";
@@ -76,8 +83,18 @@ const LABELS: Record<number, string> = {
     [MAV_CMD.NAV_TAKEOFF]: "flightPlanTypeTakeoff",
     [MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT]: "flightPlanTypeAltChange",
     [MAV_CMD.NAV_DELAY]: "flightPlanTypeDelay",
+    [MAV_CMD.NAV_RETURN_TO_LAUNCH]: "flightPlanTypeRtl",
+    [MAV_CMD.NAV_SET_YAW_SPEED]: "mavlinkMissionYawSpeed",
     [MAV_CMD.DO_CHANGE_SPEED]: "mavlinkMissionSpeed",
 };
+
+const currentItemText = computed(() => {
+    const total = mission.items?.length;
+    if (!total || mission.currentSeq === null || mission.currentSeq >= total) {
+        return "";
+    }
+    return t("mavlinkMissionCurrentItem", { seq: mission.currentSeq + 1, total });
+});
 
 function itemLabel(item: MissionItem): string {
     if (item.command === MAV_CMD.NAV_WAYPOINT) {
@@ -102,8 +119,16 @@ function altitudeText(item: MissionItem): string {
 
 function itemValue(item: MissionItem): string {
     switch (item.command) {
-        // NAV_SET_YAW_SPEED's param2 is a vehicle speed too.
         case MAV_CMD.DO_CHANGE_SPEED:
+            // -2 returns to the default speed and -1 keeps the speed: neither is a speed to show.
+            if (item.param2 === -2) {
+                return t("mavlinkMissionSpeedDefault");
+            }
+            if (item.param2 === -1) {
+                return t("mavlinkMissionSpeedKeep");
+            }
+            return t("mavlinkMissionSpeedValue", { speed: item.param2.toFixed(1) });
+        // NAV_SET_YAW_SPEED's param2 is a vehicle speed too.
         case MAV_CMD.NAV_SET_YAW_SPEED:
             return t("mavlinkMissionSpeedValue", { speed: item.param2.toFixed(1) });
         case MAV_CMD.NAV_DELAY:

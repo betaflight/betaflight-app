@@ -30,15 +30,12 @@ If not, see <http://www.gnu.org/licenses/>.
                 $t("mavlinkMissionAsLastRead", { time: new Date(mission.readAt).toLocaleTimeString(i18next.language) })
             }}
         </p>
-        <output v-if="currentItemText" class="block text-sm" data-testid="mavlink-mission-current">
-            {{ currentItemText }}
-        </output>
         <MavlinkMissionList />
         <div v-if="canRead" class="flex justify-end">
             <UButton
                 variant="soft"
                 size="xs"
-                :loading="mission.busy"
+                :loading="mission.reading"
                 :disabled="mission.busy || !mavlink.vehicleAlive"
                 data-testid="mavlink-vehicle-mission-read"
                 @click="mission.download()"
@@ -59,18 +56,9 @@ import { useMavlinkStore } from "@/stores/mavlink";
 import { useMavlinkMissionStore } from "@/stores/mavlinkMission";
 
 /** The Fly view's mission: the vehicle's own, as last read. It is tracked here and changed in Plan. */
-const { t, i18next } = useTranslation();
+const { i18next } = useTranslation();
 const mavlink = useMavlinkStore();
 const mission = useMavlinkMissionStore();
-
-/** The item being flown or next, in words as well as in the list's bold row. */
-const currentItemText = computed(() => {
-    const total = mission.items?.length;
-    if (!total || mission.currentSeq === null || mission.currentSeq >= total) {
-        return "";
-    }
-    return t("mavlinkMissionCurrentItem", { seq: mission.currentSeq + 1, total });
-});
 
 /** A mission never read has no notice to read it from. */
 const canRead = computed(

@@ -23,7 +23,8 @@ If not, see <http://www.gnu.org/licenses/>.
         <template #title>
             <UBadge
                 v-if="mavlink.vehicle && control.currentMode"
-                variant="soft"
+                variant="subtle"
+                color="neutral"
                 size="sm"
                 data-testid="mavlink-current-mode"
             >
@@ -57,13 +58,14 @@ If not, see <http://www.gnu.org/licenses/>.
                 >
                     {{ $t("mavlinkArm") }}
                 </UButton>
-                <UButton v-else color="error" :disabled="busy" data-testid="mavlink-disarm" @click="ask('disarm')">
+                <!-- Disarm and Return to launch stop a flight, so they do not wait for another answer. -->
+                <UButton v-else color="error" data-testid="mavlink-disarm" @click="ask('disarm')">
                     {{ $t("mavlinkDisarm") }}
                 </UButton>
                 <UButton
                     variant="soft"
                     color="warning"
-                    :disabled="busy || !mavlink.armed"
+                    :disabled="!mavlink.armed"
                     data-testid="mavlink-rtl"
                     @click="ask('rtl')"
                 >

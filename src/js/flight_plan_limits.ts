@@ -1,0 +1,39 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
+/*
+ * A flight plan's units and limits. The Flight Plan tab keeps feet, knots and minutes; the firmware
+ * stores centimetres, cm/s and deciseconds.
+ */
+
+export const FEET_TO_CM = 30.48;
+export const KNOTS_TO_CMS = 51.4444;
+export const MINUTES_TO_DECISECONDS = 600;
+
+/**
+ * The lowest altitude a waypoint can have, in feet AMSL: below the lowest land on Earth. The flight
+ * controller stores negative altitudes, and land below sea level is flown over too.
+ */
+export const MIN_ALTITUDE_FT = -1500;
+export const MAX_ALTITUDE_FT = 50000;
+export const MAX_SPEED_KTS = 500;
+/** The firmware stores a duration in deciseconds as uint16_t: about 109 minutes. */
+export const MAX_DURATION_MIN = 0xffff / MINUTES_TO_DECISECONDS;

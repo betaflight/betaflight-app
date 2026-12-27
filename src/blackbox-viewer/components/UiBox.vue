@@ -19,7 +19,7 @@
                 />
                 {{ title }}
                 <slot name="title" />
-                <HelpIcon v-if="help" :text="help" />
+                <HelpIcon v-if="help" :text="help" :subject="title" />
             </div>
             <div v-if="$slots.actions && expanded" class="ml-auto" @click.stop>
                 <slot name="actions" />
@@ -33,7 +33,7 @@
 
 <script setup lang="ts">
 import { ref, computed } from "vue";
-import HelpIcon from "./HelpIcon.vue";
+import HelpIcon from "../../components/elements/HelpIcon.vue";
 
 const props = defineProps({
     title: { type: String, default: undefined },

@@ -24,6 +24,11 @@ import { defineComponent } from "vue";
 import { mount } from "@vue/test-utils";
 
 vi.mock("@nuxt/ui/composables", () => ({ useLocale: () => ({ dir: { value: "ltr" } }) }));
+vi.mock("@/js/localization", () => ({
+    i18n: {
+        getMessage: (key: string, params?: { subject?: string }) => (params ? `${key}:${params.subject}` : key),
+    },
+}));
 
 import HelpIcon from "../../src/components/elements/HelpIcon.vue";
 
@@ -34,9 +39,9 @@ const Tooltip = defineComponent({
     template: `<div><slot /><div v-if="open" class="tip"><slot name="content" /></div></div>`,
 });
 
-function helpIcon() {
+function helpIcon(subject?: string) {
     return mount(HelpIcon, {
-        props: { text: "The help text" },
+        props: { text: "The help text", subject },
         global: { mocks: { $t: (key: string) => key }, stubs: { UTooltip: Tooltip, Tooltip, UIcon: true, Icon: true } },
     });
 }
@@ -47,6 +52,16 @@ describe("HelpIcon", () => {
         expect(icon.attributes("tabindex")).toBe("0");
         expect(icon.attributes("role")).toBe("button");
         expect(icon.attributes("aria-label")).toBe("helpIconLabel");
+    });
+
+    it("is named after what its help is about, without the label's markup", () => {
+        const icon = helpIcon('Altitude <span class="units">ft AMSL</span>').find('[data-testid="help-icon"]');
+        expect(icon.attributes("aria-label")).toBe("helpIconLabelFor:Altitude ft AMSL");
+    });
+
+    it("shows where the keyboard focus is", () => {
+        // main.less removes every outline, so the ring has to be a box shadow.
+        expect(helpIcon().find('[data-testid="help-icon"]').classes()).toContain("focus-visible:ring-2");
     });
 
     it("shows its text on a tap, and keeps the tap from what it sits in", async () => {
@@ -70,12 +85,14 @@ describe("HelpIcon", () => {
         expect(outer).not.toHaveBeenCalled();
     });
 
-    it("opens and closes with Enter and Space", async () => {
+    it("opens with Enter and Space, and neither closes the help that focus opened", async () => {
         const wrapper = helpIcon();
         const icon = wrapper.find('[data-testid="help-icon"]');
         await icon.trigger("keydown", { key: "Enter" });
         expect(wrapper.find(".tip").exists()).toBe(true);
         await icon.trigger("keydown", { key: " " });
-        expect(wrapper.find(".tip").exists()).toBe(false);
+        expect(wrapper.find(".tip").exists()).toBe(true);
+        await icon.trigger("keydown", { key: "Enter" });
+        expect(wrapper.find(".tip").exists()).toBe(true);
     });
 });

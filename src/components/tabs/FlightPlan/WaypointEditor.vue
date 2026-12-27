@@ -14,9 +14,12 @@
             </SettingRow>
 
             <SettingRow v-if="showPosition" :label="$t('flightPlanLatitude')" fullWidth>
+                <!-- The format keeps the 7 decimals a position is stored with: without it the field keeps 3. -->
                 <UInputNumber
                     v-model="form.latitude"
                     :step="0.000001"
+                    :step-snapping="false"
+                    :format-options="COORDINATE_FORMAT"
                     :min="-90"
                     :max="90"
                     required
@@ -29,6 +32,8 @@
                 <UInputNumber
                     v-model="form.longitude"
                     :step="0.000001"
+                    :step-snapping="false"
+                    :format-options="COORDINATE_FORMAT"
                     :min="-180"
                     :max="180"
                     required
@@ -80,8 +85,9 @@
                     v-model="form.duration"
                     :step="0.1"
                     :step-snapping="false"
+                    :format-options="DURATION_FORMAT"
                     :min="0"
-                    :max="60"
+                    :max="maxDuration"
                     :aria-label="durationAriaLabel"
                     class="w-48"
                 />
@@ -96,6 +102,9 @@
                     :ui="{ content: 'z-3002' }"
                 />
             </SettingRow>
+            <p v-if="validationError" role="alert" class="text-sm text-error" data-testid="waypoint-editor-error">
+                {{ validationError }}
+            </p>
         </form>
 
         <template #footer>
@@ -117,8 +126,8 @@ import { useTranslation } from "i18next-vue";
 import Dialog from "@/components/elements/Dialog.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
+import { MAX_ALTITUDE_FT, MAX_DURATION_MIN, MAX_SPEED_KTS, MIN_ALTITUDE_FT } from "@/js/flight_plan_limits";
 import {
-    MIN_ALTITUDE_FT,
     roundMinutes,
     useFlightPlanUnits,
     altitudeToUnit,
@@ -137,6 +146,7 @@ const {
     cancelEdit,
     defaultPatternFor,
     hasWaypointPosition,
+    validationError,
 } = useFlightPlan();
 const {
     unitSystem,
@@ -151,8 +161,13 @@ const {
 // Defaults and limits are defined in feet / knots (the stored units) and shown in the selected unit.
 const DEFAULT_ALTITUDE_FT = 400;
 const DEFAULT_SPEED_KTS = 10;
-const MAX_ALTITUDE_FT = 50000;
-const MAX_SPEED_KTS = 500;
+const DEFAULT_HOLD_MIN = 1;
+/** A position is stored and sent with 7 decimals of a degree. */
+const COORDINATE_DECIMALS = 7;
+const COORDINATE_FORMAT = { maximumFractionDigits: COORDINATE_DECIMALS, useGrouping: false };
+const DURATION_FORMAT = { maximumFractionDigits: 2, useGrouping: false };
+const roundCoordinate = (degrees: number) => Number(degrees.toFixed(COORDINATE_DECIMALS));
+const maxDuration = roundMinutes(MAX_DURATION_MIN);
 
 // Form element ref for validation
 const formElement = ref<HTMLFormElement | null>(null);
@@ -171,9 +186,15 @@ const form = reactive({
     altitude: roundAltitude(DEFAULT_ALTITUDE_FT),
     speed: roundSpeed(DEFAULT_SPEED_KTS),
     type: "flyover",
-    duration: 1,
+    duration: 0,
     pattern: defaultPatternFor("hold"),
 });
+
+// A hold or delay lasts its duration; the other waypoints with a position can stay a while at their
+// point before the flight goes on (a fly-over or fly-by there, a land before its descent, a takeoff
+// after its climb). Both are the waypoint's duration.
+const lastsItsDuration = (type: string) => type === "hold" || type === "delay";
+const canStay = (type: string) => type === "flyover" || type === "flyby" || type === "land" || type === "takeoff";
 
 // The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
 // stored value as-is instead of the rounded display value, so opening and saving never drifts it.
@@ -196,8 +217,15 @@ watch(
 );
 watch(
     () => form.type,
-    () => {
+    (type, previous) => {
         convertedSpeed = null;
+        // A duration means something else on the other kind of waypoint: it starts from that kind's
+        // default, or from the stored value when the type goes back to the kind that was loaded.
+        if (lastsItsDuration(type) !== lastsItsDuration(previous)) {
+            const loadedKind = loadedWaypoint && lastsItsDuration(loadedWaypoint.type) === lastsItsDuration(type);
+            const fresh = lastsItsDuration(type) ? DEFAULT_HOLD_MIN : 0;
+            form.duration = loadedKind ? roundMinutes(loadedWaypoint!.duration) : fresh;
+        }
     },
     { flush: "sync" },
 );
@@ -240,18 +268,22 @@ const showPosition = computed(() => hasWaypointPosition(form.type));
 const showAltitude = computed(() => showPosition.value || form.type === "alt_change");
 const showSpeed = computed(() => showPosition.value);
 const showYawRate = computed(() => form.type === "yaw_rate");
-const showDuration = computed(() => form.type === "hold" || form.type === "delay");
-const durationLabel = computed(() => (form.type === "delay" ? t("flightPlanDelayDuration") : t("flightPlanDuration")));
+const showDuration = computed(() => lastsItsDuration(form.type) || canStay(form.type));
+const durationKey = computed(() => {
+    if (form.type === "delay") {
+        return "flightPlanDelayDuration";
+    }
+    return form.type === "hold" ? "flightPlanDuration" : "flightPlanStayDuration";
+});
+const durationLabel = computed(() => t(durationKey.value));
 // Aria labels avoid the `<span class="units">` markup that the visual labels carry.
-const durationAriaLabel = computed(() =>
-    form.type === "delay" ? t("flightPlanDelayDurationAria") : t("flightPlanDurationAria"),
-);
+const durationAriaLabel = computed(() => t(`${durationKey.value}Aria`));
 
 // Watch for editing waypoint changes and populate form
 watch(editingWaypoint, (waypoint) => {
     if (waypoint) {
-        form.latitude = Number(waypoint.latitude.toFixed(6));
-        form.longitude = Number(waypoint.longitude.toFixed(6));
+        form.latitude = roundCoordinate(waypoint.latitude);
+        form.longitude = roundCoordinate(waypoint.longitude);
         loadedWaypoint = { ...waypoint };
         convertedAltitude = null;
         convertedSpeed = null;
@@ -329,13 +361,17 @@ watch(
 
 // A duration that was not changed keeps the value it was stored with.
 const durationForSave = () =>
-    loadedWaypoint && form.duration === roundMinutes(loadedWaypoint.duration) ? loadedWaypoint.duration : form.duration;
+    loadedWaypoint && form.duration === roundMinutes(loadedWaypoint.duration)
+        ? loadedWaypoint.duration
+        : Math.min(MAX_DURATION_MIN, form.duration ?? 0);
 
-// A fly-over or fly-by can have a time to stay at its point, which the flight controller and a vehicle's
-// mission store. The form has no field for it, so an edit keeps it.
-const hasDwell = (type: string) => type === "flyover" || type === "flyby";
-const dwellForSave = () =>
-    loadedWaypoint && hasDwell(loadedWaypoint.type) && hasDwell(form.type) ? loadedWaypoint.duration : 0;
+// A position that was not changed keeps the value it was stored with.
+const coordinateForSave = (shown: number, stored: number | undefined) =>
+    stored !== undefined && shown === roundCoordinate(stored) ? stored : shown;
+const positionForSave = () => ({
+    latitude: coordinateForSave(form.latitude, loadedWaypoint?.latitude),
+    longitude: coordinateForSave(form.longitude, loadedWaypoint?.longitude),
+});
 
 // Display-unit form values → stored feet / knots.
 const altitudeForSave = () => {
@@ -378,8 +414,7 @@ const buildPayload = () => {
         case "hold":
             return {
                 ...base,
-                latitude: form.latitude,
-                longitude: form.longitude,
+                ...positionForSave(),
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
                 duration: durationForSave(),
@@ -388,11 +423,10 @@ const buildPayload = () => {
         default:
             return {
                 ...base,
-                latitude: form.latitude,
-                longitude: form.longitude,
+                ...positionForSave(),
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
-                duration: dwellForSave(),
+                duration: durationForSave(),
             };
     }
 };
@@ -407,7 +441,7 @@ const resetForm = () => {
     form.altitude = roundAltitude(DEFAULT_ALTITUDE_FT);
     form.speed = roundSpeed(DEFAULT_SPEED_KTS);
     form.type = "flyover";
-    form.duration = 1;
+    form.duration = 0;
     form.pattern = defaultPatternFor("hold");
 };
 
@@ -440,6 +474,7 @@ const handleCancel = () => {
 
 <style lang="less">
 .editor-form {
-    min-width: 400px;
+    /* Never wider than the dialog: a fixed minimum made a narrow screen scroll sideways. */
+    min-width: min(25rem, 100%);
 }
 </style>
