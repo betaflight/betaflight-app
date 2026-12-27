@@ -1006,7 +1006,7 @@ watch(
     }
 
     /* Responsive */
-    @media (max-width: 768px) {
+    @media (max-width: 575px) {
         .profile-stats {
             flex-direction: column;
             gap: 0.5rem;

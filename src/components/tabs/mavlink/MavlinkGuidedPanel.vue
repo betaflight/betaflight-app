@@ -23,7 +23,7 @@ If not, see <http://www.gnu.org/licenses/>.
         <UiBox v-if="clearedReason" role="status" data-testid="mavlink-guided-cleared" highlight>
             <p class="text-sm">{{ $t(clearedReason) }}</p>
         </UiBox>
-        <div class="grid grid-cols-1 xl:grid-cols-[2fr_1fr] gap-4">
+        <div class="grid grid-cols-[2fr_1fr] max-[1055px]:grid-cols-1 gap-4">
             <div ref="mapContainerRef" class="map-container">
                 <div
                     ref="mapRef"
