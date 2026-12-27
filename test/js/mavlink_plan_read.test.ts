@@ -21,19 +21,31 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
+import { nextTick, watch } from "vue";
 
 /** The Flight Plan tab's shared plan, as the read store sees it. */
-const flightPlan = vi.hoisted(() => ({ waypoints: [] as unknown[], replacePlan: null as unknown }));
-vi.mock("../../src/composables/useFlightPlan", () => ({
-    useFlightPlan: () => ({
-        waypoints: {
-            get value() {
-                return flightPlan.waypoints;
-            },
-        },
-        replacePlan: (waypoints: unknown[]) => (flightPlan.replacePlan as (w: unknown[]) => void)(waypoints),
-    }),
+const flightPlan = vi.hoisted(() => ({
+    waypoints: [] as unknown[],
+    /** Counts the loads of a whole plan, as the plan's own planLoads. */
+    loads: 0,
+    replacePlan: null as unknown,
 }));
+vi.mock("../../src/composables/useFlightPlan", async () => {
+    const { reactive, toRef } = await import("vue");
+    // Reactive, as the plan is: the store's notice follows it.
+    const state = reactive({ waypoints: [] as unknown[], loads: 0 });
+    Object.defineProperties(flightPlan, {
+        waypoints: { get: () => state.waypoints, set: (value: unknown[]) => (state.waypoints = value) },
+        loads: { get: () => state.loads, set: (value: number) => (state.loads = value) },
+    });
+    return {
+        useFlightPlan: () => ({
+            waypoints: toRef(state, "waypoints"),
+            planLoads: toRef(state, "loads"),
+            replacePlan: (waypoints: unknown[]) => (flightPlan.replacePlan as (w: unknown[]) => void)(waypoints),
+        }),
+    };
+});
 
 import type { SerialProtocol } from "../../src/js/serial";
 import { MAV_CMD, MAV_FRAME } from "../../src/js/protocols/mavlink/definitions";
@@ -65,7 +77,10 @@ describe("useMavlinkPlanReadStore", () => {
     beforeEach(async () => {
         setActivePinia(createPinia());
         flightPlan.waypoints = [];
-        replacePlan = vi.fn((waypoints: unknown[]) => (flightPlan.waypoints = waypoints));
+        replacePlan = vi.fn((waypoints: unknown[]) => {
+            flightPlan.waypoints = waypoints;
+            flightPlan.loads++;
+        });
         flightPlan.replacePlan = replacePlan;
         transport = new FakeTransport();
         vehicle = new FakeVehicle([]);
@@ -100,6 +115,63 @@ describe("useMavlinkPlanReadStore", () => {
 
         planRead.dismiss();
         expect(planRead.loaded).toBeNull();
+    });
+
+    it("does not ask about the plan that its own read loaded", async () => {
+        // The tab considers the first load when a read completes, which is before the Read action goes on.
+        const stop = watch(
+            () => mission.readAt,
+            () => planRead.considerFirstLoad(false),
+        );
+        await planRead.readIntoEditor();
+        await nextTick();
+        expect(replacePlan).toHaveBeenCalledOnce();
+        expect(planRead.question).toBeNull();
+        expect(planRead.loaded?.waypoints).toHaveLength(2);
+        stop();
+    });
+
+    it("leaves the first load open when the Read action got no answer", async () => {
+        mission.setClientOptions({ timeoutMs: 20, attempts: 1 });
+        // The option is taken by a new vehicle's client.
+        await mavlink.disconnect();
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        transport.receive(vehicleHeartbeat());
+        vehicle.ignore.MISSION_REQUEST_LIST = 1;
+        await planRead.readIntoEditor();
+        expect(mission.readFailed).toBe(true);
+        expect(replacePlan).not.toHaveBeenCalled();
+
+        await mission.download();
+        planRead.considerFirstLoad(false);
+        expect(replacePlan).toHaveBeenCalledOnce();
+    });
+
+    describe("the notice of a load", () => {
+        beforeEach(async () => {
+            await planRead.readIntoEditor();
+            expect(planRead.loaded?.waypoints).toHaveLength(2);
+        });
+
+        it("stays while the plan is edited", () => {
+            flightPlan.waypoints = [wp()];
+            expect(planRead.loaded?.waypoints).toHaveLength(2);
+        });
+
+        it("is over when another plan was loaded", () => {
+            flightPlan.loads++;
+            expect(planRead.loaded).toBeNull();
+        });
+
+        it("is over when the plan was cleared", () => {
+            flightPlan.waypoints = [];
+            expect(planRead.loaded).toBeNull();
+        });
+
+        it("is over when the link closes", async () => {
+            await mavlink.disconnect();
+            expect(planRead.loaded).toBeNull();
+        });
     });
 
     it("never replaces waypoints without the user's answer", async () => {

@@ -73,7 +73,7 @@ If not, see <http://www.gnu.org/licenses/>.
 
             <p
                 v-if="!mavlink.armed"
-                :class="['text-sm', mspConnected ? 'text-warning' : 'text-muted']"
+                :class="['text-sm', mspConnected ? 'text-[var(--warning-700)]' : 'text-muted']"
                 data-testid="mavlink-arm-msp-note"
             >
                 {{ $t(mspConnected ? "mavlinkArmMspConnected" : "mavlinkArmMspHelp") }}

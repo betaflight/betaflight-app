@@ -227,7 +227,7 @@ export interface MissionUnreadable {
     command: number;
     /** The item's MAV_FRAME, for `frame`. */
     frame: number;
-    kind: "command" | "frame" | "position" | "altitude" | "value";
+    kind: "command" | "frame" | "position" | "altitude" | "value" | "wingOrbit";
 }
 
 /** The firmware's limit on an altitude (telemetry/mavlink_frame.c, MAVLINK_FRAME_ALT_LIMIT_M). */
@@ -264,7 +264,7 @@ function secondsToDs(seconds: number): number | null {
  */
 export function missionItemsToPlan(
     items: readonly MissionItem[],
-    options: { orbit?: OrbitSettings } = {},
+    options: { orbit?: OrbitSettings; fixedWing?: boolean } = {},
 ): { waypoints: PlanWaypoint[]; unreadable: MissionUnreadable[] } {
     const orbit = options.orbit ?? DEFAULT_ORBIT_SETTINGS;
     const waypoints: PlanWaypoint[] = [];
@@ -346,6 +346,11 @@ export function missionItemsToPlan(
                 return add(type, { ...place, duration: ds / MINUTES_TO_DECISECONDS });
             }
             case MAV_CMD.NAV_LOITER_TURNS: {
+                // A fixed wing circles at its loiter radius and cruise speed (flight_plan_nav_wing.c), which
+                // are not known here: its turns are no duration that can be given.
+                if (options.fixedWing) {
+                    return reject("wingOrbit");
+                }
                 // The period depends on the radius flown: the item's own when it gives one.
                 const radiusCm = it.param3 > 0 ? it.param3 * 100 : orbit.holdRadiusCm;
                 const ds = Math.round(it.param1 * orbitPeriodDs(speedCmS, { ...orbit, holdRadiusCm: radiusCm }));

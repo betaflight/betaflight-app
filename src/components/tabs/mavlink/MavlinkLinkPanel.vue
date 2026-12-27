@@ -60,7 +60,12 @@ If not, see <http://www.gnu.org/licenses/>.
                 />
             </SettingRow>
 
-            <output class="text-sm text-muted" data-testid="mavlink-link-state">{{ $t(stateKey) }}</output>
+            <output
+                :class="['text-sm', stateKey === 'mavlinkVehicleLost' ? 'text-[var(--warning-700)]' : 'text-muted']"
+                data-testid="mavlink-link-state"
+            >
+                {{ $t(stateKey) }}
+            </output>
 
             <div class="flex justify-end ms-auto">
                 <UButton

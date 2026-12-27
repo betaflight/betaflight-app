@@ -40,7 +40,11 @@ If not, see <http://www.gnu.org/licenses/>.
                     </UButton>
                 </div>
 
-                <output class="block text-sm text-muted" data-testid="mavlink-craft-state">{{ craftText }}</output>
+                <!-- The age changes each second: it stays out of the live region, which tells the state. -->
+                <p class="text-sm text-muted">
+                    <output data-testid="mavlink-craft-state">{{ craftText }}</output>
+                    <span v-if="craftAgeText" data-testid="mavlink-craft-age">{{ " " + craftAgeText }}</span>
+                </p>
                 <p class="text-sm text-muted">
                     {{
                         target
@@ -168,7 +172,11 @@ If not, see <http://www.gnu.org/licenses/>.
         <Dialog :model-value="confirming !== null" :title="confirmTitle" @update:model-value="cancel()">
             <p>{{ confirmBody }}</p>
             <ul v-if="confirmDetails.length" class="list-disc ps-5 mt-2" data-testid="mavlink-guided-details">
-                <li v-for="detail in confirmDetails" :key="detail.text" :class="{ 'text-warning': detail.warning }">
+                <li
+                    v-for="detail in confirmDetails"
+                    :key="detail.text"
+                    :class="{ 'text-[var(--warning-700)]': detail.warning }"
+                >
                     {{ detail.text }}
                 </li>
             </ul>
@@ -280,8 +288,11 @@ const craftText = computed(() => {
     if (!telemetry.lastFix) {
         return t("mavlinkCraftNoFix");
     }
-    return telemetry.fixCurrent ? t("mavlinkCraftCurrent") : t("mavlinkCraftLastKnown", { age: craftAgeS.value });
+    return telemetry.fixCurrent ? t("mavlinkCraftCurrent") : t("mavlinkCraftLastKnown");
 });
+const craftAgeText = computed(() =>
+    mavlink.vehicle && telemetry.lastFix && !telemetry.fixCurrent ? t("mavlinkCraftAge", { age: craftAgeS.value }) : "",
+);
 
 /** Why the panel was emptied, until the user picks a target again or a vehicle answers on a new link. */
 const clearedReason = ref<string | null>(null);
@@ -313,12 +324,12 @@ const ACTIONS: Record<Action, { title: string; body: string; send: () => Promise
     land: { title: "mavlinkGuidedLand", body: "mavlinkGuidedLandConfirm", send: () => run(control.land) },
     goTo: {
         title: "mavlinkGuidedGoTo",
-        body: "mavlinkGuidedGoToConfirm",
+        body: "mavlinkGuidedGoToTargetConfirm",
         send: () => run(() => control.goTo(guidedTarget(), speed.value)),
     },
     orbit: {
         title: "mavlinkGuidedOrbit",
-        body: "mavlinkGuidedOrbitConfirm",
+        body: "mavlinkGuidedOrbitTargetConfirm",
         send: () => run(() => control.orbit(guidedTarget(), radius.value, speed.value)),
     },
     resume: { title: "mavlinkGuidedResume", body: "mavlinkGuidedResumeConfirm", send: () => run(control.resume) },

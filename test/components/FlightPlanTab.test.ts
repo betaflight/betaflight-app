@@ -53,6 +53,14 @@ vi.mock("@/components/tabs/FlightPlan/ElevationProfile.vue", () => ({
     default: { template: "<div />" },
 }));
 
+/** What the tab gives the automatic mission read; the read itself has its own tests. */
+const autoReadOptions: { planWriteBusy?: { value: boolean } } = {};
+vi.mock("@/composables/useMavlinkMissionAutoRead", () => ({
+    useMavlinkMissionAutoRead: (options: { planWriteBusy: { value: boolean } }) => {
+        autoReadOptions.planWriteBusy = options.planWriteBusy;
+    },
+}));
+
 const DialogStub = defineComponent({
     props: ["modelValue", "title"],
     emits: ["update:modelValue"],
@@ -180,6 +188,32 @@ describe("FlightPlanTab clear flow", () => {
 
         await triggerClearConfirm(wrapper);
         expect(mission.possiblyOutdated).toBe(true);
+        wrapper.unmount();
+    });
+
+    it("marks it before the save is over for the automatic read, which then answers for the written plan", async () => {
+        sendCliCommandMock.mockImplementation((_cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            cb?.(["###ERROR IN waypoint: FAILED"], null);
+        });
+        const { wrapper } = await mountTab();
+        const { useMavlinkMissionStore } = await import("@/stores/mavlinkMission");
+        const { watch } = await import("vue");
+        const mission = useMavlinkMissionStore();
+        const planWriteBusy = autoReadOptions.planWriteBusy;
+        expect(planWriteBusy?.value).toBe(false);
+        const markedWhenOver: boolean[] = [];
+        watch(
+            () => planWriteBusy?.value,
+            (busy) => {
+                if (!busy) {
+                    markedWhenOver.push(mission.possiblyOutdated);
+                }
+            },
+            { flush: "sync" },
+        );
+
+        await triggerClearConfirm(wrapper);
+        expect(markedWhenOver).toEqual([true]);
         wrapper.unmount();
     });
 

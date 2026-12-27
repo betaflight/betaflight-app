@@ -9716,7 +9716,7 @@
     "speedCurvesCurveMaxHelp": {
         "message": "The hyperbolic curves max value limit, *0.01"
     },
-    "mavlinkIntro": {
+    "flightPlanIntro": {
         "message": "Plan a mission and save it to the flight controller over USB/MSP. A MAVLink link is optional: with one open, the mission can also be read and uploaded over MAVLink, and the Fly view shows telemetry and guided flight."
     },
     "mavlinkLinkTitle": {
@@ -10041,7 +10041,7 @@
         "message": "The flight controller refuses to arm while this app is connected to it over USB/MSP, and after USB was unplugged without Disconnect."
     },
     "mavlinkArmMspConnected": {
-        "message": "This app is connected over USB/MSP. If that is this flight controller, it refuses to arm until you disconnect there."
+        "message": "This app is connected over USB/MSP. If that is this flight controller, it refuses to arm until you disconnect USB/MSP."
     },
     "mavlinkResultNoAnswer": {
         "message": "No answer from the flight controller."
@@ -10075,7 +10075,10 @@
         "message": "Craft: position is current."
     },
     "mavlinkCraftLastKnown": {
-        "message": "Craft: last known position, {{age}} s old."
+        "message": "Craft: last known position."
+    },
+    "mavlinkCraftAge": {
+        "message": "It is {{age}} s old."
     },
     "mavlinkGuidedClearedLinkClosed": {
         "message": "The link closed, so the craft, the mission and the target were cleared."
@@ -10167,10 +10170,10 @@
     "mavlinkGuidedLandConfirm": {
         "message": "Land where the vehicle is now?"
     },
-    "mavlinkGuidedGoToConfirm": {
+    "mavlinkGuidedGoToTargetConfirm": {
         "message": "Fly to the target and hold there?"
     },
-    "mavlinkGuidedOrbitConfirm": {
+    "mavlinkGuidedOrbitTargetConfirm": {
         "message": "Fly to the target and circle it?"
     },
     "mavlinkGuidedResumeConfirm": {
@@ -10185,7 +10188,7 @@
     "mavlinkMissionTitle": {
         "message": "Mission"
     },
-    "mavlinkMissionHelp": {
+    "mavlinkMissionPlanHelp": {
         "message": "The mission stored on the flight controller, over the MAVLink mission protocol. It is the same mission that Save to FC writes over USB/MSP. Read loads it into the plan above, and asks first when that replaces waypoints. Upload sends the plan above over the MAVLink link."
     },
     "mavlinkMissionNotRead": {
@@ -10263,7 +10266,7 @@
     "mavlinkMissionClear": {
         "message": "Clear mission (MAVLink)"
     },
-    "mavlinkMissionUploadConfirm": {
+    "mavlinkMissionUploadPlanConfirm": {
         "message": "Replace the mission on the flight controller with this plan, over the MAVLink link? It is saved on the flight controller."
     },
     "mavlinkMissionClearConfirm": {
@@ -10330,7 +10333,7 @@
         "message": "Item {{item}} was left out: this editor has no waypoint for {{command}}."
     },
     "mavlinkPlanUnreadableFrame": {
-        "message": "Item {{item}} was left out: its altitude is not above mean sea level ({{frame}})."
+        "message": "Item {{item}} was left out: its altitude is not given from mean sea level ({{frame}})."
     },
     "mavlinkPlanUnreadablePosition": {
         "message": "Item {{item}} was left out: its position is out of range."
@@ -10340,6 +10343,9 @@
     },
     "mavlinkPlanUnreadableValue": {
         "message": "Item {{item}} was left out: one of its values is out of range."
+    },
+    "mavlinkPlanUnreadableWingOrbit": {
+        "message": "Item {{item}} was left out: on a fixed wing, the turns of an orbit cannot be read as a duration."
     },
     "mavlinkMissionDiffFlyover": {
         "message": "Waypoint {{waypoint}}: fly-over or fly-by was not kept as sent."

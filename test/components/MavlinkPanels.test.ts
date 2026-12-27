@@ -34,6 +34,7 @@ vi.mock("../../src/composables/useFlightPlan", async () => {
         useFlightPlan: () => ({
             sortedWaypoints: computed(() => flightPlan.waypoints.value),
             waypoints: computed(() => flightPlan.waypoints.value),
+            planLoads: computed(() => 0),
             replacePlan: flightPlan.replacePlan,
         }),
     };
@@ -174,6 +175,7 @@ describe("MavlinkLinkPanel", () => {
     });
 
     it("says in words whether a vehicle answers on the link", async () => {
+        vi.useFakeTimers();
         const transport = new FakeTransport();
         const mavlink = useMavlinkStore();
         mavlink.setLinkOptions({
@@ -189,6 +191,14 @@ describe("MavlinkLinkPanel", () => {
         transport.receive(vehicleHeartbeat());
         await flushPromises();
         expect(state()).toBe("mavlinkLinkVehicleConnected");
+        const stateClasses = () => wrapper.find('[data-testid="mavlink-link-state"]').classes();
+        expect(stateClasses()).toContain("text-muted");
+
+        // A lost vehicle does not look like a connected one.
+        await vi.advanceTimersByTimeAsync(4000);
+        expect(state()).toBe("mavlinkVehicleLost");
+        expect(stateClasses()).not.toContain("text-muted");
+        vi.useRealTimers();
         await mavlink.disconnect();
     });
 
@@ -636,6 +646,9 @@ describe("MavlinkGuidedPanel", () => {
         await flushPromises();
         expect(iconFeature.setStyle).toHaveBeenLastCalledWith(gps);
         expect(craftState(wrapper)).toBe("mavlinkCraftLastKnown");
+        // The age changes each second, so it is not in the live region that tells the state.
+        expect(wrapper.find('[data-testid="mavlink-craft-age"]').text()).toBe("mavlinkCraftAge");
+        expect(wrapper.find('output [data-testid="mavlink-craft-age"]').exists()).toBe(false);
     });
 
     it("centres on another vehicle whose heartbeat and first position arrive together", async () => {
@@ -1069,10 +1082,21 @@ describe("MavlinkMissionPanel", () => {
         const wrapper = shallowMount(MavlinkMissionPanel, missionMountOptions);
         expect(wrapper.find('[data-testid="mavlink-plan-loaded"]').exists()).toBe(false);
 
-        planRead.loaded = {
-            waypoints: [],
-            unreadable: [{ item: 0, command: MAV_CMD.NAV_LOITER_UNLIM, frame: MAV_FRAME.GLOBAL, kind: "command" }],
-        };
+        // A mission with one item, which cannot be read, loads as a vehicle's first mission.
+        mission.items = [
+            {
+                command: MAV_CMD.NAV_LOITER_UNLIM,
+                frame: MAV_FRAME.GLOBAL,
+                param1: 0,
+                param2: 0,
+                param3: 0,
+                param4: 0,
+                x: 1,
+                y: 2,
+                z: 3,
+            },
+        ];
+        planRead.considerFirstLoad(false);
         await flushPromises();
         const notice = wrapper.find('[data-testid="mavlink-plan-loaded"]');
         expect(notice.text()).toContain("mavlinkPlanLoaded");
@@ -1407,6 +1431,7 @@ describe("useMavlinkMissionAutoRead", () => {
         download.mockImplementation(() => {
             mission.items = [];
             mission.loadedMissionId = mission.vehicleMissionId;
+            mission.readForMissionId = mission.vehicleMissionId;
             return Promise.resolve(true);
         });
 

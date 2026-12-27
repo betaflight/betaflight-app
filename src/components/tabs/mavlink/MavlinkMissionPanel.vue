@@ -19,7 +19,7 @@ License along with this software.
 If not, see <http://www.gnu.org/licenses/>.
 -->
 <template>
-    <UiBox type="neutral" :title="$t('mavlinkMissionTitle')" :help="$t('mavlinkMissionHelp')">
+    <UiBox type="neutral" :title="$t('mavlinkMissionTitle')" :help="$t('mavlinkMissionPlanHelp')">
         <MavlinkMissionNotice />
 
         <UiBox v-if="planRead.loaded" role="status" data-testid="mavlink-plan-loaded" highlight>
@@ -86,7 +86,11 @@ If not, see <http://www.gnu.org/licenses/>.
             </p>
             <template v-else>
                 <p>
-                    {{ confirming === "upload" ? $t("mavlinkMissionUploadConfirm") : $t("mavlinkMissionClearConfirm") }}
+                    {{
+                        confirming === "upload"
+                            ? $t("mavlinkMissionUploadPlanConfirm")
+                            : $t("mavlinkMissionClearConfirm")
+                    }}
                 </p>
                 <div
                     v-if="confirming === 'upload' && pendingLosses.length"
@@ -98,7 +102,11 @@ If not, see <http://www.gnu.org/licenses/>.
                         <li v-for="loss in pendingLosses" :key="loss">{{ loss }}</li>
                     </ul>
                 </div>
-                <p v-if="control.missionPaused" class="mt-2 text-warning" data-testid="mavlink-mission-paused-note">
+                <p
+                    v-if="control.missionPaused"
+                    class="mt-2 text-[var(--warning-700)]"
+                    data-testid="mavlink-mission-paused-note"
+                >
                     {{
                         confirming === "upload"
                             ? $t("mavlinkMissionUploadPausedNote")
@@ -239,6 +247,7 @@ const UNREADABLE_KEYS: Record<MissionUnreadable["kind"], string> = {
     position: "mavlinkPlanUnreadablePosition",
     altitude: "mavlinkPlanUnreadableAltitude",
     value: "mavlinkPlanUnreadableValue",
+    wingOrbit: "mavlinkPlanUnreadableWingOrbit",
 };
 
 /** Items that were left out of a read, numbered as in the mission list. */

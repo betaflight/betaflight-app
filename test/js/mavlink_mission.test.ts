@@ -529,6 +529,22 @@ describe("missionItemsToPlan", () => {
         expect(waypoints[1].speed).toBe(0);
     });
 
+    it("leaves out an orbit of a fixed wing, whose period is not the multirotor's", () => {
+        const items = firmwareItems([
+            { type: "FLYOVER", latitude: 1, longitude: 2, altitude: 3048, speed: 500 },
+            { type: "HOLD", latitude: 1, longitude: 2, altitude: 3048, speed: 500, duration: 600, pattern: "ORBIT" },
+        ]);
+        const orbitItem = items.findIndex((it) => it.command === MAV_CMD.NAV_LOITER_TURNS);
+        expect(orbitItem).toBeGreaterThan(0);
+
+        const wing = missionItemsToPlan(items, { fixedWing: true });
+        expect(wing.waypoints.map((w) => w.type)).toEqual(["flyover"]);
+        expect(wing.unreadable).toEqual([
+            expect.objectContaining({ item: orbitItem, command: MAV_CMD.NAV_LOITER_TURNS, kind: "wingOrbit" }),
+        ]);
+        expect(missionItemsToPlan(items).waypoints.map((w) => w.type)).toEqual(["flyover", "hold"]);
+    });
+
     it("converts an orbit's turns at the radius the item gives", () => {
         // At 2 kn (103 cm/s) a 20 m orbit takes far longer than a 2 m one, which turns at the rate cap.
         const wide = { holdRadiusCm: 2000, maxVelocityCmS: 500 };

@@ -7,7 +7,7 @@
                 <WikiButton docUrl="flight_plan" />
             </div>
 
-            <p class="text-sm text-muted mb-2">{{ $t("mavlinkIntro") }}</p>
+            <p class="text-sm text-muted mb-2">{{ $t("flightPlanIntro") }}</p>
 
             <!-- The MAVLink link is optional and serves both views. -->
             <MavlinkLinkPanel class="mb-4" />
@@ -169,12 +169,16 @@ const mavlinkMission = useMavlinkMissionStore();
  * Runs a save or clear over MSP. Afterwards the mission read over MAVLink may no longer be the stored plan,
  * also when the attempt failed part-way.
  */
-async function writeToFC(write: () => Promise<void>): Promise<boolean> {
-    try {
-        return await runSave(write);
-    } finally {
-        mavlinkMission.markPossiblyOutdated();
-    }
+function writeToFC(write: () => Promise<void>): Promise<boolean> {
+    // Marked before the save is over for the automatic read, which waits for it: a read that starts after
+    // the write answers for the plan as written, and clears the mark.
+    return runSave(async () => {
+        try {
+            await write();
+        } finally {
+            mavlinkMission.markPossiblyOutdated();
+        }
+    });
 }
 
 const { loadFromFC, saveToFC, clearOnFC, clearPlan, loadPlan, waypoints } = useFlightPlan();

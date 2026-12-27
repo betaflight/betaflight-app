@@ -20,7 +20,7 @@
  */
 
 import { defineStore } from "pinia";
-import { shallowRef, watch } from "vue";
+import { computed, shallowRef, watch } from "vue";
 import { useFlightPlan } from "../composables/useFlightPlan";
 import type { MissionUnreadable, PlanWaypoint } from "../js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "./mavlink";
@@ -44,36 +44,56 @@ export const useMavlinkPlanReadStore = defineStore("mavlinkPlanRead", () => {
 
     /** A read that waits for the user's answer, because the editor has waypoints. */
     const question = shallowRef<PlanRead | null>(null);
-    /** The last read that went into the editor, for the notice in Plan. */
-    const loaded = shallowRef<PlanRead | null>(null);
+    /** The last read that went into the editor, and the plan's load count with it in. */
+    const applied = shallowRef<{ read: PlanRead; planLoads: number } | null>(null);
+    /**
+     * The read that is the plan in the editor, for the notice in Plan. It is over when another plan was
+     * loaded or the plan was cleared; edits keep it, as what the read left out is still left out.
+     */
+    const loaded = computed(() => {
+        const last = applied.value;
+        if (!last || last.planLoads !== plan.planLoads.value) {
+            return null;
+        }
+        return last.read.waypoints.length > 0 && plan.waypoints.value.length === 0 ? null : last.read;
+    });
     /** The vehicle whose first mission was considered for the automatic load. */
     let consideredFor: number | null = null;
 
-    // A question is about one vehicle's mission; another vehicle taking over, or the link closing, withdraws it.
+    // A question and a notice are about one vehicle's mission; another vehicle taking over, or the link
+    // closing, withdraws them.
     watch(
         () => (mavlink.vehicle ? mavlink.vehicleId : null),
-        () => (question.value = null),
+        () => {
+            question.value = null;
+            applied.value = null;
+        },
         { flush: "sync" },
     );
 
     function apply(read: PlanRead): void {
         plan.replacePlan(read.waypoints);
-        loaded.value = read;
+        applied.value = { read, planLoads: plan.planLoads.value };
     }
 
     /** The Read action: reads the mission, then loads it, asking first when that replaces waypoints. */
     async function readIntoEditor(): Promise<void> {
         const vehicleId = mavlink.vehicleId;
         question.value = null;
-        if (!(await mission.download()) || mavlink.vehicleId !== vehicleId) {
+        // The user reads this vehicle's mission: no automatic load follows, also not for this very read,
+        // which the tab hears of before this function goes on. A read that failed leaves the first load open.
+        const consideredBefore = consideredFor;
+        consideredFor = vehicleId;
+        if (!(await mission.download())) {
+            if (consideredFor === vehicleId) {
+                consideredFor = consideredBefore;
+            }
             return;
         }
-        const read = mission.itemsAsPlan();
+        const read = mavlink.vehicleId === vehicleId ? mission.itemsAsPlan() : null;
         if (!read) {
             return;
         }
-        // The user has seen this vehicle's mission: no automatic load follows.
-        consideredFor = vehicleId;
         if (plan.waypoints.value.length > 0) {
             question.value = read;
         } else {
@@ -94,7 +114,7 @@ export const useMavlinkPlanReadStore = defineStore("mavlinkPlanRead", () => {
     }
 
     function dismiss(): void {
-        loaded.value = null;
+        applied.value = null;
     }
 
     /**

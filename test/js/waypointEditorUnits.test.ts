@@ -118,6 +118,30 @@ describe("waypoint editing when display units change", () => {
         wrapper.unmount();
     });
 
+    it("shows a duration read from a vehicle rounded, and saves it as it was when untouched", async () => {
+        const wrapper = editor();
+        const tenSeconds = 100 / 600;
+        editingWaypointUid.value = "wp";
+        editingWaypoint.value = {
+            latitude: 1,
+            longitude: 2,
+            altitude: 400,
+            speed: 10,
+            type: "hold",
+            duration: tenSeconds,
+            pattern: "circle",
+        };
+        showEditorDialog.value = true;
+        await nextTick();
+        const shown = wrapper.findAll("input").map((input) => Number((input.element as HTMLInputElement).value));
+        expect(shown).toContain(0.17);
+        expect(shown).not.toContain(tenSeconds);
+
+        await wrapper.find("form").trigger("submit");
+        expect(updateWaypoint).toHaveBeenCalledWith("wp", expect.objectContaining({ duration: tenSeconds }));
+        wrapper.unmount();
+    });
+
     it("keeps pattern as none when editing a non-hold waypoint loaded from FC", async () => {
         const wrapper = editor();
         editingWaypointUid.value = "wp-none";

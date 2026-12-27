@@ -173,6 +173,8 @@ const form = reactive({
 // The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
 // stored value as-is instead of the rounded display value, so opening and saving never drifts it.
 let loadedWaypoint: Waypoint | null = null;
+// A duration read from a vehicle keeps its resolution of 0.1 s; show at most two decimals of a minute.
+const roundDuration = (minutes: number) => Number(minutes.toFixed(2));
 let convertedAltitude: { shown: number; stored: number } | null = null;
 let convertedSpeed: { shown: number; stored: number } | null = null;
 watch(
@@ -252,7 +254,7 @@ watch(editingWaypoint, (waypoint) => {
         form.altitude = roundAltitude(waypoint.altitude);
         form.speed = waypoint.type === "yaw_rate" ? waypoint.speed : roundSpeed(waypoint.speed);
         form.type = waypoint.type;
-        form.duration = waypoint.duration;
+        form.duration = roundDuration(waypoint.duration);
         form.pattern = waypoint.pattern;
     }
 });
@@ -321,6 +323,12 @@ watch(
     },
 );
 
+// A duration that was not changed keeps the value it was stored with.
+const durationForSave = () =>
+    loadedWaypoint && form.duration === roundDuration(loadedWaypoint.duration)
+        ? loadedWaypoint.duration
+        : form.duration;
+
 // Display-unit form values → stored feet / knots.
 const altitudeForSave = () => {
     if (convertedAltitude && form.altitude === convertedAltitude.shown) return convertedAltitude.stored;
@@ -354,7 +362,7 @@ const buildPayload = () => {
         case "alt_change":
             return { ...base, altitude: altitudeForSave() };
         case "delay":
-            return { ...base, duration: form.duration };
+            return { ...base, duration: durationForSave() };
         case "yaw_rate":
             return { ...base, speed: form.speed };
         case "rtl":
@@ -366,7 +374,7 @@ const buildPayload = () => {
                 longitude: form.longitude,
                 altitude: altitudeForSave(),
                 speed: speedForSave(),
-                duration: form.duration,
+                duration: durationForSave(),
                 pattern: form.pattern,
             };
         default:
