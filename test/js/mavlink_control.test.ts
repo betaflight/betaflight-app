@@ -142,6 +142,19 @@ describe("MavlinkCommandClient", () => {
         vehicle.received
             .filter((f) => f.name === "COMMAND_LONG" || f.name === "COMMAND_INT")
             .map((f) => (f.fields as Record<string, number>).command);
+    /** DO_PAUSE_CONTINUE as sent: 1 for a continue, 0 for a pause. */
+    const pauseContinues = () => commandsOf(vehicle).map((c) => c.param1);
+    /** A continue whose first `lost` sends the vehicle ignores, and an urgent pause 300 ms after it. */
+    async function pauseOverContinue(lost: number, beforePause: () => void = () => {}) {
+        vehicle.ignore.COMMAND_LONG = lost;
+        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
+        await vi.advanceTimersByTimeAsync(300);
+        beforePause();
+        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
+        expect((await resume).superseded).toBe(true);
+        // In an object: an async function that returns the promise itself would wait for the answer.
+        return { pause };
+    }
 
     it("stops resending a waiting command once an urgent one is sent, so that it cannot undo it", async () => {
         // The vehicle acts on a go-to but its answers are lost: without the pause ending it, the go-to
@@ -161,30 +174,12 @@ describe("MavlinkCommandClient", () => {
         expect(commandIds()).toEqual([MAV_CMD.DO_REPOSITION, MAV_CMD.DO_PAUSE_CONTINUE]);
     });
 
-    it("sends an urgent pause at once while a continue still waits for its answer", async () => {
-        // Both are DO_PAUSE_CONTINUE: the pause must not wait its turn behind the continue's resends.
-        vehicle.ignore.COMMAND_LONG = 1;
-        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
-        await vi.advanceTimersByTimeAsync(200);
-        vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
-        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
-        expect((await resume).superseded).toBe(true);
-        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0]);
-        await vi.advanceTimersByTimeAsync(5000);
-        expect((await pause).result).toBe(MAV_RESULT.ACCEPTED);
-        // Sent once more when no answer to the continue could come any more: see the next test.
-        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0]);
-    });
-
-    it("doesn't take the answer to the command it replaced for an urgent command's own", async () => {
+    it("sends an urgent pause at once, and doesn't take the answer to the continue it replaced for its own", async () => {
         // The continue was received after all and its late ACCEPTED arrives; the pause itself was lost.
         // An acknowledgement names only DO_PAUSE_CONTINUE, so that answer says nothing about the pause.
-        vehicle.ignore.COMMAND_LONG = 1;
-        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
-        await vi.advanceTimersByTimeAsync(300);
-        vehicle.ignore.COMMAND_LONG = 1;
-        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
-        await resume;
+        const { pause } = await pauseOverContinue(1, () => (vehicle.ignore.COMMAND_LONG = 1));
+        // Both are DO_PAUSE_CONTINUE: the pause does not wait its turn behind the continue's resends.
+        expect(pauseContinues()).toEqual([1, 0]);
         let result: unknown = "pending";
         void pause.then((answer) => (result = answer));
         await vi.advanceTimersByTimeAsync(50);
@@ -196,32 +191,25 @@ describe("MavlinkCommandClient", () => {
         vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.DENIED);
         await vi.advanceTimersByTimeAsync(1000);
         expect((await pause).result).toBe(MAV_RESULT.DENIED);
-        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0]);
+        expect(pauseContinues()).toEqual([1, 0, 0]);
     });
 
     it("measures its waits by a clock that a change of the system time does not move", async () => {
-        vehicle.ignore.COMMAND_LONG = 1;
-        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
-        await vi.advanceTimersByTimeAsync(300);
-        // A time sync sets the wall clock back a minute while a pause has to go out.
-        vi.setSystemTime(Date.now() - 60_000);
-        vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
-        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
-        await resume;
+        const { pause } = await pauseOverContinue(1, () => {
+            // A time sync sets the wall clock back a minute while a pause has to go out.
+            vi.setSystemTime(Date.now() - 60_000);
+            vehicle.commandResults.set(MAV_CMD.DO_PAUSE_CONTINUE, MAV_RESULT.ACCEPTED);
+        });
         await vi.advanceTimersByTimeAsync(3000);
         expect((await pause).result).toBe(MAV_RESULT.ACCEPTED);
     });
 
     it("keeps its usual number of sends for an urgent command after that extra one", async () => {
-        vehicle.ignore.COMMAND_LONG = 10;
-        const resume = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
-        await vi.advanceTimersByTimeAsync(300);
-        const pause = client.send(MAV_CMD.DO_PAUSE_CONTINUE, [0], { urgent: true });
-        await resume;
+        const { pause } = await pauseOverContinue(10);
         await vi.advanceTimersByTimeAsync(10000);
         expect(await pause).toEqual({ result: null, resultParam2: 0 });
         // One continue; the pause at once, again when the continue's answer is no longer due, then twice more.
-        expect(commandsOf(vehicle).map((c) => c.param1)).toEqual([1, 0, 0, 0, 0]);
+        expect(pauseContinues()).toEqual([1, 0, 0, 0, 0]);
     });
 
     it("holds another command back while an urgent one still waits for its answer", async () => {
@@ -252,15 +240,6 @@ describe("MavlinkCommandClient", () => {
         expect((await urgent).result).toBe(MAV_RESULT.ACCEPTED);
         await vi.advanceTimersByTimeAsync(5000);
         expect(commandIds()).toEqual([MAV_CMD.DO_SET_MODE, MAV_CMD.NAV_RETURN_TO_LAUNCH]);
-    });
-
-    it("sends a command asked for after an urgent one as usual", async () => {
-        vehicle.commandResults.set(MAV_CMD.NAV_LAND, MAV_RESULT.ACCEPTED);
-        vehicle.commandResults.set(MAV_CMD.DO_SET_MODE, MAV_RESULT.ACCEPTED);
-        expect((await client.send(MAV_CMD.NAV_LAND, [], { urgent: true })).result).toBe(MAV_RESULT.ACCEPTED);
-        const later = client.send(MAV_CMD.DO_SET_MODE, [1, 3]);
-        await vi.advanceTimersByTimeAsync(0);
-        expect((await later).result).toBe(MAV_RESULT.ACCEPTED);
     });
 
     it("doesn't let a late acknowledgement of a resent command answer the next call", async () => {

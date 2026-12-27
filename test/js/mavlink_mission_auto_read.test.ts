@@ -58,16 +58,18 @@ describe("the automatic mission read with the mission store", () => {
         }
     };
     /** The vehicle's MISSION_CURRENT, sent at 1 Hz. */
-    const reportMission = () =>
+    const reportMission = (missionId = vehicle.missionId()) =>
         transport.receive(
             vehicleFrame("MISSION_CURRENT", {
                 seq: 0,
                 total: vehicle.mission.length || 0xffff,
                 mission_state: MISSION_STATE.NOT_STARTED,
                 mission_mode: 0,
-                mission_id: vehicle.missionId(),
+                mission_id: missionId,
             }),
         );
+    /** Another mission than the one of the first read. */
+    const otherMission = () => planToMissionItems([wp({ altitude: 500 })]).items;
     const reads = () => vehicle.received.filter((frame) => frame.name === "MISSION_REQUEST_LIST").length;
 
     beforeEach(async () => {
@@ -113,6 +115,14 @@ describe("the automatic mission read with the mission store", () => {
         await mavlink.disconnect();
         await mavlink.connect("tcp://127.0.0.1:5762");
         vehicle.received.length = 0;
+    };
+    /** A new vehicle whose first read gets no answer, and gives up soon. */
+    const firstReadUnanswered = async () => {
+        mission.setClientOptions({ timeoutMs: 20, attempts: 1 });
+        await reconnect();
+        vehicle.ignore.MISSION_REQUEST_LIST = 1;
+        transport.receive(vehicleHeartbeat());
+        reportMission();
     };
 
     // The orbit settings decide how a mission's turns are read, so the mission waits for them.
@@ -163,14 +173,8 @@ describe("the automatic mission read with the mission store", () => {
         expect(reads()).toBe(0);
     });
 
-    it("reads a vehicle's mission once", () => {
-        expect(reads()).toBe(1);
-        expect(mission.items).toHaveLength(vehicle.mission.length);
-        expect(mission.stale).toBe(false);
-    });
-
     it("reads once more, and not twice, when the vehicle reports another mission", async () => {
-        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        vehicle.mission = otherMission();
         reportMission();
         await settle();
         expect(reads()).toBe(2);
@@ -179,21 +183,13 @@ describe("the automatic mission read with the mission store", () => {
 
     // The report is newer than what the read brings: the read does not hide it.
     it("reads again when the vehicle reports another mission while a read runs", async () => {
-        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        vehicle.mission = otherMission();
         let reported = false;
         transport.send.mockImplementation(async (data: Uint8Array) => {
             vehicle.accept(data);
             if (!reported && reads() === 2) {
                 reported = true;
-                transport.receive(
-                    vehicleFrame("MISSION_CURRENT", {
-                        seq: 0,
-                        total: 1,
-                        mission_state: MISSION_STATE.NOT_STARTED,
-                        mission_mode: 0,
-                        mission_id: vehicle.missionId() + 1,
-                    }),
-                );
+                reportMission(vehicle.missionId() + 1);
             }
             return { bytesSent: data.length };
         });
@@ -219,13 +215,7 @@ describe("the automatic mission read with the mission store", () => {
     });
 
     it("does not repeat a read that got no answer until the vehicle reports another mission", async () => {
-        mission.setClientOptions({ timeoutMs: 20, attempts: 1 });
-        await mavlink.disconnect();
-        await mavlink.connect("tcp://127.0.0.1:5762");
-        vehicle.received.length = 0;
-        vehicle.ignore.MISSION_REQUEST_LIST = 1;
-        transport.receive(vehicleHeartbeat());
-        reportMission();
+        await firstReadUnanswered();
         await vi.waitFor(() => expect(mission.readFailed).toBe(true));
         await settle();
         expect(reads()).toBe(1);
@@ -234,7 +224,7 @@ describe("the automatic mission read with the mission store", () => {
         await settle();
         expect(reads()).toBe(1);
 
-        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        vehicle.mission = otherMission();
         reportMission();
         await settle();
         expect(reads()).toBe(2);
@@ -242,18 +232,12 @@ describe("the automatic mission read with the mission store", () => {
     });
 
     it("reads the mission that replaced the one a failed read was for", async () => {
-        mission.setClientOptions({ timeoutMs: 20, attempts: 1 });
-        await mavlink.disconnect();
-        await mavlink.connect("tcp://127.0.0.1:5762");
-        vehicle.received.length = 0;
         // The read of the first mission gets no answer, as when a save over MSP cancels it; the vehicle
         // reports the saved mission before the read gives up.
-        vehicle.ignore.MISSION_REQUEST_LIST = 1;
-        transport.receive(vehicleHeartbeat());
-        reportMission();
+        await firstReadUnanswered();
         await settle();
         expect(reads()).toBe(1);
-        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        vehicle.mission = otherMission();
         reportMission();
 
         await vi.waitFor(() => expect(reads()).toBe(2));
@@ -272,7 +256,7 @@ describe("the automatic mission read with the mission store", () => {
 
     it("keeps the mark of a save over MSP while the vehicle reports no mission id", async () => {
         vehicle.missionRoundTrip = false;
-        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        vehicle.mission = otherMission();
         await mission.download();
         expect(mission.loadedMissionId).toBe(0);
         mission.markPossiblyOutdated();
@@ -283,7 +267,7 @@ describe("the automatic mission read with the mission store", () => {
     it("clears the mark of a save over MSP with the read that follows it", async () => {
         // The tab marks the mission before its save is over, which the read waits for.
         mspBusy.value = true;
-        vehicle.mission = planToMissionItems([wp({ altitude: 500 })]).items;
+        vehicle.mission = otherMission();
         reportMission();
         await settle();
         expect(reads()).toBe(1);
@@ -293,14 +277,6 @@ describe("the automatic mission read with the mission store", () => {
 
         expect(reads()).toBe(2);
         expect(mission.possiblyOutdated).toBe(false);
-    });
-
-    it("drops the report of an upload when the mission is cleared", async () => {
-        await mission.uploadPlan([wp({ altitude: 900 })]);
-        expect(mission.lastUpload).not.toBeNull();
-        await mission.clear();
-        expect(mission.lastUpload).toBeNull();
-        expect(mission.items).toEqual([]);
     });
 
     it("says that it reads while a read runs, and not during an upload", async () => {

@@ -48,7 +48,7 @@ vi.mock("../../src/composables/useFlightPlan", async () => {
 });
 
 import type { SerialProtocol } from "../../src/js/serial";
-import { MAV_AUTOPILOT, MAV_CMD, MAV_FRAME, MAV_STATE, MAV_TYPE } from "../../src/js/protocols/mavlink/definitions";
+import { MAV_AUTOPILOT, MAV_STATE, MAV_TYPE } from "../../src/js/protocols/mavlink/definitions";
 import { planToMissionItems, type PlanWaypoint } from "../../src/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "../../src/stores/mavlink";
 import { useMavlinkMissionStore } from "../../src/stores/mavlinkMission";
@@ -107,18 +107,19 @@ describe("useMavlinkPlanReadStore", () => {
         await mavlink.disconnect();
     });
 
-    it("reads the mission into an empty editor without a question, and says so", async () => {
-        await planRead.readIntoEditor();
-        expect(replacePlan).toHaveBeenCalledOnce();
-        expect(replacePlan.mock.calls[0][0].map((w: PlanWaypoint) => w.type)).toEqual(["flyover", "land"]);
-        expect(planRead.question).toBeNull();
-        expect(planRead.loaded?.waypoints).toHaveLength(2);
+    /** The link opened again: the vehicle is a new one, and takes the mission client's options. */
+    const reconnect = async (heartbeat = vehicleHeartbeat()) => {
+        await mavlink.disconnect();
+        await mavlink.connect("tcp://127.0.0.1:5762");
+        transport.receive(heartbeat);
+    };
+    /** Another vehicle takes over the link, once the first one has been silent long enough. Needs fake timers. */
+    const anotherVehicleTakesOver = async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+        transport.receive(vehicleHeartbeat({ sysid: 2 }));
+    };
 
-        planRead.dismiss();
-        expect(planRead.loaded).toBeNull();
-    });
-
-    it("does not ask about the plan that its own read loaded", async () => {
+    it("reads the mission into an empty editor, says so, and does not ask about the plan its own read loaded", async () => {
         // The tab considers the first load when a read completes, which is before the Read action goes on.
         const stop = watch(
             () => mission.readAt,
@@ -127,21 +128,24 @@ describe("useMavlinkPlanReadStore", () => {
         await planRead.readIntoEditor();
         await nextTick();
         expect(replacePlan).toHaveBeenCalledOnce();
+        expect(replacePlan.mock.calls[0][0].map((w: PlanWaypoint) => w.type)).toEqual(["flyover", "land"]);
         expect(planRead.question).toBeNull();
         expect(planRead.loaded?.waypoints).toHaveLength(2);
         stop();
+
+        planRead.dismiss();
+        expect(planRead.loaded).toBeNull();
     });
 
-    it("leaves the first load open when the Read action got no answer", async () => {
+    it("changes nothing when the Read action got no answer, and leaves the first load open", async () => {
         mission.setClientOptions({ timeoutMs: 20, attempts: 1 });
-        // The option is taken by a new vehicle's client.
-        await mavlink.disconnect();
-        await mavlink.connect("tcp://127.0.0.1:5762");
-        transport.receive(vehicleHeartbeat());
+        await reconnect();
         vehicle.ignore.MISSION_REQUEST_LIST = 1;
         await planRead.readIntoEditor();
         expect(mission.readFailed).toBe(true);
         expect(replacePlan).not.toHaveBeenCalled();
+        expect(planRead.question).toBeNull();
+        expect(planRead.loaded).toBeNull();
 
         await mission.download();
         planRead.considerFirstLoad(false);
@@ -154,26 +158,22 @@ describe("useMavlinkPlanReadStore", () => {
             expect(planRead.loaded?.waypoints).toHaveLength(2);
         });
 
-        it("stays while the plan is edited", () => {
-            flightPlan.waypoints = [wp()];
-            expect(planRead.loaded?.waypoints).toHaveLength(2);
-        });
-
-        it("is over when another plan was loaded", () => {
-            flightPlan.loads++;
-            expect(planRead.loaded).toBeNull();
-        });
-
-        it("is over when the plan was cleared, also for the plan made next", () => {
-            flightPlan.waypoints = [];
-            expect(planRead.loaded).toBeNull();
-            flightPlan.waypoints = [wp()];
-            expect(planRead.loaded).toBeNull();
-        });
-
-        it("is over when the link closes", async () => {
-            await mavlink.disconnect();
-            expect(planRead.loaded).toBeNull();
+        it.each<[string, () => unknown, boolean]>([
+            ["stays while the plan is edited", () => (flightPlan.waypoints = [wp()]), true],
+            ["is over when another plan was loaded", () => flightPlan.loads++, false],
+            ["is over when the plan was cleared", () => (flightPlan.waypoints = []), false],
+            [
+                "is over for the plan made after it was cleared",
+                () => {
+                    flightPlan.waypoints = [];
+                    flightPlan.waypoints = [wp()];
+                },
+                false,
+            ],
+            ["is over when the link closes", () => mavlink.disconnect(), false],
+        ])("%s", async (_title, change, stays) => {
+            await change();
+            expect(planRead.loaded?.waypoints.length ?? null).toBe(stays ? 2 : null);
         });
     });
 
@@ -189,9 +189,7 @@ describe("useMavlinkPlanReadStore", () => {
         vehicle.mission = planToMissionItems([wp(), orbit]).items;
 
         // Another vehicle on the link, as a new aircraft: a fixed wing.
-        await mavlink.disconnect();
-        await mavlink.connect("tcp://127.0.0.1:5762");
-        transport.receive(
+        await reconnect(
             vehicleFrame("HEARTBEAT", {
                 type: MAV_TYPE.FIXED_WING,
                 autopilot: MAV_AUTOPILOT.BETAFLIGHT,
@@ -224,16 +222,6 @@ describe("useMavlinkPlanReadStore", () => {
         expect(planRead.loaded?.waypoints).toHaveLength(2);
     });
 
-    it("lists the items it could not read, and loads the others", async () => {
-        const [waypoint] = vehicle.mission.filter((it) => it.command === MAV_CMD.NAV_WAYPOINT);
-        vehicle.mission = [waypoint, { ...waypoint, frame: MAV_FRAME.GLOBAL_RELATIVE_ALT }];
-        await planRead.readIntoEditor();
-        expect(replacePlan.mock.calls[0][0]).toHaveLength(1);
-        expect(planRead.loaded?.unreadable).toEqual([
-            { item: 1, command: MAV_CMD.NAV_WAYPOINT, frame: MAV_FRAME.GLOBAL_RELATIVE_ALT, kind: "frame" },
-        ]);
-    });
-
     it("loads nothing, and says nothing, when an empty mission is read into an empty editor", async () => {
         vehicle.mission = [];
         await planRead.readIntoEditor();
@@ -243,29 +231,13 @@ describe("useMavlinkPlanReadStore", () => {
         expect(planRead.question).toBeNull();
     });
 
-    it("changes nothing when the read fails", async () => {
-        vi.useFakeTimers();
-        vehicle.ignore.MISSION_REQUEST_LIST = 100;
-        const read = planRead.readIntoEditor();
-        for (let elapsed = 0; elapsed < 60_000; elapsed += 1000) {
-            await vi.advanceTimersByTimeAsync(1000);
-            transport.receive(vehicleHeartbeat());
-        }
-        await read;
-        expect(mission.readFailed).toBe(true);
-        expect(replacePlan).not.toHaveBeenCalled();
-        expect(planRead.question).toBeNull();
-        expect(planRead.loaded).toBeNull();
-    });
-
     it("withdraws the question when another vehicle takes over the link", async () => {
         vi.useFakeTimers();
         flightPlan.waypoints = [wp()];
         await planRead.readIntoEditor();
         expect(planRead.question).not.toBeNull();
 
-        await vi.advanceTimersByTimeAsync(3000);
-        transport.receive(vehicleHeartbeat({ sysid: 2 }));
+        await anotherVehicleTakesOver();
         expect(planRead.question).toBeNull();
         planRead.confirm();
         expect(replacePlan).not.toHaveBeenCalled();
@@ -288,38 +260,45 @@ describe("useMavlinkPlanReadStore", () => {
             expect(replacePlan).toHaveBeenCalledOnce();
         });
 
-        it("leaves the editor alone when it has waypoints, also after they are gone", async () => {
-            flightPlan.waypoints = [wp()];
-            await mission.download();
-            planRead.considerFirstLoad(false);
-            flightPlan.waypoints = [];
-            planRead.considerFirstLoad(false);
-            expect(replacePlan).not.toHaveBeenCalled();
-            expect(planRead.question).toBeNull();
-        });
-
-        it("leaves the editor to MSP when that is connected", async () => {
-            await mission.download();
-            planRead.considerFirstLoad(true);
-            planRead.considerFirstLoad(false);
-            expect(replacePlan).not.toHaveBeenCalled();
-        });
-
-        it("loads nothing, and says nothing, for a vehicle without a mission", async () => {
-            vehicle.mission = [];
-            await mission.download();
+        it.each<[string, () => Promise<void>]>([
+            [
+                "leaves the editor alone when it has waypoints, also after they are gone",
+                async () => {
+                    flightPlan.waypoints = [wp()];
+                    await mission.download();
+                    planRead.considerFirstLoad(false);
+                    flightPlan.waypoints = [];
+                },
+            ],
+            [
+                "leaves the editor to MSP when that is connected",
+                async () => {
+                    await mission.download();
+                    planRead.considerFirstLoad(true);
+                },
+            ],
+            [
+                "loads nothing, and says nothing, for a vehicle without a mission",
+                async () => {
+                    vehicle.mission = [];
+                    await mission.download();
+                },
+            ],
+            [
+                "does not follow a read the user asked for and declined",
+                async () => {
+                    flightPlan.waypoints = [wp()];
+                    await planRead.readIntoEditor();
+                    planRead.cancel();
+                    flightPlan.waypoints = [];
+                },
+            ],
+        ])("%s", async (_title, arrange) => {
+            await arrange();
             planRead.considerFirstLoad(false);
             expect(replacePlan).not.toHaveBeenCalled();
             expect(planRead.loaded).toBeNull();
-        });
-
-        it("does not follow a read the user asked for and declined", async () => {
-            flightPlan.waypoints = [wp()];
-            await planRead.readIntoEditor();
-            planRead.cancel();
-            flightPlan.waypoints = [];
-            planRead.considerFirstLoad(false);
-            expect(replacePlan).not.toHaveBeenCalled();
+            expect(planRead.question).toBeNull();
         });
 
         it("considers another vehicle's mission anew", async () => {
@@ -328,8 +307,7 @@ describe("useMavlinkPlanReadStore", () => {
             planRead.considerFirstLoad(false);
             flightPlan.waypoints = [];
 
-            await vi.advanceTimersByTimeAsync(3000);
-            transport.receive(vehicleHeartbeat({ sysid: 2 }));
+            await anotherVehicleTakesOver();
             planRead.considerFirstLoad(false);
             expect(replacePlan).toHaveBeenCalledOnce();
             // Its mission, once read.

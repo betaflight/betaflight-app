@@ -23,7 +23,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 
 import type { SerialProtocol } from "../../src/js/serial";
-import { encodeFrame, MavlinkParser } from "../../src/js/protocols/mavlink/codec";
+import { MavlinkParser } from "../../src/js/protocols/mavlink/codec";
 import {
     MAV_AUTOPILOT,
     MAV_CMD,
@@ -40,7 +40,9 @@ import {
     missionItemsToPlan,
     orbitPeriodDs,
     planToMissionItems,
+    type MissionConversionOptions,
     type MissionItem,
+    type MissionLoss,
     type PlanWaypoint,
 } from "../../src/js/protocols/mavlink/missionItems";
 import { useMavlinkStore } from "../../src/stores/mavlink";
@@ -79,6 +81,15 @@ function asWire(items: readonly MissionItem[]): MissionItem[] {
 /** The items of a plan without its speed items, for tests about the items themselves. */
 function navItems(plan: readonly PlanWaypoint[]): MissionItem[] {
     return planToMissionItems(plan).items.filter((it) => it.command !== MAV_CMD.DO_CHANGE_SPEED);
+}
+
+/** A MISSION_ACK from the vehicle, to the ground station of these tests unless another system is given. */
+function missionAck(type: number, targetSystem = 255, seq = 0): Uint8Array {
+    return vehicleFrame(
+        "MISSION_ACK",
+        { target_system: targetSystem, target_component: 190, type, mission_type: 0, opaque_id: 0 },
+        { seq },
+    );
 }
 
 describe("planToMissionItems", () => {
@@ -243,69 +254,84 @@ describe("planToMissionItems", () => {
     });
 
     describe("what MAVLink cannot carry", () => {
-        it("lists a climb rate and a yaw behaviour that the mission protocol cannot carry", () => {
-            const { items, losses } = planToMissionItems([
-                wp({ speed: 0, vertRate: 150 }),
-                wp({ speed: 0, yawBehaviour: "FACE_NEXT" }),
-                wp({ speed: 0, vertRate: 80, yawBehaviour: "hold" }),
-            ]);
-            expect(losses).toEqual([
-                { waypoint: 0, kind: "vertRate" },
-                { waypoint: 1, kind: "yawBehaviour" },
-                { waypoint: 2, kind: "vertRate" },
-                { waypoint: 2, kind: "yawBehaviour" },
-            ]);
-            // The waypoints themselves are sent.
-            expect(items.map((it) => it.command)).toEqual(Array(3).fill(MAV_CMD.NAV_WAYPOINT));
-        });
+        const WAYPOINT = MAV_CMD.NAV_WAYPOINT;
+        const stray = { vertRate: 150, yawBehaviour: "HOLD" };
+        const orbitThenHold = [
+            wp({ type: "hold", pattern: "orbit", duration: 1 }),
+            wp({ type: "hold", pattern: "none" }),
+        ];
+        const loss = (waypoint: number, kind: MissionLoss["kind"]): MissionLoss => ({ waypoint, kind });
 
-        it("lists no climb rate or yaw behaviour for a waypoint that flies no leg, where neither applies", () => {
-            const stray = { vertRate: 150, yawBehaviour: "HOLD" };
-            const { losses } = planToMissionItems([
-                wp({ speed: 0 }),
-                wp({ type: "alt_change", ...stray }),
-                wp({ type: "delay", duration: 1, ...stray }),
-            ]);
-            expect(losses).toEqual([]);
-        });
-
-        it("lists nothing for the firmware's defaults", () => {
-            const { losses } = planToMissionItems([
-                wp({}),
-                wp({ vertRate: 0, yawBehaviour: "DEFAULT" }),
-                wp({ vertRate: 0.2, yawBehaviour: "default" }),
-            ]);
-            expect(losses).toEqual([]);
-        });
-
-        it("lists a yaw rate waypoint once, as not sent", () => {
-            const { losses } = planToMissionItems([wp({ type: "yaw_rate", vertRate: 150, yawBehaviour: "HOLD" })]);
-            expect(losses).toEqual([{ waypoint: 0, kind: "yaw_rate" }]);
-        });
-
-        it("lists the time a land or takeoff waypoint stays, which the mission protocol does not store", () => {
-            const { items, losses } = planToMissionItems([
-                wp({ type: "takeoff", speed: 0, duration: 0.5 }),
-                wp({ type: "land", speed: 0, duration: 0.5 }),
-                wp({ type: "land", speed: 0, duration: 0 }),
-            ]);
-            expect(losses).toEqual([
-                { waypoint: 0, kind: "stationDuration" },
-                { waypoint: 1, kind: "stationDuration" },
-            ]);
-            expect(items.map((it) => it.command)).toEqual([MAV_CMD.NAV_TAKEOFF, MAV_CMD.NAV_LAND, MAV_CMD.NAV_LAND]);
-        });
-
-        it("lists an orbit whose turns were worked out without the vehicle's settings", () => {
-            const plan = [wp({ type: "hold", pattern: "orbit", duration: 1 }), wp({ type: "hold", pattern: "none" })];
-            expect(planToMissionItems(plan, { orbit: ORBIT, orbitKnown: false }).losses).toEqual([
-                { waypoint: 0, kind: "orbitSettings" },
-            ]);
-            expect(planToMissionItems(plan, { orbit: ORBIT, orbitKnown: true }).losses).toEqual([]);
-            // A fixed wing's orbit is sent as a timed hold, so its turns are not guessed at all.
-            expect(planToMissionItems(plan, { orbitKnown: false, fixedWing: true }).losses).toEqual([
-                { waypoint: 0, kind: "wingOrbit" },
-            ]);
+        // The plan, the vehicle it is for, what is listed as lost, and the commands that are sent all the same.
+        it.each<[string, PlanWaypoint[], MissionConversionOptions, MissionLoss[], number[]]>([
+            [
+                "a climb rate and a yaw behaviour",
+                [
+                    wp({ speed: 0, vertRate: 150 }),
+                    wp({ speed: 0, yawBehaviour: "FACE_NEXT" }),
+                    wp({ speed: 0, vertRate: 80, yawBehaviour: "hold" }),
+                ],
+                {},
+                [loss(0, "vertRate"), loss(1, "yawBehaviour"), loss(2, "vertRate"), loss(2, "yawBehaviour")],
+                [WAYPOINT, WAYPOINT, WAYPOINT],
+            ],
+            [
+                "no climb rate or yaw behaviour for a waypoint that flies no leg, where neither applies",
+                [wp({ speed: 0 }), wp({ type: "alt_change", ...stray }), wp({ type: "delay", duration: 1, ...stray })],
+                {},
+                [],
+                [WAYPOINT, MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT, MAV_CMD.NAV_DELAY],
+            ],
+            [
+                "nothing for the firmware's defaults",
+                [wp({}), wp({ vertRate: 0, yawBehaviour: "DEFAULT" }), wp({ vertRate: 0.2, yawBehaviour: "default" })],
+                {},
+                [],
+                [WAYPOINT, WAYPOINT, WAYPOINT],
+            ],
+            [
+                "a yaw rate waypoint once, as not sent",
+                [wp({ type: "yaw_rate", ...stray })],
+                {},
+                [loss(0, "yaw_rate")],
+                [],
+            ],
+            [
+                "the time a land or takeoff waypoint stays, which the mission protocol does not store",
+                [
+                    wp({ type: "takeoff", speed: 0, duration: 0.5 }),
+                    wp({ type: "land", speed: 0, duration: 0.5 }),
+                    wp({ type: "land", speed: 0, duration: 0 }),
+                ],
+                {},
+                [loss(0, "stationDuration"), loss(1, "stationDuration")],
+                [MAV_CMD.NAV_TAKEOFF, MAV_CMD.NAV_LAND, MAV_CMD.NAV_LAND],
+            ],
+            [
+                "an orbit whose turns were worked out without the vehicle's settings",
+                orbitThenHold,
+                { orbit: ORBIT, orbitKnown: false },
+                [loss(0, "orbitSettings")],
+                [MAV_CMD.NAV_LOITER_TURNS, MAV_CMD.NAV_LOITER_TIME],
+            ],
+            [
+                "no orbit whose turns were worked out with the vehicle's settings",
+                orbitThenHold,
+                { orbit: ORBIT, orbitKnown: true },
+                [],
+                [MAV_CMD.NAV_LOITER_TURNS, MAV_CMD.NAV_LOITER_TIME],
+            ],
+            [
+                "a fixed wing's orbit as a timed hold, whose turns are not guessed at all",
+                orbitThenHold,
+                { orbitKnown: false, fixedWing: true },
+                [loss(0, "wingOrbit")],
+                [MAV_CMD.NAV_LOITER_TIME, MAV_CMD.NAV_LOITER_TIME],
+            ],
+        ])("lists %s", (_what, plan, options, losses, commands) => {
+            const sent = planToMissionItems(plan, options);
+            expect(sent.losses).toEqual(losses);
+            expect(sent.items.map((it) => it.command).filter((c) => c !== MAV_CMD.DO_CHANGE_SPEED)).toEqual(commands);
         });
 
         it("sends an orbit to a fixed wing as a timed hold, and lists that", () => {
@@ -614,7 +640,14 @@ describe("missionItemsToPlan", () => {
         expect(waypoints[1].speed).toBe(0);
     });
 
-    it("leaves out an orbit of a fixed wing, whose period is not the multirotor's", () => {
+    it.each([
+        ["of a fixed wing, whose period is not the multirotor's", { fixedWing: true }, "wingOrbit"],
+        [
+            "when the vehicle's settings were not read, and does not guess its duration",
+            { orbitKnown: false },
+            "orbitSettings",
+        ],
+    ] as const)("leaves out an orbit %s", (_why, options, kind) => {
         const items = firmwareItems([
             { type: "FLYOVER", latitude: 1, longitude: 2, altitude: 3048, speed: 500 },
             { type: "HOLD", latitude: 1, longitude: 2, altitude: 3048, speed: 500, duration: 600, pattern: "ORBIT" },
@@ -622,12 +655,16 @@ describe("missionItemsToPlan", () => {
         const orbitItem = items.findIndex((it) => it.command === MAV_CMD.NAV_LOITER_TURNS);
         expect(orbitItem).toBeGreaterThan(0);
 
-        const wing = missionItemsToPlan(items, { fixedWing: true });
-        expect(wing.waypoints.map((w) => w.type)).toEqual(["flyover"]);
-        expect(wing.unreadable).toEqual([
-            expect.objectContaining({ item: orbitItem, command: MAV_CMD.NAV_LOITER_TURNS, kind: "wingOrbit" }),
+        const read = missionItemsToPlan(items, options);
+        expect(read.waypoints.map((w) => w.type)).toEqual(["flyover"]);
+        expect(read.unreadable).toEqual([
+            { item: orbitItem, command: MAV_CMD.NAV_LOITER_TURNS, frame: MAV_FRAME.GLOBAL, kind },
         ]);
-        expect(missionItemsToPlan(items).waypoints.map((w) => w.type)).toEqual(["flyover", "hold"]);
+        for (const readable of [{}, { orbit: ORBIT, orbitKnown: true }]) {
+            const whole = missionItemsToPlan(items, readable);
+            expect(whole.waypoints.map((w) => w.type)).toEqual(["flyover", "hold"]);
+            expect(whole.unreadable).toEqual([]);
+        }
     });
 
     it("takes any pass radius but 0 as a fly-by, as the firmware does", () => {
@@ -660,46 +697,20 @@ describe("missionItemsToPlan", () => {
         expect(read(0)).toBeLessThan(1);
     });
 
-    describe("limits", () => {
-        const item = (fields: Partial<MissionItem>): MissionItem => ({
-            command: MAV_CMD.NAV_WAYPOINT,
-            frame: 0,
-            param1: 0,
-            param2: 0,
-            param3: 0,
-            param4: Number.NaN,
-            x: 10000000,
-            y: 20000000,
-            z: 100,
-            ...fields,
-        });
-
-        it("leaves out an orbit when the vehicle's settings were not read, and does not guess its duration", () => {
-            const orbit = item({ command: MAV_CMD.NAV_LOITER_TURNS, param1: 2, param3: 2 });
-            const unknown = missionItemsToPlan([item({}), orbit], { orbitKnown: false });
-            expect(unknown.waypoints.map((w) => w.type)).toEqual(["flyover"]);
-            expect(unknown.unreadable).toEqual([
-                { item: 1, command: MAV_CMD.NAV_LOITER_TURNS, frame: 0, kind: "orbitSettings" },
-            ]);
-            expect(missionItemsToPlan([orbit], { orbit: ORBIT, orbitKnown: true }).unreadable).toEqual([]);
-        });
-
-        it("reads a waypoint at the editor's lowest altitude, which a float32 puts a little below it", () => {
-            // -1500 ft is -457.2 m, and -457.20001220703125 m on the wire.
-            const lowest = Math.fround(-457.2);
-            expect(lowest).toBeLessThan(-457.2);
-            const { waypoints, unreadable } = missionItemsToPlan([item({ z: lowest })]);
-            expect(unreadable).toEqual([]);
-            expect(waypoints[0].altitude).toBeCloseTo(-1500, 6);
-        });
-
-        it("leaves out a waypoint below the editor's lowest altitude, which could not be edited or moved", () => {
-            // -1500 ft is -457.2 m.
-            const { waypoints, unreadable } = missionItemsToPlan([item({ z: -400 }), item({ z: -500 })]);
-            expect(waypoints).toHaveLength(1);
-            expect(waypoints[0].altitude).toBeCloseTo(-400 / 0.3048, 6);
-            expect(unreadable.map((entry) => [entry.item, entry.kind])).toEqual([[1, "altitude"]]);
-        });
+    it("reads a waypoint down to the editor's lowest altitude, which a float32 puts a little below it, and none below", () => {
+        // -1500 ft is -457.2 m, and -457.20001220703125 m on the wire.
+        const lowest = Math.fround(-457.2);
+        expect(lowest).toBeLessThan(-457.2);
+        const [waypoint] = navItems([wp({})]);
+        const { waypoints, unreadable } = missionItemsToPlan([
+            { ...waypoint, z: lowest },
+            { ...waypoint, z: -400 },
+            { ...waypoint, z: -500 },
+        ]);
+        expect(waypoints).toHaveLength(2);
+        expect(waypoints[0].altitude).toBeCloseTo(-1500, 6);
+        expect(waypoints[1].altitude).toBeCloseTo(-400 / 0.3048, 6);
+        expect(unreadable.map((entry) => [entry.item, entry.kind])).toEqual([[2, "altitude"]]);
     });
 });
 
@@ -919,19 +930,7 @@ describe("MavlinkMissionClient", () => {
         const deliver = vehicle.deliver;
         const upload = client.upload(plan);
         // An "accepted" from before this upload, before any of its items went out.
-        deliver(
-            encodeFrame(
-                "MISSION_ACK",
-                {
-                    target_system: 255,
-                    target_component: 190,
-                    type: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED,
-                    mission_type: 0,
-                    opaque_id: 0,
-                },
-                { sysid: 1, compid: 1, seq: 0 },
-            ),
-        );
+        deliver(missionAck(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED));
         await vi.advanceTimersByTimeAsync(200);
         const result = await upload;
         expect(result.missionId).toBe(vehicle.missionId());
@@ -948,19 +947,7 @@ describe("MavlinkMissionClient", () => {
         const parser = new MavlinkParser();
         const refusal = (system: number) =>
             parser
-                .push(
-                    encodeFrame(
-                        "MISSION_ACK",
-                        {
-                            target_system: system,
-                            target_component: 190,
-                            type: MAV_MISSION_RESULT.MAV_MISSION_DENIED,
-                            mission_type: 0,
-                            opaque_id: 0,
-                        },
-                        { sysid: 1, compid: 1, seq: 0 },
-                    ),
-                )
+                .push(missionAck(MAV_MISSION_RESULT.MAV_MISSION_DENIED, system))
                 .forEach((frame) => ours.handleFrame(frame));
         // Nothing reaches the vehicle of this test: only the injected replies answer.
         vehicle.ignore.MISSION_CLEAR_ALL = 9;
@@ -1083,6 +1070,22 @@ describe("useMavlinkMissionStore", () => {
         wp({ type: "land", speed: 20 }),
     ];
 
+    /** The vehicle's MISSION_CURRENT, from its autopilot unless another component is given. */
+    const missionCurrent = (fields: { total: number; missionId?: number; state?: number; seq?: number }, compid = 1) =>
+        transport.receive(
+            vehicleFrame(
+                "MISSION_CURRENT",
+                {
+                    seq: fields.seq ?? 0,
+                    total: fields.total,
+                    mission_state: fields.state ?? MISSION_STATE.NOT_STARTED,
+                    mission_mode: 0,
+                    mission_id: fields.missionId ?? 0,
+                },
+                { compid },
+            ),
+        );
+
     it("uploads a plan to fixed firmware with nothing lost", async () => {
         const report = await mission.uploadPlan(plan);
         expect(report).toEqual({
@@ -1119,16 +1122,7 @@ describe("useMavlinkMissionStore", () => {
 
     it("notices the mission changed on the vehicle from MISSION_CURRENT's id", async () => {
         await mission.uploadPlan(plan);
-        const current = (missionId: number) =>
-            transport.receive(
-                vehicleFrame("MISSION_CURRENT", {
-                    seq: 1,
-                    total: 5,
-                    mission_state: 2,
-                    mission_mode: 0,
-                    mission_id: missionId,
-                }),
-            );
+        const current = (missionId: number) => missionCurrent({ seq: 1, total: 5, missionId });
         current(mission.loadedMissionId);
         expect(mission.stale).toBe(false);
         expect(mission.currentSeq).toBe(1);
@@ -1155,17 +1149,7 @@ describe("useMavlinkMissionStore", () => {
         const pending = mission.clear();
         await Promise.resolve();
         const replacement = vehicleHeartbeat({ seq: 50 }, MAV_AUTOPILOT.ARDUPILOTMEGA);
-        const ack = vehicleFrame(
-            "MISSION_ACK",
-            {
-                target_system: 255,
-                target_component: 190,
-                type: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED,
-                mission_type: 0,
-                opaque_id: 0,
-            },
-            { seq: 51 },
-        );
+        const ack = missionAck(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, 255, 51);
         // The acknowledgement settles the clear; the replacement's heartbeat then resets the mission state
         // before clear() resumes.
         const chunk = new Uint8Array(ack.length + replacement.length);
@@ -1199,8 +1183,7 @@ describe("useMavlinkMissionStore", () => {
         vehicle.missionRoundTrip = false;
         vehicle.mission = navItems(plan);
         await mission.download();
-        const current = (total: number) =>
-            transport.receive(vehicleFrame("MISSION_CURRENT", { seq: 0, total, mission_state: 0, mission_mode: 0 }));
+        const current = (total: number) => missionCurrent({ total, state: MISSION_STATE.UNKNOWN });
         current(3);
         expect(mission.stale).toBe(false);
         current(4);
@@ -1213,29 +1196,6 @@ describe("useMavlinkMissionStore", () => {
         expect(mission.items).toEqual([]);
     });
 
-    it("records when the mission was read", async () => {
-        expect(mission.readAt).toBeNull();
-        vehicle.mission = navItems(plan);
-        const before = Date.now();
-        await mission.download();
-        expect(mission.readAt).toBeGreaterThanOrEqual(before);
-    });
-
-    const missionCurrent = (fields: { total: number; missionId?: number; state?: number }, compid = 1) =>
-        transport.receive(
-            vehicleFrame(
-                "MISSION_CURRENT",
-                {
-                    seq: 0,
-                    total: fields.total,
-                    mission_state: fields.state ?? MISSION_STATE.NOT_STARTED,
-                    mission_mode: 0,
-                    mission_id: fields.missionId ?? 0,
-                },
-                { compid },
-            ),
-        );
-
     it("drops the mark when the vehicle still has no mission after a plan write elsewhere", async () => {
         // A clear over USB/MSP of a plan the flight controller never had: no id changes, and none is
         // reported, so only "no mission, as read" can say the mission listed is still right.
@@ -1245,14 +1205,6 @@ describe("useMavlinkMissionStore", () => {
         missionCurrent({ total: 0xffff, state: MISSION_STATE.NO_MISSION });
         expect(mission.stale).toBe(false);
         expect(mission.possiblyOutdated).toBe(false);
-    });
-
-    it("keeps the mark while a vehicle without mission ids reports the same count of a mission", async () => {
-        vehicle.mission = navItems(plan);
-        expect(await mission.download()).toBe(true);
-        mission.markPossiblyOutdated();
-        missionCurrent({ total: mission.items!.length });
-        expect(mission.possiblyOutdated).toBe(true);
     });
 
     it("does not call its own upload or clear a change before the vehicle's next report", async () => {
@@ -1293,6 +1245,8 @@ describe("useMavlinkMissionStore", () => {
         vehicle.flyingMission = false;
         expect(await mission.clear()).toBe(MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED);
         expect(mission.lastClear).toEqual({ result: MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED, missionId: 0 });
+        // The report of the upload is about a mission that is gone.
+        expect(mission.lastUpload).toBeNull();
         await mission.uploadPlan(plan);
         expect(mission.lastClear).toBeNull();
     });
@@ -1368,15 +1322,6 @@ describe("useMavlinkMissionStore", () => {
         expect(mission.planAsItems([orbit]).items.at(-1)?.param3).toBe(10);
     });
 
-    it("marks the mission possibly outdated after a plan write elsewhere, until it is read again", async () => {
-        await mission.uploadPlan(plan);
-        expect(mission.possiblyOutdated).toBe(false);
-        mission.markPossiblyOutdated();
-        expect(mission.possiblyOutdated).toBe(true);
-        await mission.download();
-        expect(mission.possiblyOutdated).toBe(false);
-    });
-
     it("keeps the mark for a plan written while the read was under way", async () => {
         vehicle.mission = navItems(plan);
         const read = mission.download();
@@ -1387,7 +1332,10 @@ describe("useMavlinkMissionStore", () => {
 
     it("drops the mark, the read time and a failed read with the vehicle they were about", async () => {
         vi.useFakeTimers();
+        expect(mission.readAt).toBeNull();
+        const before = Date.now();
         await mission.uploadPlan(plan);
+        expect(mission.readAt).toBeGreaterThanOrEqual(before);
         mission.markPossiblyOutdated();
         await vi.advanceTimersByTimeAsync(3000);
         transport.receive(vehicleHeartbeat({ sysid: 2 }));

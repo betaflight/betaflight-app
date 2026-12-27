@@ -1,11 +1,10 @@
 <template>
     <UiBox :title="$t('flightPlanMap')" type="neutral" collapsible class="flight-plan-map">
         <div ref="mapContainerRef" class="map-container">
-            <!-- Focusable: with the focus on it, the arrow keys move the map and + and - zoom it. -->
+            <!-- useLocatedMap makes it focusable: with the focus on it, the arrow keys move the map and + and - zoom it. -->
             <section
                 ref="mapRef"
                 class="map"
-                tabindex="0"
                 :aria-label="$t('flightPlanMap')"
                 :aria-describedby="instructionsId"
             ></section>

@@ -69,6 +69,12 @@ function statusText(text: string): Uint8Array {
     return vehicleFrame("STATUSTEXT", { severity: MAV_SEVERITY.WARNING, text });
 }
 
+/** A position reported with a 3D fix. */
+function receiveFix(transport: FakeTransport) {
+    transport.receive(gpsFixFrame(3));
+    transport.receive(positionFrame(-33.85, 151.21));
+}
+
 describe("useMavlinkTelemetryStore", () => {
     let transport: FakeTransport;
     let mavlink: ReturnType<typeof useMavlinkStore>;
@@ -93,7 +99,7 @@ describe("useMavlinkTelemetryStore", () => {
         vi.useRealTimers();
     });
 
-    it("takes the craft's position only from a report made with a GPS fix", () => {
+    it("takes the craft's position only from a report made with a GPS fix, and keeps the last one when the fix is lost", () => {
         // The firmware sends positions without a fix too: they say nothing about where the craft is.
         transport.receive(positionFrame(-33.85, 151.21));
         expect(telemetry.lastFix).toBeNull();
@@ -101,15 +107,10 @@ describe("useMavlinkTelemetryStore", () => {
         transport.receive(positionFrame(-33.85, 151.21));
         expect(telemetry.lastFix).toBeNull();
 
-        transport.receive(gpsFixFrame(3));
-        transport.receive(positionFrame(-33.85, 151.21));
+        receiveFix(transport);
         expect(telemetry.lastFix).toMatchObject({ lat: -33.85, lon: 151.21, at: Date.now() });
         expect(telemetry.fixCurrent).toBe(true);
-    });
 
-    it("keeps the last position with a fix, as no longer current, once the fix is lost", () => {
-        transport.receive(gpsFixFrame(3));
-        transport.receive(positionFrame(-33.85, 151.21));
         transport.receive(gpsFixFrame(1));
         transport.receive(positionFrame(0, 0));
         expect(telemetry.lastFix).toMatchObject({ lat: -33.85, lon: 151.21 });
@@ -117,8 +118,7 @@ describe("useMavlinkTelemetryStore", () => {
     });
 
     it("stops calling a position current when the vehicle answers but reports no more positions", async () => {
-        transport.receive(gpsFixFrame(3));
-        transport.receive(positionFrame(-33.85, 151.21));
+        receiveFix(transport);
         for (let elapsed = 0; elapsed < POSITION_TIMEOUT_MS; elapsed += 1000) {
             expect(telemetry.fixCurrent).toBe(true);
             await vi.advanceTimersByTimeAsync(1000);
@@ -130,8 +130,7 @@ describe("useMavlinkTelemetryStore", () => {
     });
 
     it("stops calling a position current when the vehicle goes silent", async () => {
-        transport.receive(gpsFixFrame(3));
-        transport.receive(positionFrame(-33.85, 151.21));
+        receiveFix(transport);
         await vi.advanceTimersByTimeAsync(3500);
         expect(telemetry.fixCurrent).toBe(false);
         expect(telemetry.lastFix).not.toBeNull();
@@ -139,8 +138,7 @@ describe("useMavlinkTelemetryStore", () => {
 
     it("reads the landed state, and forgets it and the position for another vehicle", async () => {
         expect(telemetry.landedState).toBeNull();
-        transport.receive(gpsFixFrame(3));
-        transport.receive(positionFrame(-33.85, 151.21));
+        receiveFix(transport);
         transport.receive(landedFrame(MAV_LANDED_STATE.IN_AIR));
         expect(telemetry.landedState).toBe(MAV_LANDED_STATE.IN_AIR);
 
@@ -282,8 +280,7 @@ describe("useMavlinkTelemetryStore", () => {
         await link.connect("tcp://127.0.0.1:5762");
         lateTransport.receive(vehicleHeartbeat());
         const late = useMavlinkTelemetryStore();
-        lateTransport.receive(gpsFixFrame(3));
-        lateTransport.receive(positionFrame(-33.85, 151.21));
+        receiveFix(lateTransport);
         expect(late.lastFix).not.toBeNull();
 
         await vi.advanceTimersByTimeAsync(3000);

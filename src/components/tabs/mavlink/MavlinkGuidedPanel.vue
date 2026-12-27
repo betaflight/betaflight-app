@@ -25,11 +25,10 @@ If not, see <http://www.gnu.org/licenses/>.
         </UiBox>
         <div class="grid grid-cols-[2fr_1fr] max-[1055px]:grid-cols-1 gap-4">
             <div ref="mapContainerRef" class="map-container">
-                <!-- A section with a label is a region. Focusable: the arrow keys move the map, + and - zoom it. -->
+                <!-- A section with a label is a region. useLocatedMap makes it focusable, for the keys. -->
                 <section
                     ref="mapRef"
                     class="map"
-                    tabindex="0"
                     :aria-label="$t('mavlinkGuidedMapLabel')"
                     :aria-describedby="mapKeyboardId"
                     data-testid="mavlink-guided-map"

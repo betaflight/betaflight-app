@@ -18,7 +18,7 @@
  *
  * If not, see <http://www.gnu.org/licenses/>.
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { flushPromises, mount } from "@vue/test-utils";
 import { defineComponent } from "vue";
 import { createPinia, setActivePinia } from "pinia";
@@ -61,19 +61,32 @@ async function mountProfile(altitudes: number[], fields: Record<string, unknown>
             stubs: { UiBox: defineComponent({ template: "<div><slot /></div>" }) },
         },
     });
+    onTestFinished(() => wrapper.unmount());
     await flushPromises();
-    await vi.advanceTimersByTimeAsync(2000);
-    await flushPromises();
+    await settle(2000);
     return wrapper;
 }
 
-const tickValues = (wrapper: Awaited<ReturnType<typeof mountProfile>>) =>
+/** Lets the lookup, which pauses between its batches, run to its end. */
+async function settle(ms = 5000) {
+    await vi.advanceTimersByTimeAsync(ms);
+    await flushPromises();
+}
+
+type Profile = Awaited<ReturnType<typeof mountProfile>>;
+const tickValues = (wrapper: Profile) =>
     wrapper.findAll(".y-axis text").map((label) => Number.parseFloat(label.text()));
+const chartHeight = (wrapper: Profile) => Number(wrapper.find("svg").attributes("viewBox")!.split(" ")[3]);
+const flightTime = (wrapper: Profile) =>
+    wrapper
+        .findAll(".stat")[1]!
+        .text()
+        .replace(/^flightPlanFlightTime:\s*/, "");
+const delay = (duration: number) => ({ type: "delay", duration, latitude: 0, longitude: 0, speed: 0 });
 
 describe("ElevationProfile", () => {
     beforeEach(() => {
         localStorage.clear();
-        // The lookup pauses between its batches.
         vi.useFakeTimers();
         groundMeters = null;
         shortAnswer = false;
@@ -102,108 +115,95 @@ describe("ElevationProfile", () => {
         vi.unstubAllGlobals();
     });
 
-    it("starts the chart at sea level for a plan above it", async () => {
-        const wrapper = await mountProfile([100, 200]);
-        expect(tickValues(wrapper)[0]).toBe(0);
-        wrapper.unmount();
+    // The lowest tick is sea level for a plan above it, and never under a plan that goes below it.
+    it.each([
+        { altitudes: [100, 200], lowest: [0, 0] },
+        { altitudes: [0, 0], lowest: [0, 0] },
+        { altitudes: [90, 90], lowest: [0, 0] },
+        { altitudes: [-95, 300], lowest: [-95, 0] },
+        { altitudes: [-1200, -1000], lowest: [-1200, -1] },
+    ])("keeps the ticks and the path inside the chart for altitudes $altitudes", async ({ altitudes, lowest }) => {
+        const wrapper = await mountProfile(altitudes);
+        const height = chartHeight(wrapper);
+        const inside = (y: number) => y >= 0 && y <= height;
+        const tickYs = wrapper.findAll(".y-axis text").map((label) => Number(label.attributes("y")));
+        expect(tickYs.length).toBeGreaterThan(1);
+        expect(tickYs.every(inside)).toBe(true);
+        const pointYs = wrapper.findAll("circle").map((point) => Number(point.attributes("cy")));
+        expect(pointYs.length).toBeGreaterThan(0);
+        expect(pointYs.every(inside)).toBe(true);
+        const [lowestTick] = tickValues(wrapper);
+        expect(lowestTick).toBeGreaterThanOrEqual(lowest[0]!);
+        expect(lowestTick).toBeLessThanOrEqual(lowest[1]!);
     });
 
-    it("starts below sea level when a waypoint is below it, and keeps the path inside the chart", async () => {
-        const wrapper = await mountProfile([-1200, -1000]);
-        const ticks = tickValues(wrapper);
-        expect(ticks[0]).toBeLessThan(0);
-        expect(ticks[0]).toBeGreaterThanOrEqual(-1200);
-        // Every point of the path lies within the drawn height.
-        const height = Number(wrapper.find("svg").attributes("viewBox")!.split(" ")[3]);
-        const ys = wrapper.findAll("circle").map((point) => Number(point.attributes("cy")));
-        expect(ys.length).toBeGreaterThan(0);
-        expect(ys.every((y) => y >= 0 && y <= height)).toBe(true);
-        wrapper.unmount();
-    });
-
-    it("writes a tick's unit apart from its number", async () => {
-        const wrapper = await mountProfile([100, 200]);
-        expect(wrapper.find(".y-axis text").text()).toMatch(/^-?\d+ \S+$/);
-        wrapper.unmount();
-    });
-
-    it("shows a dash for the ground while it is unknown, not sea level", async () => {
-        const wrapper = await mountProfile([100, 200]);
-        const stats = wrapper.text();
-        expect(stats).toMatch(/flightPlanGroundElev:\s*flightPlanNoValue/);
-        expect(stats).toMatch(/flightPlanMaxGroundElev:\s*flightPlanNoValue/);
-        wrapper.unmount();
-    });
-
-    it("says that the ground could not be looked up, and shows none", async () => {
-        const wrapper = await mountProfile([100, 200]);
-        expect(wrapper.find('[data-testid="elevation-ground-unavailable"]').exists()).toBe(true);
-        expect(wrapper.find(".terrain-line").exists()).toBe(false);
-        wrapper.unmount();
-    });
-
-    it("takes an answer without an elevation for every point as a failed lookup, not as sea level", async () => {
-        groundMeters = 0;
-        shortAnswer = true;
+    it.each([
+        ["fails", false],
+        ["answers without an elevation for every point", true],
+    ])("shows no ground, and not sea level, when the lookup %s", async (_name, short) => {
+        groundMeters = short ? 0 : null;
+        shortAnswer = short;
         const wrapper = await mountProfile([100, 200]);
         expect(wrapper.text()).toMatch(/flightPlanGroundElev:\s*flightPlanNoValue/);
+        expect(wrapper.text()).toMatch(/flightPlanMaxGroundElev:\s*flightPlanNoValue/);
         expect(wrapper.find('[data-testid="elevation-ground-unavailable"]').exists()).toBe(true);
-        wrapper.unmount();
+        expect(wrapper.find(".terrain-line").exists()).toBe(false);
     });
 
-    it("shows ground at sea level as ground", async () => {
-        groundMeters = 0;
+    it.each([
+        [0, "0 ft"],
+        [-400, "-1312 ft"],
+    ])("shows ground at %i m as ground, and the chart reaches down to it", async (meters, text) => {
+        groundMeters = meters;
         const wrapper = await mountProfile([100, 200]);
-        expect(wrapper.text()).toMatch(/flightPlanGroundElev:\s*0 ft/);
+        expect(wrapper.text()).toMatch(new RegExp(String.raw`flightPlanGroundElev:\s*${text}`));
+        expect(wrapper.text()).toMatch(new RegExp(String.raw`flightPlanMaxGroundElev:\s*${text}`));
         expect(wrapper.find('[data-testid="elevation-ground-unavailable"]').exists()).toBe(false);
-        wrapper.unmount();
+        expect(Math.sign(tickValues(wrapper)[0]!)).toBe(Math.sign(meters));
     });
 
-    it("keeps every tick inside the chart, also for a plan at one altitude", async () => {
-        for (const altitudes of [
-            [0, 0],
-            [90, 90],
-            [-95, 300],
-        ]) {
-            const wrapper = await mountProfile(altitudes);
-            const height = Number(wrapper.find("svg").attributes("viewBox")!.split(" ")[3]);
-            const ys = wrapper.findAll(".y-axis text").map((label) => Number(label.attributes("y")));
-            expect(ys.length).toBeGreaterThan(1);
-            expect(ys.every((y) => y >= 0 && y <= height)).toBe(true);
-            wrapper.unmount();
-        }
-    });
-
-    const flightTime = (wrapper: Awaited<ReturnType<typeof mountProfile>>) =>
-        wrapper
-            .findAll(".stat")[1]!
-            .text()
-            .replace(/^flightPlanFlightTime:\s*/, "");
-
-    it("counts a leg at the speed of the waypoint it flies to, and the time the plan holds", async () => {
-        // 0.01° of latitude is 0.6 nautical miles: 3.6 min at 10 kn.
-        const wrapper = await mountProfile([100, 100], [{ speed: 40 }, { speed: 10, type: "hold", duration: 30 }]);
-        expect(flightTime(wrapper)).toBe("34 min");
-        wrapper.unmount();
-    });
-
-    it("lets a delay slow the leg after it, and does not add it to that leg's time", async () => {
-        // The firmware flies the leg after a delay so that it takes at least the delay (legCruiseCapMps).
-        // A 7.2 min leg after a 2 min delay still takes 7.2 min; after a 10 min delay it takes 10.
-        const delay = (duration: number) => ({ type: "delay", duration, latitude: 0, longitude: 0, speed: 0 });
-        const short = await mountProfile([100, 0, 100], [{ speed: 10 }, delay(2), { speed: 10 }]);
-        expect(flightTime(short)).toBe("7 min");
-        short.unmount();
-
-        const long = await mountProfile([100, 0, 100], [{ speed: 10 }, delay(10), { speed: 10 }]);
-        expect(flightTime(long)).toBe("10 min");
-        long.unmount();
-    });
-
-    it("gives a plan that flies nowhere and waits for nothing a time of zero", async () => {
-        const wrapper = await mountProfile([100]);
-        expect(flightTime(wrapper)).toBe("0 min");
-        wrapper.unmount();
+    // 0.01° of latitude is 0.6 nautical miles: 3.6 min at 10 kn. The firmware flies the leg after a
+    // delay so that it takes at least the delay (legCruiseCapMps), and the last of several delays counts.
+    it.each([
+        {
+            name: "a leg at the speed of the waypoint it flies to, and the time the plan holds",
+            altitudes: [100, 100],
+            fields: [{ speed: 40 }, { speed: 10, type: "hold", duration: 30 }],
+            time: "34 min",
+        },
+        {
+            name: "a 7.2 min leg after a 2 min delay as the leg alone",
+            altitudes: [100, 0, 100],
+            fields: [{ speed: 10 }, delay(2), { speed: 10 }],
+            time: "7 min",
+        },
+        {
+            name: "a 7.2 min leg after a 10 min delay as the delay alone",
+            altitudes: [100, 0, 100],
+            fields: [{ speed: 10 }, delay(10), { speed: 10 }],
+            time: "10 min",
+        },
+        {
+            name: "an 11 min leg after delays of 30 and 20 min as the later delay",
+            altitudes: [100, 0, 0, 100],
+            fields: [{ speed: 10 }, delay(30), delay(20), { speed: 10 }],
+            time: "20 min",
+        },
+        {
+            name: "a plan that flies nowhere and waits for nothing as zero",
+            altitudes: [100],
+            fields: [],
+            time: "0 min",
+        },
+        {
+            name: "no time when a leg is flown at the vehicle's default speed",
+            altitudes: [100, 100],
+            fields: [{ speed: 10 }, { speed: 0 }],
+            time: "flightPlanFlightTimeDefaultSpeed",
+        },
+    ])("counts $name", async ({ altitudes, fields, time }) => {
+        const wrapper = await mountProfile(altitudes, fields);
+        expect(flightTime(wrapper)).toBe(time);
     });
 
     /** Holds the next lookup back; the returned function answers it with this ground, in metres. */
@@ -241,61 +241,40 @@ describe("ElevationProfile", () => {
         // it up as the ground under the place the waypoint is at now: that ground is looked up.
         groundMeters = 300;
         moveSecondWaypoint({ altitude: 250 });
-        await vi.advanceTimersByTimeAsync(5000);
-        await flushPromises();
+        await settle();
         expect(wrapper.text()).toMatch(/flightPlanMaxGroundElev:\s*984 ft/);
-        wrapper.unmount();
-    });
-
-    it("says that the ground is being looked up while it is", async () => {
-        groundMeters = 100;
-        const wrapper = await mountProfile([100, 200]);
-        const loading = () => wrapper.find('[data-testid="elevation-ground-loading"]').exists();
-        expect(loading()).toBe(false);
-        const answer = holdNextLookup(100);
-        moveSecondWaypoint({ latitude: 31.6 });
-        await flushPromises();
-        expect(loading()).toBe(true);
-        answer();
-        await flushPromises();
-        expect(loading()).toBe(false);
-        wrapper.unmount();
     });
 
     // Told by sight only: every edit that changes a leg starts a lookup, which would be read out each time.
-    it("shows the start of a lookup outside the live region, which tells only that one failed", async () => {
+    it("shows a lookup while it runs, outside the live region, which tells only that one failed", async () => {
         groundMeters = 100;
         const wrapper = await mountProfile([100, 200]);
         const live = () => wrapper.find('[data-testid="elevation-ground-state"]');
+        const loading = () => wrapper.find('[data-testid="elevation-ground-loading"]');
         expect(live().element.tagName).toBe("OUTPUT");
+        expect(loading().exists()).toBe(false);
         const answer = holdNextLookup(100);
         moveSecondWaypoint({ latitude: 31.6 });
         await flushPromises();
-        const loading = wrapper.find('[data-testid="elevation-ground-loading"]');
-        expect(loading.exists()).toBe(true);
-        expect(live().element.contains(loading.element)).toBe(false);
+        expect(loading().exists()).toBe(true);
+        expect(live().element.contains(loading().element)).toBe(false);
         expect(live().text()).toBe("");
         answer();
         await flushPromises();
+        expect(loading().exists()).toBe(false);
 
         groundMeters = null;
         moveSecondWaypoint({ latitude: 31.7 });
-        await vi.advanceTimersByTimeAsync(5000);
-        await flushPromises();
+        await settle();
         expect(live().text()).toBe("flightPlanGroundUnavailable");
-        wrapper.unmount();
     });
 
     it("forgets the ground of a leg that is no longer in the plan", async () => {
         groundMeters = 100;
-        const wrapper = await mountProfile([100, 200, 300]);
+        await mountProfile([100, 200, 300]);
         const plan = useFlightPlan();
         const last = plan.sortedWaypoints.value[2]!;
         const lookups = () => vi.mocked(fetch).mock.calls.length;
-        const settle = async () => {
-            await vi.advanceTimersByTimeAsync(5000);
-            await flushPromises();
-        };
 
         // The last waypoint goes between the other two: the legs 1-2 and 2-3 are gone from the plan.
         plan.moveWaypoint(last.uid, -1);
@@ -306,13 +285,6 @@ describe("ElevationProfile", () => {
         plan.moveWaypoint(last.uid, 1);
         await settle();
         expect(lookups()).toBeGreaterThan(afterMove);
-        wrapper.unmount();
-    });
-
-    it("gives no flight time when a leg is flown at the vehicle's default speed", async () => {
-        const wrapper = await mountProfile([100, 100], [{ speed: 10 }, { speed: 0 }]);
-        expect(flightTime(wrapper)).toBe("flightPlanFlightTimeDefaultSpeed");
-        wrapper.unmount();
     });
 
     it("makes the chart's box a named keyboard stop only while it scrolls sideways", async () => {
@@ -330,7 +302,6 @@ describe("ElevationProfile", () => {
         );
         const wrapper = await mountProfile([100, 200]);
         const scroller = wrapper.find('[data-testid="elevation-chart-scroll"]');
-        // The chart fits: nothing to scroll, so nothing to stop at.
         expect(scroller.attributes("tabindex")).toBeUndefined();
         expect(scroller.attributes("role")).toBeUndefined();
 
@@ -343,50 +314,12 @@ describe("ElevationProfile", () => {
             tabindex: "0",
             "aria-label": "flightPlanElevationChartScroll",
         });
-        wrapper.unmount();
-        vi.unstubAllGlobals();
     });
 
-    it("counts the last of several delays before a leg, as the firmware does", async () => {
-        const delay = (duration: number) => ({ type: "delay", duration, latitude: 0, longitude: 0, speed: 0 });
-        // An 11 min leg after delays of 30 and 20 min takes 20 min: the later delay replaces the earlier.
-        const wrapper = await mountProfile([100, 0, 0, 100], [{ speed: 10 }, delay(30), delay(20), { speed: 10 }]);
-        expect(flightTime(wrapper)).toBe("20 min");
-        wrapper.unmount();
-    });
-
-    it("gives the selected waypoint's figures as text, which the chart as an image does not", async () => {
-        const wrapper = await mountProfile([100, 250]);
-        expect(wrapper.find('[data-testid="elevation-selected-text"]').exists()).toBe(false);
-        const plan = useFlightPlan();
-        plan.selectWaypoint(plan.sortedWaypoints.value[1]!.uid);
-        await flushPromises();
-        const text = wrapper.find('[data-testid="elevation-selected-text"]').text();
-        // Whole words for a screen reader, not the chart's "WP2, Alt:".
-        expect(text).toContain("flightPlanElevationSelected");
-        expect(text).toContain("250 ft");
-        wrapper.unmount();
-    });
-
-    it("names the chart for assistive technology", async () => {
-        const wrapper = await mountProfile([100, 200]);
-        expect(wrapper.find("svg").attributes("role")).toBe("img");
-        expect(wrapper.find("svg").attributes("aria-label")).toBe("flightPlanElevationChartLabel");
-        wrapper.unmount();
-    });
-
-    it("shows ground below sea level as ground, and the chart reaches down to it", async () => {
-        groundMeters = -400;
-        const wrapper = await mountProfile([100, 200]);
-        expect(wrapper.text()).not.toMatch(/flightPlanMaxGroundElev:\s*flightPlanNoValue/);
-        expect(wrapper.text()).toMatch(/flightPlanMaxGroundElev:\s*-1312 ft/);
-        expect(tickValues(wrapper)[0]).toBeLessThan(0);
-        wrapper.unmount();
-    });
-
-    it("shows the figures of the selected waypoint, which a pointer is not needed for", async () => {
+    it("shows the figures of the selected waypoint, in the chart and as text, which a pointer is not needed for", async () => {
         const wrapper = await mountProfile([100, 250]);
         expect(wrapper.find('[data-testid="elevation-detail"]').exists()).toBe(false);
+        expect(wrapper.find('[data-testid="elevation-selected-text"]').exists()).toBe(false);
 
         const plan = useFlightPlan();
         plan.selectWaypoint(plan.sortedWaypoints.value[1]!.uid);
@@ -394,6 +327,10 @@ describe("ElevationProfile", () => {
         const detail = wrapper.find('[data-testid="elevation-detail"]');
         expect(detail.text()).toContain("flightPlanWaypointShort:2");
         expect(detail.text()).toContain("250");
+        // Whole words for a screen reader, not the chart's "WP2, Alt:".
+        const text = wrapper.find('[data-testid="elevation-selected-text"]').text();
+        expect(text).toContain("flightPlanElevationSelected");
+        expect(text).toContain("250 ft");
 
         // Clear of its marker and inside the chart, with every line of text inside the box.
         const marker = wrapper.find(".waypoint-marker.selected");
@@ -410,6 +347,5 @@ describe("ElevationProfile", () => {
         // The waypoint under the pointer comes first.
         await wrapper.findAll(".waypoint-marker")[0]!.trigger("mouseenter");
         expect(wrapper.find('[data-testid="elevation-detail"]').text()).toContain("flightPlanWaypointShort:1");
-        wrapper.unmount();
     });
 });

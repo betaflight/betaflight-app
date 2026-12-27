@@ -277,7 +277,6 @@ const showLoadPromptDialog = computed({
 const isConnected = computed(() => connectionStore.connectionValid);
 const fcHasFlightPlan = computed(() => hasBuildOption("USE_FLIGHT_PLAN"));
 const canUseFC = computed(() => isConnected.value && fcHasFlightPlan.value);
-/** The toolbar shows a line of text above its buttons. */
 /** MAVLink writes the plan, which holds the three buttons back; without USB/MSP they are off anyway. */
 const mavlinkHoldsFC = computed(() => canUseFC.value && mavlinkWriting.value);
 /** The toolbar shows its line of text above the buttons. */
