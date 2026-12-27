@@ -73,7 +73,7 @@ const MINUTES_TO_DECISECONDS = 600;
 const FP_MIN_CRUISE_MPS = 1;
 const FP_PATTERN_MAX_RATE_RADS = 0.25;
 
-const MODIFIERS = new Set(["alt_change", "delay"]);
+const WITHOUT_SPEED = new Set(["alt_change", "delay", "rtl"]);
 
 /** The firmware's orbit period in deciseconds, which converts a hold's duration to turns and back. */
 export function orbitPeriodDs(speedCmS: number, settings: OrbitSettings): number {
@@ -130,7 +130,7 @@ export function planToMissionItems(
             z: Math.round(wp.altitude * FEET_TO_CM) / 100,
         };
 
-        if (!MODIFIERS.has(wp.type) && options.speedItems && speedCmS !== speedInEffect) {
+        if (!WITHOUT_SPEED.has(wp.type) && options.speedItems && speedCmS !== speedInEffect) {
             items.push(
                 // -2 returns to the default speed; Betaflight refuses a speed of 0.
                 item(MAV_CMD.DO_CHANGE_SPEED, {
@@ -147,6 +147,9 @@ export function planToMissionItems(
                 if (wp.pattern === "figure8") {
                     // No MAVLink command flies a figure 8; it becomes a timed hold.
                     losses.push({ waypoint: index, kind: "figure8" });
+                }
+                if (wp.pattern === "none" || wp.pattern === "figure8") {
+                    // The firmware reads LOITER_TIME as a hold with no pattern, LOITER_TURNS as an orbit.
                     items.push(item(MAV_CMD.NAV_LOITER_TIME, { ...position, param1: durationDs / 10 }));
                 } else {
                     items.push(
@@ -168,6 +171,9 @@ export function planToMissionItems(
                 break;
             case "alt_change":
                 items.push(item(MAV_CMD.NAV_CONTINUE_AND_CHANGE_ALT, { z: position.z }));
+                break;
+            case "rtl":
+                items.push(item(MAV_CMD.NAV_RETURN_TO_LAUNCH));
                 break;
             case "delay":
                 // Hour, minute and second at -1: a delay in seconds, not a time of day.

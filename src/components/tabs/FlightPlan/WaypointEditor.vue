@@ -130,7 +130,8 @@ const {
     addWaypoint,
     updateWaypoint,
     cancelEdit,
-    isModifierWaypointType,
+    defaultPatternFor,
+    hasWaypointPosition,
 } = useFlightPlan();
 const {
     unitSystem,
@@ -166,7 +167,7 @@ const form = reactive({
     speed: roundSpeed(DEFAULT_SPEED_KTS),
     type: "flyover",
     duration: 1,
-    pattern: "circle",
+    pattern: defaultPatternFor("hold"),
 });
 
 // The waypoint being edited, as loaded. If the user leaves altitude/speed untouched we save the
@@ -217,20 +218,21 @@ const typeItems = computed(() => [
     { label: t("flightPlanTypeAltChange"), value: "alt_change" },
     { label: t("flightPlanTypeDelay"), value: "delay" },
     { label: t("flightPlanTypeYawRate"), value: "yaw_rate" },
+    { label: t("flightPlanTypeRtl"), value: "rtl" },
 ]);
 
 const patternItems = computed(() => [
+    { label: t("flightPlanPatternNone"), value: "none" },
     { label: t("flightPlanPatternCircle"), value: "circle" },
     { label: t("flightPlanPatternFigure8"), value: "figure8" },
     { label: t("flightPlanPatternOrbit"), value: "orbit" },
 ]);
 
-// Field visibility per waypoint type. Modifier types ignore lat/lon, and each
+// Field visibility per waypoint type. Modifier types and RTL ignore lat/lon, and each
 // modifier uses just one storage slot (alt, duration or speed-as-deg/s).
-const isModifier = computed(() => isModifierWaypointType(form.type));
-const showPosition = computed(() => !isModifier.value);
-const showAltitude = computed(() => !isModifier.value || form.type === "alt_change");
-const showSpeed = computed(() => !isModifier.value);
+const showPosition = computed(() => hasWaypointPosition(form.type));
+const showAltitude = computed(() => showPosition.value || form.type === "alt_change");
+const showSpeed = computed(() => showPosition.value);
 const showYawRate = computed(() => form.type === "yaw_rate");
 const showDuration = computed(() => form.type === "hold" || form.type === "delay");
 const durationLabel = computed(() => (form.type === "delay" ? t("flightPlanDelayDuration") : t("flightPlanDuration")));
@@ -339,7 +341,15 @@ const speedForSave = () => {
 // Build a save payload, zeroing slots that aren't meaningful for the type so
 // modifier waypoints don't leak stale form values into CLI/FC round-trips.
 const buildPayload = () => {
-    const base = { type: form.type, latitude: 0, longitude: 0, altitude: 0, speed: 0, duration: 0, pattern: "circle" };
+    const base = {
+        type: form.type,
+        latitude: 0,
+        longitude: 0,
+        altitude: 0,
+        speed: 0,
+        duration: 0,
+        pattern: defaultPatternFor(form.type),
+    };
     switch (form.type) {
         case "alt_change":
             return { ...base, altitude: altitudeForSave() };
@@ -347,6 +357,8 @@ const buildPayload = () => {
             return { ...base, duration: form.duration };
         case "yaw_rate":
             return { ...base, speed: form.speed };
+        case "rtl":
+            return base;
         case "hold":
             return {
                 ...base,
@@ -379,7 +391,7 @@ const resetForm = () => {
     form.speed = roundSpeed(DEFAULT_SPEED_KTS);
     form.type = "flyover";
     form.duration = 1;
-    form.pattern = "circle";
+    form.pattern = defaultPatternFor("hold");
 };
 
 // Handle save

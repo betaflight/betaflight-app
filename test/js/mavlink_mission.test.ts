@@ -141,6 +141,25 @@ describe("planToMissionItems", () => {
         expect(without.param1).not.toBeCloseTo(withSpeed.param1, 3);
     });
 
+    it("sends a hold with no pattern as a timed hold, with no loss", () => {
+        const { items, losses } = planToMissionItems([wp({ type: "hold", pattern: "none", duration: 2 })], {
+            speedItems: false,
+        });
+
+        expect(items).toHaveLength(1);
+        expect(items[0]).toMatchObject({ command: MAV_CMD.NAV_LOITER_TIME, param1: 120 });
+        expect(losses).toEqual([]);
+    });
+
+    // Plans saved by older app versions use "circle" for an orbit.
+    it("sends a circle hold as an orbit", () => {
+        const { items } = planToMissionItems([wp({ type: "hold", pattern: "circle", duration: 1 })], {
+            speedItems: false,
+        });
+
+        expect(items[0].command).toBe(MAV_CMD.NAV_LOITER_TURNS);
+    });
+
     it("reports a figure 8, which MAVLink can't carry, and sends a timed hold", () => {
         const result = planToMissionItems([wp({}), wp({ type: "hold", pattern: "figure8", duration: 2 })], {
             speedItems: false,
@@ -188,6 +207,16 @@ describe("planToMissionItems", () => {
         expect(positional).toHaveLength(5);
         expect(positional.every((it) => Number.isNaN(it.param4))).toBe(true);
         expect(items.find((it) => it.command === MAV_CMD.DO_CHANGE_SPEED)?.param4).toBe(0);
+    });
+
+    it("converts a return to launch, which has no position or speed", () => {
+        const { items } = planToMissionItems([wp({ speed: 10 }), wp({ type: "rtl", speed: 20 })], { speedItems: true });
+        expect(items.map((it) => it.command)).toEqual([
+            MAV_CMD.DO_CHANGE_SPEED,
+            MAV_CMD.NAV_WAYPOINT,
+            MAV_CMD.NAV_RETURN_TO_LAUNCH,
+        ]);
+        expect(items[2]).toEqual(expect.objectContaining({ x: 0, y: 0, z: 0, param4: 0 }));
     });
 
     it("converts land and takeoff with their position", () => {
