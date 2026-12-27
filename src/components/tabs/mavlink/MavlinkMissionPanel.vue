@@ -218,35 +218,24 @@ const confirmLabel = computed(() =>
     shown.value === "upload" ? t("mavlinkMissionUpload", { count: plan.value.length }) : t("mavlinkMissionClear"),
 );
 
-function clearText(result: number | null): string {
+function answerText(result: number | null, accepted: string, refused: string): string {
     switch (result) {
         case MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED:
-            return t("mavlinkMissionCleared");
+            return t(accepted);
         case MAV_MISSION_RESULT.MAV_MISSION_DENIED:
             return t("mavlinkMissionDenied");
         case null:
             return t("mavlinkResultNoAnswer");
         default:
-            return t("mavlinkMissionClearRefused", {
-                reason: mavlinkEnumName(MAV_MISSION_RESULT, result, "MAV_MISSION_"),
-            });
+            return t(refused, { reason: mavlinkEnumName(MAV_MISSION_RESULT, result, "MAV_MISSION_") });
     }
 }
-
-function resultText(result: number | null): string {
-    switch (result) {
-        case MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED:
-            return t("mavlinkMissionUploaded");
-        case MAV_MISSION_RESULT.MAV_MISSION_DENIED:
-            return t("mavlinkMissionDenied");
-        case MAV_MISSION_RESULT.MAV_MISSION_NO_SPACE:
-            return t("mavlinkMissionNoSpace");
-        case null:
-            return t("mavlinkResultNoAnswer");
-        default:
-            return t("mavlinkMissionRefused", { reason: mavlinkEnumName(MAV_MISSION_RESULT, result, "MAV_MISSION_") });
-    }
-}
+const clearText = (result: number | null) => answerText(result, "mavlinkMissionCleared", "mavlinkMissionClearRefused");
+// Only an upload can find the vehicle's mission store full.
+const resultText = (result: number | null) =>
+    result === MAV_MISSION_RESULT.MAV_MISSION_NO_SPACE
+        ? t("mavlinkMissionNoSpace")
+        : answerText(result, "mavlinkMissionUploaded", "mavlinkMissionRefused");
 
 const NOTE_KEYS: Record<string, string> = {
     figure8: "mavlinkMissionLossFigure8",

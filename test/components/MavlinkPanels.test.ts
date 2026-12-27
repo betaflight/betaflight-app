@@ -1786,11 +1786,15 @@ describe("MavlinkMissionPanel", () => {
         const loading = (action: string) =>
             wrapper.find(`[data-testid="mavlink-mission-${action}"]`).attributes("loading");
         expect([loading("read"), loading("upload"), loading("clear")]).toEqual(["false", "false", "false"]);
+        // Both at once: each button shows its own transfer, not that any transfer runs.
+        const read = mission.download();
+        await flushPromises();
+        expect([loading("read"), loading("upload"), loading("clear")]).toEqual(["true", "false", "false"]);
         const upload = mission.uploadPlan([planWaypoint]);
         await flushPromises();
-        expect([loading("read"), loading("upload"), loading("clear")]).toEqual(["false", "true", "false"]);
+        expect([loading("read"), loading("upload"), loading("clear")]).toEqual(["true", "true", "false"]);
         await mavlink.disconnect();
-        await upload;
+        await Promise.all([read, upload]);
     });
 });
 

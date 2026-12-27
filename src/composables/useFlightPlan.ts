@@ -136,23 +136,16 @@ const state = reactive({
     /** Why the last waypoint handed to addWaypoint or updateWaypoint was refused; null when it was not. */
     validationError: null as string | null,
     /**
-     * How the last load, save or clear on the flight controller ended, in the words that went to the
-     * log; null before one and while one runs. The tab shows it: the log is not always on screen. It
-     * stays until the next exchange starts or the tab is opened again, also over an edit of the plan:
-     * it says what the flight controller did, and "saved" is still true of what it stores.
+     * How the last load, save or clear on the flight controller ended, as logged; null before one and
+     * while one runs. It stays over an edit of the plan: it says what the flight controller stores.
      */
     fcOutcome: null as { ok: boolean; text: string } | null,
     /**
-     * The exchange with the flight controller over USB/MSP that runs now. It is kept here and not in
-     * the tab, because an exchange goes on when the tab is left: its CLI commands stay queued. The tab
-     * that is opened again must find it, or a second exchange would be sent in between the first.
+     * The exchange over USB/MSP that runs now. Kept here and not in the tab: its CLI commands stay queued
+     * when the tab is left, and the tab opened again must not send a second exchange in between.
      */
     fcExchange: null as FcExchange | null,
-    /**
-     * Why the plan in the editor is not the one in the app's own storage: reading or storing it there
-     * failed. Null when the last of either worked. The tab shows it: what is not stored is lost when
-     * the app closes.
-     */
+    /** Why the plan in the editor is not in the app's own storage (a read or write there failed), or null. */
     storageError: null as string | null,
 });
 

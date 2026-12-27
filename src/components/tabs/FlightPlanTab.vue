@@ -161,7 +161,7 @@
                         variant="soft"
                         color="neutral"
                         data-testid="flight-plan-load-keep"
-                        @click="declineLoadFromFC"
+                        @click="showLoadPromptDialog = false"
                     >
                         {{ $t(loadAsked ? "mavlinkPlanKeep" : "flightPlanKeepLocal") }}
                     </UButton>
@@ -362,10 +362,6 @@ const confirmLoadFromFC = async () => {
     }
     showLoadPromptDialog.value = false;
     await loadFromFC();
-};
-
-const declineLoadFromFC = () => {
-    showLoadPromptDialog.value = false;
 };
 </script>
 

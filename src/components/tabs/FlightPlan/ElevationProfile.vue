@@ -18,19 +18,11 @@
                 </span>
                 <span class="stat">
                     <strong>{{ $t("flightPlanGroundElev") }}:</strong>
-                    {{
-                        groundKnown
-                            ? `${formatAltitude(groundElevation)} ${$t("flightPlanAmsl")}`
-                            : $t("flightPlanNoValue")
-                    }}
+                    {{ groundText(groundElevation) }}
                 </span>
                 <span class="stat">
                     <strong>{{ $t("flightPlanMaxGroundElev") }}:</strong>
-                    {{
-                        groundKnown
-                            ? `${formatAltitude(maxGroundElevation)} ${$t("flightPlanAmsl")}`
-                            : $t("flightPlanNoValue")
-                    }}
+                    {{ groundText(maxGroundElevation) }}
                 </span>
             </div>
             <!-- A lookup starts with every edit that changes a leg, so its start is shown and not told. -->
@@ -418,6 +410,8 @@ const maxAltitude = computed(() => {
 
 // Ground at or below sea level is ground too: whether it is known is not read from its value.
 const groundKnown = computed(() => terrainSamples.value.length > 0);
+const groundText = (elevation: number) =>
+    groundKnown.value ? `${formatAltitude(elevation)} ${t("flightPlanAmsl")}` : t("flightPlanNoValue");
 
 // Max ground elevation from terrain samples
 const maxGroundElevation = computed(() => {

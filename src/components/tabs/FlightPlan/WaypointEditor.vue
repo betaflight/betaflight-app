@@ -136,7 +136,7 @@
 
         <template #footer>
             <div class="flex flex-wrap gap-2 justify-end">
-                <UButton variant="soft" color="neutral" @click="handleCancel">
+                <UButton variant="soft" color="neutral" @click="showEditorDialog = false">
                     {{ $t("cancel") }}
                 </UButton>
                 <!-- A submit button of the form above, so Enter in a field saves as a click here does. -->
@@ -565,12 +565,6 @@ const handleSave = () => {
     if (success) {
         showEditorDialog.value = false;
     }
-};
-
-// Handle cancel
-const handleCancel = () => {
-    // Just close the dialog - the watch will handle cleanup
-    showEditorDialog.value = false;
 };
 </script>
 

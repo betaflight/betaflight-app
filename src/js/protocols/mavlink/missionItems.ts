@@ -412,15 +412,13 @@ function itemToWaypoint(
 }
 
 /**
- * Converts mission items read from a vehicle to Flight Plan tab waypoints: the inverse of planToMissionItems,
- * for the commands that function sends. A speed item sets the speed of the waypoints after it. Values keep
- * the firmware's resolution (cm, cm/s, deciseconds) and are not rounded to the editor's display steps, so
- * that a plan read and sent back is the same mission. An orbit's turns convert at the radius the item gives.
+ * Converts mission items read from a vehicle to Flight Plan tab waypoints: the inverse of planToMissionItems.
+ * A speed item sets the speed of the waypoints after it. Values keep the firmware's resolution (cm, cm/s,
+ * deciseconds), so that a plan read and sent back is the same mission.
  *
  * Nothing is guessed: an item with another command, an altitude that is not AMSL, or a value out of range is
- * listed in `unreadable` and left out. The mission protocol does not report a waypoint's climb rate or yaw
- * behaviour, or how long a land or takeoff waypoint stays, reads a figure 8 as a plain hold, and leaves yaw
- * rate waypoints out; none of that can be known from the items.
+ * listed in `unreadable` and left out. The protocol does not carry climb rate, yaw behaviour, the stay at a
+ * land or takeoff, a figure 8 (read as a plain hold) or yaw rate waypoints.
  */
 export function missionItemsToPlan(
     items: readonly MissionItem[],

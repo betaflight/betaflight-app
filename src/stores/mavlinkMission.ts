@@ -107,11 +107,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     const vehicleTotal = ref<number | null>(null);
     const vehicleMissionId = ref(0);
     /**
-     * The mission id that what is known here answers for: the id the vehicle reported when the last read
-     * of any kind started, and since then each id reported while the mission read is the vehicle's. Null
-     * before a read. An automatic read is for another id than this one, so that a read that failed, or
-     * that did not end the difference, is not repeated for the same id, and a mission that changed while
-     * it was read is read again.
+     * The mission id the vehicle reported when the last read started; null before a read. An automatic
+     * read is only for another id, so that a failed read is not repeated and a mission that changed
+     * while it was read is read again.
      */
     const readForMissionId = ref<number | null>(null);
 
@@ -196,10 +194,9 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
 
     /** The firmware's orbit timing, from the vehicle's settings when they have been read. */
     function orbitSettings(): OrbitSettings {
-        const value = vehicleSetting;
         return {
-            holdRadiusCm: value("WP_HOLD_RADIUS") ?? DEFAULT_ORBIT_SETTINGS.holdRadiusCm,
-            maxVelocityCmS: value("AP_MAX_VEL") ?? DEFAULT_ORBIT_SETTINGS.maxVelocityCmS,
+            holdRadiusCm: vehicleSetting("WP_HOLD_RADIUS") ?? DEFAULT_ORBIT_SETTINGS.holdRadiusCm,
+            maxVelocityCmS: vehicleSetting("AP_MAX_VEL") ?? DEFAULT_ORBIT_SETTINGS.maxVelocityCmS,
         };
     }
 
@@ -256,9 +253,8 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
     function publish(read: MissionItem[], missionId: number, { marks, missionId: readFor }: ReadStart): void {
         items.value = read;
         loadedMissionId.value = missionId;
-        // What the transfer reported is the vehicle's mission now; its next MISSION_CURRENT can be a
-        // second away, and until then the mission just read would count as changed. Not when the vehicle
-        // reported another mission while the read ran: that report is newer than what was read.
+        // The next MISSION_CURRENT can be a second away; until then the mission just read would count as
+        // changed. Not when the vehicle reported another mission while the read ran: that report is newer.
         if (vehicleMissionId.value === readFor) {
             vehicleMissionId.value = missionId;
             vehicleTotal.value = read.length;
@@ -328,28 +324,23 @@ export const useMavlinkMissionStore = defineStore("mavlinkMission", () => {
         // The report of the upload before this one goes while this one runs.
         lastUpload.value = null;
         // A count of 0 clears the vehicle's mission: a plan MAVLink can carry none of is not sent.
+        // The id is read when the report is made: it can change while the upload runs.
+        const unverified = (result: number | null) => ({
+            result,
+            losses: intended.losses,
+            differences: [],
+            verified: false,
+            missionId: vehicleMissionId.value,
+        });
         if (client && intended.items.length === 0) {
-            lastUpload.value = {
-                result: null,
-                empty: true,
-                losses: intended.losses,
-                differences: [],
-                verified: false,
-                missionId: vehicleMissionId.value,
-            };
+            lastUpload.value = { ...unverified(null), empty: true };
             return lastUpload.value;
         }
         uploads.value++;
         const report = await run(async (c) => {
             const upload = await c.upload(intended.items);
             if (upload.result !== MAV_MISSION_RESULT.MAV_MISSION_ACCEPTED) {
-                return {
-                    result: upload.result,
-                    losses: intended.losses,
-                    differences: [],
-                    verified: false,
-                    missionId: vehicleMissionId.value,
-                };
+                return unverified(upload.result);
             }
 
             const start = readStart();
