@@ -139,16 +139,16 @@ async function hasSetting(name: string): Promise<boolean | null> {
     }
 }
 
-function createMissingSettingCheck(): (setCommand: string) => Promise<boolean> {
-    let canProbe: boolean | undefined;
+function createMissingSettingCheck(isCancelled: () => boolean): (setCommand: string) => Promise<boolean> {
+    let canProbe: boolean | null = null;
 
     return async (setCommand) => {
         const name = settingName(setCommand);
         if (!name) {
             return false;
         }
-        canProbe ??= (await hasSetting(PROBE_REFERENCE_SETTING)) === true;
-        return canProbe && (await hasSetting(name)) === false;
+        canProbe ??= await hasSetting(PROBE_REFERENCE_SETTING);
+        return canProbe === true && !isCancelled() && (await hasSetting(name)) === false;
     };
 }
 
@@ -337,7 +337,7 @@ export function useMspCliSession(): MspCliSession {
         isBatchRunning.value = true;
 
         const errors: BatchFailure[] = [];
-        const isMissingSetting = createMissingSettingCheck();
+        const isMissingSetting = createMissingSettingCheck(() => cancelRequested);
         const total = commands.length;
         let index = 0;
         let sent = 0;

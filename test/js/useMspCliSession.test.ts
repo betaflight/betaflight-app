@@ -353,6 +353,36 @@ describe("useMspCliSession", () => {
                 expect(result.errors).toHaveLength(1);
             });
 
+            it("checks the reference again on the next flagged line after a probe error", async () => {
+                vi.spyOn(console, "warn").mockImplementation(() => {});
+                getSetting.mockRejectedValueOnce(new Error("timeout"));
+                const promise = useMspCliSession().runBatch([
+                    { command: "set osd_rssi_alarm = 30", skipIfMissing: true },
+                    { command: "set osd_use_quick_menu = ON", skipIfMissing: true },
+                ]);
+
+                await respondTo("set osd_rssi_alarm = 30", []);
+                await vi.advanceTimersByTimeAsync(20);
+
+                expect(getSetting.mock.calls.map(([setting]) => setting)).toEqual([
+                    "gyro_hardware_lpf",
+                    "gyro_hardware_lpf",
+                    "osd_use_quick_menu",
+                ]);
+                await expect(promise).resolves.toMatchObject({ sent: 1, errors: [] });
+            });
+
+            it("stops before the target lookup when cancelled during the reference lookup", async () => {
+                const session = useMspCliSession();
+                const promise = session.runBatch([{ command: "set osd_rssi_alarm = 30", skipIfMissing: true }]);
+                session.cancel();
+
+                await expect(promise).resolves.toMatchObject({ sent: 0, cancelled: true });
+                expect(getSetting).toHaveBeenCalledOnce();
+                expect(getSetting).toHaveBeenCalledWith("gyro_hardware_lpf");
+                expect(sendCliCommandSpy).not.toHaveBeenCalled();
+            });
+
             it("sends nothing more when cancelled during the setting lookup", async () => {
                 let answer: (value: string | null) => void = () => {};
                 getSetting.mockImplementation((setting) =>
