@@ -244,7 +244,7 @@ const kept = (
     loaded: number | undefined,
     round: (value: number) => number,
 ): number | undefined => {
-    if (converted && shown === converted.shown) return converted.stored;
+    if (shown === converted?.shown) return converted.stored;
     return loaded !== undefined && shown === round(loaded) ? loaded : undefined;
 };
 /** A loaded yaw rate is in the speed slot, and is no speed. */
