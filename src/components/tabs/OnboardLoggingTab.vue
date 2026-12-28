@@ -223,16 +223,15 @@
                                         :label="$t('dataflashButtonSaveAndErase')"
                                         @click="flashSaveBegin(true)"
                                     />
-                                    <UButton
-                                        size="xs"
-                                        :disabled="dataflashUsedSize === 0"
-                                        :label="$t('dataflashButtonSaveFile')"
-                                        @click="flashSaveBegin(false)"
-                                    >
-                                        <template #trailing>
-                                            <HelpIcon :text="$t('dataflashSaveFileDepreciationHint')" />
-                                        </template>
-                                    </UButton>
+                                    <div class="flex items-center gap-2">
+                                        <UButton
+                                            size="xs"
+                                            :disabled="dataflashUsedSize === 0"
+                                            :label="$t('dataflashButtonSaveFile')"
+                                            @click="flashSaveBegin(false)"
+                                        />
+                                        <HelpIcon :text="$t('dataflashSaveFileDepreciationHint')" />
+                                    </div>
                                 </div>
                                 <p class="mt-2" v-html="$t('dataflashSavetoFileNote')"></p>
                             </div>

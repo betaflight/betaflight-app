@@ -223,21 +223,21 @@
                             <UIcon name="i-lucide-alert-triangle" class="size-4 shrink-0" />
                             <span>{{ $t("sensorConfigAccNeedsCalibration") }}</span>
                         </div>
-                        <UButton
-                            data-setting-search-key="sensorConfigCalibrate"
-                            :label="
-                                calibratingAccel ? $t('initialSetupButtonCalibratingText') : $t('sensorConfigCalibrate')
-                            "
-                            :disabled="calibratingAccel"
-                            :loading="calibratingAccel"
-                            size="xs"
-                            class="w-fit"
-                            @click="onCalibrateAccel"
-                        >
-                            <template #trailing>
-                                <HelpIcon :text="$t('sensorConfigAccCalibrateHelp')" />
-                            </template>
-                        </UButton>
+                        <div class="flex items-center gap-2">
+                            <UButton
+                                data-setting-search-key="sensorConfigCalibrate"
+                                :label="
+                                    calibratingAccel
+                                        ? $t('initialSetupButtonCalibratingText')
+                                        : $t('sensorConfigCalibrate')
+                                "
+                                :disabled="calibratingAccel"
+                                :loading="calibratingAccel"
+                                size="xs"
+                                @click="onCalibrateAccel"
+                            />
+                            <HelpIcon :text="$t('sensorConfigAccCalibrateHelp')" />
+                        </div>
                         <SettingRow :label="$t('configurationAccelTrimRoll')">
                             <UInputNumber
                                 v-model="accelTrims.roll"
@@ -436,7 +436,7 @@
                     <div class="mag-cal-section">
                         <!-- Idle: check + calibrate buttons -->
                         <div v-if="cal.phase === 'idle'" class="flex flex-col gap-2">
-                            <div class="flex items-center gap-2">
+                            <div class="flex flex-wrap items-center gap-2">
                                 <UButton
                                     size="xs"
                                     variant="outline"
@@ -445,11 +445,7 @@
                                     @click="startCheckMode()"
                                 />
                                 <UFieldGroup size="xs" orientation="horizontal" class="flex!">
-                                    <UButton size="xs" :label="$t('magCalibrationFull')" @click="startFullCal()">
-                                        <template #trailing>
-                                            <HelpIcon :text="$t('magCalibrationFullDesc')" />
-                                        </template>
-                                    </UButton>
+                                    <UButton size="xs" :label="$t('magCalibrationFull')" @click="startFullCal()" />
                                     <UDropdownMenu
                                         v-slot="{ open }"
                                         :items="calModeItems"
@@ -464,6 +460,7 @@
                                         />
                                     </UDropdownMenu>
                                 </UFieldGroup>
+                                <HelpIcon :text="$t('magCalibrationFullDesc')" />
                             </div>
                         </div>
 
@@ -737,17 +734,15 @@
 
                 <!-- API < 1.47: legacy firmware calibrate button only -->
                 <template v-else>
-                    <UButton
-                        size="xs"
-                        class="w-fit"
-                        :label="legacyCalButtonLabel"
-                        :loading="calIsCalibrating || cal.starting"
-                        @click="startLegacyFirmwareCal()"
-                    >
-                        <template #trailing>
-                            <HelpIcon :text="$t('initialSetupCalibrateMagText')" />
-                        </template>
-                    </UButton>
+                    <div class="flex items-center gap-2">
+                        <UButton
+                            size="xs"
+                            :label="legacyCalButtonLabel"
+                            :loading="calIsCalibrating || cal.starting"
+                            @click="startLegacyFirmwareCal()"
+                        />
+                        <HelpIcon :text="$t('initialSetupCalibrateMagText')" />
+                    </div>
                     <!-- Always rendered so screen readers pick up the messages swapped in below. -->
                     <div class="legacy-mag-cal-status" aria-live="polite">
                         <p v-if="calIsCalibrating" class="text-xs text-[var(--surface-600)]">
