@@ -234,6 +234,7 @@ const editing = ref<CloudLog | null>(null);
 const editName = ref("");
 const editDescription = ref("");
 let editSession = 0;
+let unmounted = false;
 
 let unsubscribeLogin: ReturnType<typeof loginManager.onLogin> | null = null;
 let unsubscribeLogout: ReturnType<typeof loginManager.onLogout> | null = null;
@@ -304,7 +305,7 @@ async function confirmRemove(log: CloudLog) {
 
 async function uploadFromFile() {
     const picked = await pickLogFile();
-    if (picked && (await upload(picked.blob, picked.name))) {
+    if (picked && !unmounted && (await upload(picked.blob, picked.name))) {
         await load();
     }
 }
@@ -316,6 +317,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+    unmounted = true;
     cancelUpload();
     unsubscribeLogin?.();
     unsubscribeLogout?.();

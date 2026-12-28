@@ -251,7 +251,13 @@ export function useCloudLogList() {
         const generation = ++loadGeneration;
         loading.value = true;
         try {
-            const latest = (await loginManager.isUserLoggedIn()) ? await loginManager.getUserApi().getLogs() : {};
+            let latest: CloudLogList = {};
+            if (await loginManager.isUserLoggedIn()) {
+                latest = await loginManager.getUserApi().getLogs();
+            } else if (loginManager.hasStoredLogin()) {
+                // A refused login clears the stored one, so the server could not be reached.
+                throw new CloudLogError(0, "Unable to obtain access token");
+            }
             if (generation === loadGeneration) {
                 list.value = latest;
                 loadFailed.value = false;

@@ -235,12 +235,14 @@
                                     />
                                     <UButton
                                         size="xs"
+                                        :loading="checkingCloudRoom"
                                         :disabled="dataflashUsedSize === 0 || checkingCloudRoom"
                                         :label="$t('dataflashButtonSaveAndErase')"
                                         @click="flashSaveBegin(true)"
                                     />
                                     <UButton
                                         size="xs"
+                                        :loading="checkingCloudRoom"
                                         :disabled="dataflashUsedSize === 0 || checkingCloudRoom"
                                         :label="$t('dataflashButtonSaveFile')"
                                         @click="flashSaveBegin(false)"
@@ -858,9 +860,9 @@ export default defineComponent({
                 return;
             }
 
-            if (uploadChunks && !saveCancelled.value && !unmounted) {
+            if (uploadChunks && !saveCancelled.value) {
                 const log = new Blob(uploadChunks).slice(0, Math.min(nextAddress, maxBytes));
-                const uploaded = await cloudUpload.upload(log, name, { roomConfirmed: true });
+                const uploaded = !unmounted && (await cloudUpload.upload(log, name, { roomConfirmed: true }));
                 if (!uploaded && unmounted) {
                     gui_log(i18n.getMessage("cloudLogUploadFailed"));
                 }

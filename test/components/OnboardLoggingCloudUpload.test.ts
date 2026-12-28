@@ -291,11 +291,12 @@ describe("Onboard Logging flash save with cloud upload", () => {
         );
         const mounted = mountTab();
         wrapper = mounted.wrapper;
-        const disabledButtons = () =>
-            mounted.wrapper.findAll(".dataflash-buttons > *").map((button) => button.attributes("disabled"));
+        const buttons = (attribute: string) =>
+            mounted.wrapper.findAll(".dataflash-buttons > *").map((button) => button.attributes(attribute));
 
         await save(mounted.vm);
-        expect(disabledButtons()).toEqual(["true", "true", "true"]);
+        expect(buttons("disabled")).toEqual(["true", "true", "true"]);
+        expect(buttons("loading")).toEqual(["false", "true", "true"]);
         await save(mounted.vm);
         expect(FileSystem.pickSaveFile).toHaveBeenCalledOnce();
 
@@ -304,7 +305,31 @@ describe("Onboard Logging flash save with cloud upload", () => {
             await flushPromises();
         }
         expect(mounted.vm.saveDone).toBe(true);
-        expect(disabledButtons()).toEqual(["false", "false", "false"]);
+        expect(buttons("disabled")).toEqual(["false", "false", "false"]);
+        expect(buttons("loading")).toEqual(["false", "false", "false"]);
+    });
+
+    it("still saves the file, without an upload or erase, when the tab closes during the account check", async () => {
+        let answer: (room: boolean) => void = () => {};
+        cloud.confirmRoom.mockImplementation(
+            () =>
+                new Promise((resolve) => {
+                    answer = resolve;
+                }),
+        );
+        const mounted = mountTab();
+
+        await save(mounted.vm, true);
+        mounted.wrapper.unmount();
+        answer(true);
+        for (let i = 0; i < 20; i++) {
+            await flushPromises();
+        }
+
+        expect(FileSystem.closeFile).toHaveBeenCalledOnce();
+        expect(cloud.upload).not.toHaveBeenCalled();
+        expect(erase.start).not.toHaveBeenCalled();
+        expect(vi.mocked(gui_log).mock.calls).toEqual([["cloudLogUploadFailed"], ["dataflashEraseSkipped"]]);
     });
 
     it("waits for the local file to close before erasing", async () => {
@@ -374,16 +399,16 @@ describe("Onboard Logging flash save with cloud upload", () => {
             cloud.upload.mockImplementation(
                 () =>
                     new Promise((resolve) => {
-                        finishUpload = () => resolve(null);
+                        cloud.cancel.mockImplementationOnce(() => resolve(null));
                     }),
             );
             const mounted = mountTab();
 
             await save(mounted.vm);
             mounted.wrapper.unmount();
-            finishUpload();
             await flushPromises();
 
+            expect(cloud.cancel).toHaveBeenCalledOnce();
             expect(gui_log).toHaveBeenCalledExactlyOnceWith("cloudLogUploadFailed");
         });
 

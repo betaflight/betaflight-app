@@ -28,9 +28,12 @@ const userApi = vi.hoisted(() => ({
     getLogs: vi.fn(),
     updateLog: vi.fn<(id: string, update: CloudLogUpdate) => Promise<unknown>>(),
     deleteLog: vi.fn<(id: string) => Promise<void>>(),
+    uploadLog: vi.fn(),
 }));
+const fileSystem = vi.hoisted(() => ({ pickOpenFile: vi.fn(), readFileAsBlob: vi.fn<() => Promise<Blob>>() }));
 
 vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
+vi.mock("../../src/js/FileSystem", () => ({ default: fileSystem }));
 vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({ showYesNo }) }));
 vi.mock("../../src/js/LoginManager", () => ({
     default: {
@@ -55,6 +58,7 @@ interface TabVm {
     startEdit: (log: CloudLog) => void;
     saveEdit: () => Promise<void>;
     confirmRemove: (log: CloudLog) => Promise<void>;
+    uploadFromFile: () => Promise<void>;
     isEditing: boolean;
 }
 
@@ -125,6 +129,30 @@ describe("CloudLogsTab", () => {
 
         await mounted.vm.saveEdit();
         expect(mounted.vm.isEditing).toBe(false);
+    });
+
+    it.each([
+        ["uploads a picked file while the tab is open", false, 1],
+        ["does not upload a picked file once the tab is closed", true, 0],
+    ])("%s", async (_case, close, uploads) => {
+        let finishRead: (blob: Blob) => void = () => {};
+        fileSystem.pickOpenFile.mockResolvedValue({ name: "a.bbl" });
+        fileSystem.readFileAsBlob.mockReturnValue(
+            new Promise((resolve) => {
+                finishRead = resolve;
+            }),
+        );
+        userApi.uploadLog.mockResolvedValue(cloudLog());
+
+        const upload = mounted.vm.uploadFromFile();
+        await flushPromises();
+        if (close) {
+            mounted.wrapper.unmount();
+        }
+        finishRead(new Blob(["H Product:Blackbox flight data recorder by Nicholas Sherlock\n"]));
+        await upload;
+
+        expect(userApi.uploadLog).toHaveBeenCalledTimes(uploads);
     });
 
     it("does not call the account empty when the list failed to load", async () => {

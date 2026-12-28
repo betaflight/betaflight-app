@@ -364,6 +364,11 @@ class LoginManager {
         return await this._loginApi.isSignedIn();
     }
 
+    /** Whether a login is stored, even when no access token can be obtained for it right now. */
+    hasStoredLogin(): boolean {
+        return this._loginApi.userToken();
+    }
+
     /**
      * Get current user email
      */

@@ -37,6 +37,7 @@ const userApi = vi.hoisted(() => ({
     deleteLog: vi.fn(),
 }));
 const isUserLoggedIn = vi.hoisted(() => vi.fn<() => Promise<boolean>>());
+const hasStoredLogin = vi.hoisted(() => vi.fn<() => boolean>());
 
 vi.mock("../../src/js/gui_log", () => ({ gui_log: guiLog }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage } }));
@@ -52,7 +53,7 @@ vi.mock("../../src/composables/useDialog", () => ({
     }),
 }));
 vi.mock("../../src/js/LoginManager", () => {
-    const manager = { getUserApi: () => userApi, isUserLoggedIn };
+    const manager = { getUserApi: () => userApi, isUserLoggedIn, hasStoredLogin };
     return { default: manager, loginManager: manager };
 });
 
@@ -103,6 +104,8 @@ beforeEach(() => {
     showYesNo.mockResolvedValue(true);
     isUserLoggedIn.mockReset();
     isUserLoggedIn.mockResolvedValue(true);
+    hasStoredLogin.mockReset();
+    hasStoredLogin.mockReturnValue(false);
     for (const fn of Object.values(userApi)) {
         fn.mockReset();
     }
@@ -606,6 +609,19 @@ describe("useCloudLogList", () => {
         await list.load();
         expect(list.loadFailed.value).toBe(true);
         expect(list.logs.value.map((log) => log.id)).toEqual(["a"]);
+    });
+
+    it("keeps the logs and reports a failed load when the access token cannot be refreshed", async () => {
+        userApi.getLogs.mockResolvedValue({ logs: [cloudLog("a", "2026-01-01T00:00:00Z")], used: 100 });
+        await list.load();
+        isUserLoggedIn.mockResolvedValue(false);
+        hasStoredLogin.mockReturnValue(true);
+
+        await list.load();
+
+        expect(list.loadFailed.value).toBe(true);
+        expect(list.logs.value.map((log) => log.id)).toEqual(["a"]);
+        expect(guiLog).toHaveBeenLastCalledWith("i18n:cloudLogLoadFailed: i18n:cloudLogNetworkError");
     });
 
     it("leaves an empty list and does not call the API when signed out", async () => {

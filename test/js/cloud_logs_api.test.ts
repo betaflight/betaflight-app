@@ -41,10 +41,11 @@ const sampleLog: CloudLog = {
     craft: "Quad",
 };
 
-function fakeLoginApi(token: string | null = "access-token"): AccessTokenSource {
+function fakeLoginApi(token: string | null = "access-token", storedLogin = true): AccessTokenSource {
     return {
         getAccessToken: vi.fn<AccessTokenSource["getAccessToken"]>().mockResolvedValue(token),
         signOut: vi.fn<AccessTokenSource["signOut"]>(),
+        userToken: vi.fn<AccessTokenSource["userToken"]>().mockReturnValue(storedLogin),
     };
 }
 
@@ -100,6 +101,39 @@ describe("UserApi cloud log requests", () => {
         expect(error).toBeInstanceOf(CloudLogError);
         expect(error).toMatchObject({ status: 0 });
     });
+
+    it.each([
+        ["0 while the login is still stored", true, 0],
+        ["401 once the server refused the login", false, 401],
+    ])("rejects a request without an access token with status %s", async (_case, storedLogin, status) => {
+        const api = new UserApi(fakeLoginApi(null, storedLogin));
+
+        for (const request of [api.deleteLog("log-1"), api.uploadLog(new Blob(["x"]), "x.bbl")]) {
+            const error = await rejection(request);
+            expect(error).toBeInstanceOf(CloudLogError);
+            expect(error).toMatchObject({ status });
+        }
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ["a download", "arrayBuffer", 200, (api: UserApi) => api.downloadLogFile("log-1")],
+        ["the list", "json", 200, (api: UserApi) => api.getLogs()],
+        ["an edit", "json", 200, (api: UserApi) => api.updateLog("log-1", { name: "x" })],
+        ["an error", "text", 500, (api: UserApi) => api.deleteLog("log-1")],
+    ] as const)(
+        "rejects with status 0 when the connection is lost reading %s",
+        async (_case, read, status, request) => {
+            const response = new Response(null, { status });
+            response[read] = () => Promise.reject(new TypeError("Failed to fetch"));
+            fetchMock.mockResolvedValue(response);
+
+            const error = await rejection(request(new UserApi(fakeLoginApi())));
+
+            expect(error).toBeInstanceOf(CloudLogError);
+            expect(error).toMatchObject({ status: 0 });
+        },
+    );
 
     describe("getLogs", () => {
         function stallUntilAborted(signal: AbortSignal | null | undefined): Promise<never> {
@@ -586,12 +620,12 @@ describe("UserApi.uploadLog", () => {
     it("does not send anything when aborted while the access token is still being fetched", async () => {
         let releaseToken: (token: string) => void = () => {};
         const loginApi: AccessTokenSource = {
+            ...fakeLoginApi(),
             getAccessToken: vi.fn<AccessTokenSource["getAccessToken"]>().mockReturnValue(
                 new Promise<string>((resolve) => {
                     releaseToken = resolve;
                 }),
             ),
-            signOut: vi.fn<AccessTokenSource["signOut"]>(),
         };
         const controller = new AbortController();
         const upload = new UserApi(loginApi).uploadLog(blob(), "log.bbl", { signal: controller.signal });

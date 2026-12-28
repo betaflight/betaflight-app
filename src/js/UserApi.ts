@@ -150,7 +150,16 @@ function retryAfterSeconds(header: string | null): number | null {
 }
 
 /** What UserApi needs from LoginApi. */
-export type AccessTokenSource = Pick<LoginApi, "getAccessToken" | "signOut">;
+export type AccessTokenSource = Pick<LoginApi, "getAccessToken" | "signOut" | "userToken">;
+
+/** Read a log response, reporting a connection lost part way like a request that never got through. */
+async function readLogBody<T>(body: Promise<T>): Promise<T> {
+    try {
+        return await body;
+    } catch {
+        throw new CloudLogError(0, "Network error");
+    }
+}
 
 export default class UserApi {
     readonly _url = "https://user.betaflight.com";
@@ -407,8 +416,17 @@ export default class UserApi {
     }
 
     /* User Blackbox Log Functionality */
+    /** A refused login has already been cleared, so a login still stored means the server could not be reached. */
+    async _logAuthHeaders(): Promise<{ Authorization: string }> {
+        try {
+            return await this._authHeaders();
+        } catch {
+            throw new CloudLogError(this._loginApi.userToken() ? 0 : 401, "Unable to obtain access token");
+        }
+    }
+
     async _logRequest(path: string, init: RequestInit = {}): Promise<Response> {
-        const authHeaders = await this._authHeaders();
+        const authHeaders = await this._logAuthHeaders();
         let response: Response;
         try {
             response = await fetch(`${this._url}/api/logs${path}`, {
@@ -421,7 +439,7 @@ export default class UserApi {
         if (!response.ok) {
             throw new CloudLogError(
                 response.status,
-                (await response.text()) || response.statusText,
+                (await readLogBody(response.text())) || response.statusText,
                 retryAfterSeconds(response.headers.get("Retry-After")),
             );
         }
@@ -433,7 +451,7 @@ export default class UserApi {
         const timer = setTimeout(() => controller.abort(), LIST_LOGS_TIMEOUT_MS);
         try {
             const response = await this._logRequest("", { method: "GET", signal: controller.signal });
-            return await response.json();
+            return await readLogBody(response.json());
         } catch (error) {
             throw controller.signal.aborted ? new CloudLogError(0, "Request timed out") : error;
         } finally {
@@ -443,7 +461,7 @@ export default class UserApi {
 
     async downloadLogFile(logId: CloudLog["id"]): Promise<ArrayBuffer> {
         const response = await this._logRequest(`/${encodeURIComponent(logId)}/file`, { method: "GET" });
-        return await response.arrayBuffer();
+        return await readLogBody(response.arrayBuffer());
     }
 
     async updateLog(logId: CloudLog["id"], update: CloudLogUpdate): Promise<CloudLog> {
@@ -452,7 +470,7 @@ export default class UserApi {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(update),
         });
-        return await response.json();
+        return await readLogBody(response.json());
     }
 
     async deleteLog(logId: CloudLog["id"]): Promise<void> {
@@ -465,7 +483,7 @@ export default class UserApi {
      * @param name the name the log is stored under, sent as the multipart file name
      */
     async uploadLog(log: Blob, name: string, { onProgress, signal }: CloudLogUploadOptions = {}): Promise<CloudLog> {
-        const authHeaders = await this._authHeaders();
+        const authHeaders = await this._logAuthHeaders();
         const body = new FormData();
         body.append("file", log, name);
 
