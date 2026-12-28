@@ -23,7 +23,7 @@
 // and initializing the Vue app with plugins and global model.
 import "../js/localization";
 import i18next from "i18next";
-import { createApp, reactive } from "vue";
+import { createApp, h, reactive } from "vue";
 import ui from "@nuxt/ui/vue-plugin";
 import I18NextVue from "i18next-vue";
 import { publishLog } from "../js/log_window";
@@ -32,6 +32,7 @@ import { BetaflightComponents } from "../js/vue_components";
 import { getNuxtUiRouter } from "../js/nuxt_ui_router";
 import { pinia } from "../js/pinia_instance";
 import { get as getConfig } from "../js/ConfigStorage";
+import App from "../App.vue";
 
 // Connection tracking object
 const CONNECTION = reactive({
@@ -69,10 +70,9 @@ globalThis.vm = betaflightModel;
 i18next.on("initialized", function () {
     console.log("i18n initialized, starting Vue framework");
 
+    // The teleport target in App.vue must exist before App mounts, so it renders first.
     const app = createApp({
-        setup() {
-            return betaflightModel;
-        },
+        render: () => [h("div", { class: "floating-connect" }), h(App)],
     });
 
     app.use(pinia)

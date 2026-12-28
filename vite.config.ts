@@ -242,7 +242,6 @@ export default defineConfig({
         alias: {
             "@": path.resolve(import.meta.dirname, "src"),
             "/src": path.resolve(process.cwd(), "src"),
-            vue: path.resolve(import.meta.dirname, "node_modules/vue/dist/vue.esm-bundler.js"),
         },
     },
     server: {

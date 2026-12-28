@@ -30,12 +30,10 @@ import SensorStatus from "../components/sensor-status/SensorStatus.vue";
 import UserSession from "../components/user-session/UserSession.vue";
 import WikiButton from "../components/elements/WikiButton.vue";
 import Dialog from "../components/elements/Dialog.vue";
-import App from "../App.vue";
 
 // Create a Vue plugin that registers all components globally
 export const BetaflightComponents = {
     install(app: VueApp) {
-        app.component("App", App);
         // Register all components globally
         app.component("BetaflightLogo", BetaflightLogo);
         app.component("BatteryLegend", BatteryLegend);
