@@ -6,6 +6,12 @@ import type { NuxtUIOptions } from "@nuxt/ui/vite";
 
 export default {
     colorMode: false,
+    // Bundle every icon the source names, so no icon is fetched from the Iconify API at runtime.
+    icon: {
+        clientBundle: {
+            scan: { globInclude: ["**/*.{vue,ts,js}"] },
+        },
+    },
     ui: {
         button: {
             slots: {
