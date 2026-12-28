@@ -185,6 +185,14 @@ describe("logEvictedByUpload", () => {
         expect(logEvictedByUpload({ logs: fiveLogs().slice(0, 4), message: FREE_MESSAGE })).toBeNull();
     });
 
+    it.each([
+        [6, null],
+        [5, "a"],
+        [3, "a"],
+    ])("follows the limit the server sends (%d)", (limit, evicted) => {
+        expect(logEvictedByUpload({ logs: fiveLogs(), limit })?.id ?? null).toBe(evicted);
+    });
+
     it("returns null for a premium account", () => {
         expect(logEvictedByUpload({ logs: fiveLogs(), used: 500 })).toBeNull();
     });
@@ -505,6 +513,12 @@ describe("useCloudLogUpload", () => {
             await uploader.confirmRoom({ logs: fiveLogs(), message: FREE_MESSAGE }, "Save without upload");
 
             expect(showYesNo.mock.calls[0][2]).toMatchObject({ noText: "Save without upload", destructive: true });
+        });
+
+        it("names the limit the server sends in the prompt", async () => {
+            await uploader.confirmRoom({ logs: fiveLogs().slice(0, 3), limit: 3 });
+
+            expect(getMessage).toHaveBeenCalledWith("cloudLogReplaceConfirm", expect.objectContaining({ limit: 3 }));
         });
 
         it("fetches the list itself when none is given", async () => {

@@ -67,10 +67,16 @@ export function describeCloudLogError(error: unknown): string {
     return error instanceof Error ? error.message : String(error);
 }
 
+/** How many logs the account keeps, or null when uploads delete nothing. */
+function logLimit(list: CloudLogList): number | null {
+    return list.limit ?? (list.message ? STANDARD_CLOUD_LOG_LIMIT : null);
+}
+
 /** The log a standard account deletes on its next upload, or null when nothing would be deleted. */
 export function logEvictedByUpload(list: CloudLogList): CloudLog | null {
     const logs = list.logs ?? [];
-    if (!list.message || logs.length < STANDARD_CLOUD_LOG_LIMIT) {
+    const limit = logLimit(list);
+    if (limit === null || logs.length < limit) {
         return null;
     }
     return logs.reduce((oldest, log) => (Date.parse(log.created) < Date.parse(oldest.created) ? log : oldest), logs[0]);
@@ -90,14 +96,15 @@ export function useCloudLogUpload() {
      * @returns false when the user keeps the old log
      */
     async function confirmRoom(list?: CloudLogList, noText = i18n.getMessage("cancel")): Promise<boolean> {
-        const evicted = logEvictedByUpload(list ?? (await loginManager.getUserApi().getLogs()));
+        const current = list ?? (await loginManager.getUserApi().getLogs());
+        const evicted = logEvictedByUpload(current);
         if (!evicted) {
             return true;
         }
         return await dialog.showYesNo(
             i18n.getMessage("cloudLogReplaceTitle"),
             i18n.getMessage("cloudLogReplaceConfirm", {
-                limit: STANDARD_CLOUD_LOG_LIMIT,
+                limit: logLimit(current),
                 name: evicted.name,
             }),
             { yesText: i18n.getMessage("cloudLogReplaceYes"), noText, destructive: true },

@@ -8727,7 +8727,7 @@
         "message": "Also upload to my Blackbox Logs"
     },
     "dataflashUploadToCloudHelp": {
-        "message": "After the log is saved to a file, it is also uploaded to the Blackbox Logs of your Betaflight account. Open them from the account menu."
+        "message": "After the log is saved to a file, it is also uploaded to the Blackbox Logs of your Betaflight account. Open them from the account menu. Logs can contain GPS positions. Only your account can open them."
     },
     "dataflashUploadToCloudTooLarge": {
         "message": "The used flash is larger than 64 MB, the most a blackbox log upload can be. Save it to a file instead."

@@ -94,7 +94,7 @@ export interface BackupFile {
 /** The largest blackbox log the user API stores. */
 export const MAX_CLOUD_LOG_BYTES = 64 * 1024 * 1024;
 
-/** How many logs a standard account keeps; its next upload deletes the oldest. */
+/** How many logs a standard account keeps when the server does not send `limit`. */
 export const STANDARD_CLOUD_LOG_LIMIT = 5;
 
 /** A blackbox log as `/api/logs` lists it. The server reads the last four from the log's own header. */
@@ -111,11 +111,12 @@ export interface CloudLog {
     logStart?: string;
 }
 
-/** `/api/logs`. `message` is set for standard accounts only. */
+/** `/api/logs`. `message` and `limit` are set for standard accounts only; an upload past `limit` deletes the oldest log. */
 export interface CloudLogList {
     logs?: CloudLog[];
     used?: number;
     message?: string;
+    limit?: number;
 }
 
 /** The body of `PUT /api/logs/{id}`. `null` clears a field. */
