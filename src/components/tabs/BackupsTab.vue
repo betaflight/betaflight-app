@@ -242,6 +242,7 @@
 </template>
 
 <script setup lang="ts">
+import { escapeHtml } from "@/js/utils/common";
 import { useSaving } from "@/composables/useSaving";
 import { ref, computed, onMounted, onUnmounted } from "vue";
 import { useTranslation } from "i18next-vue";
@@ -369,7 +370,7 @@ async function loadBackups() {
         backups.value = response.backups ?? [];
         backupMessage.value = response.message ?? null;
     } catch (error) {
-        gui_log(`${t("userBackupsLoadFailed")}: ${error}`);
+        gui_log(`${t("userBackupsLoadFailed")}: ${escapeHtml(String(error))}`);
     }
 
     isLoading.value = false;
@@ -397,7 +398,7 @@ async function performCreateBackup() {
         gui_log(t("profileBackupApiSuccess"));
         await loadBackups();
     } catch (error) {
-        gui_log(`${t("profileBackupApiFail")}: ${describeError(error)}`);
+        gui_log(`${t("profileBackupApiFail")}: ${escapeHtml(String(describeError(error)))}`);
     }
 }
 
@@ -424,7 +425,7 @@ async function downloadBackup(backup: Backup) {
         link.remove();
         globalThis.URL.revokeObjectURL(url);
     } catch (error) {
-        gui_log(`${t("userBackupDownloadFailed")}: ${error}`);
+        gui_log(`${t("userBackupDownloadFailed")}: ${escapeHtml(String(error))}`);
     }
 }
 
@@ -453,7 +454,7 @@ async function saveBackupChanges() {
         await loadBackups();
         isEditing.value = false;
     } catch (error) {
-        gui_log(`${t("userBackupUpdateFailed")}: ${error}`);
+        gui_log(`${t("userBackupUpdateFailed")}: ${escapeHtml(String(error))}`);
     }
 }
 
@@ -492,7 +493,7 @@ async function restoreBackup(backup: Backup) {
             throw new Error(t("userBackupFileEmpty"));
         }
     } catch (error) {
-        gui_log(`${t("userBackupRestoreFailed")}: ${describeError(error)}`);
+        gui_log(`${t("userBackupRestoreFailed")}: ${escapeHtml(String(describeError(error)))}`);
         return;
     }
 
@@ -564,7 +565,7 @@ async function deleteBackup(backupId: Backup["id"]) {
         gui_log(t("userBackupDeleteSuccess"));
         await loadBackups();
     } catch (error) {
-        gui_log(`${t("userBackupDeleteFailed")}: ${error}`);
+        gui_log(`${t("userBackupDeleteFailed")}: ${escapeHtml(String(error))}`);
     }
 }
 
