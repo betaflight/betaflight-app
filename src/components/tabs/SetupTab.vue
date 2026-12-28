@@ -221,7 +221,7 @@
                             <UButton
                                 :label="$t('initialSetupButtonReset')"
                                 color="error"
-                                class="flex-1 justify-center"
+                                class="flex-1 min-w-0 justify-center"
                                 size="xs"
                                 @click="showConfirmReset"
                             />
@@ -231,7 +231,7 @@
                             <UButton
                                 :label="$t('initialSetupButtonRebootBootloader')"
                                 color="primary"
-                                class="flex-1 justify-center"
+                                class="flex-1 min-w-0 justify-center"
                                 size="xs"
                                 @click="onRebootBootloader"
                             />
