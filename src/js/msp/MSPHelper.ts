@@ -27,7 +27,7 @@ import semver from "semver";
 import vtxDeviceStatusFactory from "../utils/VtxDeviceStatus/VtxDeviceStatusFactory";
 import MSP from "../msp";
 import MSPCodes, { MSP2TextType } from "./MSPCodes";
-import { MspCrcError } from "./mspErrors";
+import { MspCrcError, MspError } from "./mspErrors";
 import { MspBuffer, MspDataView } from "./mspBytes";
 import {
     API_VERSION_1_45,
@@ -42,12 +42,11 @@ import { defaultHuffmanTree, defaultHuffmanLenIndex } from "../default_huffman_t
 import { updateTabList } from "../utils/updateTabList";
 import { showErrorDialog } from "../utils/showErrorDialog";
 import { OSD } from "../../components/tabs/osd/osd";
-import { reinitializeConnection } from "../serial_backend";
 import type { MspCallback, MspFrame, MspResponse } from "../msp";
 import type { CurrentMeterConfig, LedStripEntry } from "../../stores/fc.types";
 import type Features from "../Features";
 import type Beepers from "../Beepers";
-import { TABS, tabSwitchCleanup } from "../tab_adapters";
+import { TABS } from "../tab_adapters";
 
 // serial_backend's initFeaturesOnConnect (or VirtualFC) replaces the reset value null with these
 // instances before any feature or beeper MSP is exchanged.
@@ -205,13 +204,15 @@ function deliverResponse(callback: MspCallback, errorAware: boolean, frame: MspF
         unsupported: frame.unsupported,
     };
     // Legacy callbacks receive the original DataView with the crcError flag so they can choose
-    // how to handle CRC errors; errorAware callbacks reject on crcError and otherwise receive the
-    // response as the first argument.
+    // how to handle CRC errors; errorAware callbacks reject on crcError or a truncated reply, and
+    // otherwise receive the response as the first argument.
     try {
         if (!errorAware) {
             callback(response);
         } else if (crcError) {
             callback(null, new MspCrcError(`CRC error for MSP code ${code}`, code));
+        } else if (frame.truncated) {
+            callback(null, new MspError(`Truncated reply for MSP code ${code}`, code));
         } else {
             callback(response, undefined);
         }
@@ -406,6 +407,8 @@ class MspHelper {
     // Returns false when the frame's requests must stay pending (see KEEP_PENDING).
     private decodeFrame(dataHandler: MspFrame): boolean {
         const code = dataHandler.code;
+        // The transport uses one frame object for all replies.
+        dataHandler.truncated = false;
 
         if (dataHandler.crcError) {
             console.warn(`code: ${code} (${getMSPCodeName(code)}) - crc failed`);
@@ -422,6 +425,12 @@ class MspHelper {
             if (code === MSPCodes.MSP_REBOOT) {
                 (TABS.onboard_logging as { mscRebootFailedCallback: () => void }).mscRebootFailedCallback();
             }
+            return true;
+        }
+
+        if (dataHandler.dataView.byteLength < (MIN_REPLY_LENGTH[code] ?? 0)) {
+            console.warn(`code: ${code} (${getMSPCodeName(code)}) - truncated reply`);
+            dataHandler.truncated = true;
             return true;
         }
 
@@ -787,20 +796,15 @@ class MspHelper {
         this.applyArmingState({ armingDisabled: false, runawayTakeoffPreventionDisabled: true }, onCompleteCallback);
     }
 
-    // Sends MSP_SET_ARMING_DISABLED only when the FC is not already in `target`.
+    // Always sends MSP_SET_ARMING_DISABLED: after a lost reply, the store can differ from the FC.
     private applyArmingState(target: ArmingState, onCompleteCallback?: () => void) {
         const fcStore = useFlightControllerStore();
-        if (
-            fcStore.config.armingDisabled === target.armingDisabled &&
-            fcStore.config.runawayTakeoffPreventionDisabled === target.runawayTakeoffPreventionDisabled
-        ) {
-            onCompleteCallback?.();
-            return;
-        }
-
+        // crunch reads the request from the store.
         fcStore.config.armingDisabled = target.armingDisabled;
         fcStore.config.runawayTakeoffPreventionDisabled = target.runawayTakeoffPreventionDisabled;
 
+        // Only the newest state must resend. The older entries stay queued for the reply.
+        MSP.stopRetries(MSPCodes.MSP_SET_ARMING_DISABLED);
         MSP.send_message(MSPCodes.MSP_SET_ARMING_DISABLED, this.crunch(MSPCodes.MSP_SET_ARMING_DISABLED), false, () => {
             if (target.armingDisabled) {
                 gui_log(i18n.getMessage("armingDisabled"));
@@ -828,29 +832,6 @@ class MspHelper {
         const mspCode = MSPCodes.MSP2_COMMON_SET_SERIAL_CONFIG;
         MSP.send_message(mspCode, mspHelper.crunch(mspCode), false, callback);
     }
-
-    writeConfiguration(reboot: boolean, callback?: () => void) {
-        const fcStore = useFlightControllerStore();
-        // We need some protection when testing motors on motors tab
-        if (!fcStore.config.armingDisabled) {
-            this.disableArming();
-        }
-
-        setTimeout(function () {
-            MSP.send_message(MSPCodes.MSP_EEPROM_WRITE, false, false, function () {
-                gui_log(i18n.getMessage("configurationEepromSaved"));
-                console.log("Configuration saved to EEPROM");
-                if (reboot) {
-                    tabSwitchCleanup(function () {
-                        return reinitializeConnection();
-                    });
-                }
-                if (callback) {
-                    callback();
-                }
-            });
-        }, 100); // 100ms delay before sending MSP_EEPROM_WRITE to ensure that all settings have been received
-    }
 }
 
 // A decoder returns this when the frame only partly answers its requests, so they stay pending.
@@ -864,6 +845,15 @@ type Encoder = (this: MspHelper, buffer: MspBuffer, modifierCode: number | undef
 // For codes whose reply or request carries nothing to decode or encode.
 const NOTHING_TO_DO = () => {
     // intentionally empty: the code is known, there is just no payload to handle
+};
+
+// The bytes that each firmware sends. A read past the end gives null, which is correct for a field
+// that older firmware does not send. In the flight mode it reads as disarmed, so a shorter reply is
+// an error and is not decoded.
+const STATUS_BASE_LENGTH = 11; // cycle time, I2C errors, sensors, mode, profile
+const MIN_REPLY_LENGTH: Partial<Record<number, number>> = {
+    [MSPCodes.MSP_STATUS]: STATUS_BASE_LENGTH,
+    [MSPCodes.MSP_STATUS_EX]: STATUS_BASE_LENGTH,
 };
 
 // One decoder per MSP reply code; process_data dispatches here and logs codes with no entry.

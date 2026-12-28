@@ -321,7 +321,6 @@ import { i18n } from "../../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useConnectionStore } from "@/stores/connection";
 import { tabSwitchCleanup } from "@/js/tab_adapters";
-import { useDialogStore } from "@/stores/dialog";
 import { useDisplayUnits } from "@/composables/useDisplayUnits";
 import { useGpsData } from "../../composables/gps/useGpsData";
 import { useGpsSave } from "../../composables/gps/useGpsSave";
@@ -367,10 +366,9 @@ export default defineComponent({
         const { formatShortDistance, formatGroundSpeed } = useDisplayUnits();
         const { hasBuildOption } = useBuildOptions();
         const connectionStore = useConnectionStore();
-        const dialogStore = useDialogStore();
 
         const { isSaving, runSave } = useSaving();
-        const { reboot, saveToEeprom } = useReboot();
+        const { saveAndReboot } = useReboot();
 
         const mapRef = ref<HTMLElement | null>(null);
         const mapContainerRef = ref<HTMLElement | null>(null);
@@ -922,11 +920,7 @@ export default defineComponent({
                         throw withSaveFailureMessage(error, i18n.getMessage("dronecanSaveFailed"));
                     }
 
-                    // Error-aware persist: a timeout rejects here instead of leaving the save pending.
-                    await saveToEeprom();
-                    tabSwitchCleanup(() => {
-                        reboot();
-                    });
+                    await saveAndReboot();
                 } finally {
                     resumePolling();
                 }
@@ -965,7 +959,6 @@ export default defineComponent({
             if (mapInstance.value?.destroy) {
                 mapInstance.value.destroy();
             }
-            dialogStore.close();
         };
 
         onUnmounted(() => {
