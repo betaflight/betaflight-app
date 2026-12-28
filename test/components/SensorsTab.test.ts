@@ -79,10 +79,14 @@ vi.mock("../../src/composables/useDronecanDevice", () => ({
         write: async () => {},
     }),
 }));
-vi.mock("../../src/composables/useReboot", () => ({ useReboot: () => ({ saveToEeprom, reboot }) }));
-vi.mock("../../src/js/tab_adapters", async (importOriginal) => ({
-    ...(await importOriginal<typeof import("../../src/js/tab_adapters")>()),
-    tabSwitchCleanup: (callback: () => void) => callback(),
+// saveAndReboot stands in for the composable: the save, then the reboot.
+vi.mock("../../src/composables/useReboot", () => ({
+    useReboot: () => ({
+        saveAndReboot: async () => {
+            await saveToEeprom();
+            reboot();
+        },
+    }),
 }));
 vi.mock("../../src/js/utils/ipGeolocation", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/utils/ipGeolocation")>()),
@@ -97,6 +101,7 @@ vi.mock("../../src/js/localization", () => ({
 }));
 vi.mock("../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 const dialogOpen = vi.hoisted(() => vi.fn());
+const dialogClose = vi.hoisted(() => vi.fn());
 vi.mock("../../src/js/utils/magCharacterizationCompute", async (importOriginal) => {
     const original = await importOriginal<typeof import("../../src/js/utils/magCharacterizationCompute")>();
     return { ...original, characterizeTumble: vi.fn(original.characterizeTumble) };
@@ -105,7 +110,7 @@ vi.mock("../../src/composables/useMspCliSession", async (importOriginal) => {
     const original = await importOriginal<typeof import("../../src/composables/useMspCliSession")>();
     return { ...original, isMspCliSupported: vi.fn(original.isMspCliSupported), send: vi.fn(original.send) };
 });
-vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({ open: dialogOpen, close: vi.fn() }) }));
+vi.mock("../../src/composables/useDialog", () => ({ useDialog: () => ({ open: dialogOpen, close: dialogClose }) }));
 
 function mountTab() {
     return shallowMount(SensorsTab, { global: { renderStubDefaultSlot: true, mocks: { $t: (key: string) => key } } });
@@ -335,6 +340,21 @@ describe("SensorsTab board alignment wizard", () => {
 
         expect(cliSend).toHaveBeenCalledWith("get acc_calibration");
         expect(dialogOpen.mock.calls[0][1]).toMatchObject({ accCalibration: [12, -34, -4096] });
+    });
+
+    // The wizard emits "apply" and then "close". A second close would close the dialog below it.
+    it("closes one dialog when the wizard applies its result", async () => {
+        const wrapper = mountTab();
+        await flushPromises();
+        clickButton(wrapper, "boardAlignmentWizard-Launch");
+        await flushPromises();
+        const { apply, close } = dialogOpen.mock.calls[0][2];
+
+        void apply({ roll: 0, pitch: 0, yaw: 0 });
+        close();
+        await flushPromises();
+
+        expect(dialogClose).toHaveBeenCalledOnce();
     });
 
     it("launches the wizard on an uncalibrated accelerometer", async () => {

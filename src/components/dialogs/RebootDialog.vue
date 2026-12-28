@@ -8,10 +8,10 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from "vue";
-import { getConnectionState } from "@/js/connection_state";
 import { useDialogStore } from "@/stores/dialog";
 import { i18n } from "@/js/localization";
 import { useConnectionStore } from "@/stores/connection";
+import { getConnectionState } from "@/stores/connectionInstances";
 
 // How long the outcome stays on screen before the dialog closes itself.
 const RESULT_LINGER_MS = 1000;
@@ -26,10 +26,11 @@ const open = ref(false);
 const startedAt = getConnectionState().rebootWindowStartedAt;
 const durationMs = getConnectionState().rebootWindowMs || 1;
 
-const now = ref(Date.now());
-const ticker = setInterval(() => (now.value = Date.now()), TICK_MS);
+// The same clock as the window start.
+const now = ref(performance.now());
+const ticker = setInterval(() => (now.value = performance.now()), TICK_MS);
 
-// serial_backend's reconnect cycle owns the window: it waits for the FC, retries, and
+// The session's reconnect cycle (connection_session.ts) owns the window: it waits for the FC, retries, and
 // concludes. This dialog only reports what that owner decided.
 const rebooting = computed(() => getConnectionState().isRebootWindowOpen);
 const progress = computed(() => (rebooting.value ? Math.min(100, ((now.value - startedAt) / durationMs) * 100) : 100));
@@ -44,9 +45,8 @@ const status = computed(() => {
 
 let lingerTimer: ReturnType<typeof setTimeout> | null = null;
 
-// The dialog store holds one activeDialog. A user disconnect closes this dialog through
-// serial_backend, unmounting the component — a linger timer left running would then close
-// whatever dialog took the slot in the meantime.
+// A user disconnect closes this dialog through the session, and another dialog can cover it. Both
+// unmount the component — a linger timer left running would then close the dialog on top.
 function stopTimers() {
     clearInterval(ticker);
     if (lingerTimer !== null) {
