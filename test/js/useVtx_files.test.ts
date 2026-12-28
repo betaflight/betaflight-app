@@ -1,6 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { effectScope, type EffectScope } from "vue";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { useFlightControllerStore } from "../../src/stores/fc";
 import MSP from "../../src/js/msp";
 import { gui_log } from "../../src/js/gui_log";
@@ -125,5 +127,40 @@ describe("useVtx file export and import", () => {
         await vtx.loadJsonFile();
 
         expect(gui_log).toHaveBeenCalledWith("vtxLoadFileKo");
+    });
+    it("loads a file that matches the VTX table schema and rejects one that does not", async () => {
+        const schema = readFileSync(resolve("resources/jsonschema/vtxconfig_schema-1.0.json"), "utf8");
+        vi.stubGlobal(
+            "fetch",
+            vi.fn(async () => new Response(schema)),
+        );
+        const table = {
+            description: "test",
+            version: "1.0",
+            vtx_table: {
+                bands_list: [{ name: "RACEBAND", letter: "R", is_factory_band: false, frequencies: [5658, 5695] }],
+                powerlevels_list: [{ value: 25, label: "25 " }],
+            },
+        };
+        fileSystem.pickOpenFile.mockResolvedValue({ name: "vtx.json" });
+
+        const band = table.vtx_table.bands_list[0];
+        const invalid = {
+            ...table,
+            vtx_table: { ...table.vtx_table, bands_list: [{ ...band, frequencies: ["5658"] }] },
+        };
+        fileSystem.readFile.mockResolvedValue(JSON.stringify(invalid));
+        await vtx.loadJsonFile();
+        expect(gui_log).toHaveBeenCalledWith("vtxLoadFileKo");
+        expect(vtx.savePending.value).toBe(false);
+
+        vi.mocked(gui_log).mockClear();
+        fileSystem.readFile.mockResolvedValue(JSON.stringify(table));
+        await vtx.loadJsonFile();
+        expect(gui_log).toHaveBeenCalledWith("vtxLoadFileOk");
+        expect(vtx.savePending.value).toBe(true);
+        expect(vtx.bandList[0].vtxtable_band_frequencies).toEqual([5658, 5695]);
+
+        vi.unstubAllGlobals();
     });
 });
