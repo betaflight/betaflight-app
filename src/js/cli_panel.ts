@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import MSP from "./msp";
+import MSP, { cliRebootReturnsToFirmware, isCliRebootReply } from "./msp";
 import { i18n } from "./localization";
 import { useDialogStore } from "../stores/dialog";
 
@@ -27,44 +27,16 @@ import { useDialogStore } from "../stores/dialog";
 // a timeout, a command the FC never finishes answering would block every later CLI command.
 const CLI_PANEL_TIMEOUT_MS = 5000;
 
-interface InteractiveDialogSettings {
-    title: string;
-    buttonCloseText: string;
-}
-
-function showInteractiveDialog(settings: InteractiveDialogSettings): Promise<void> {
-    const dialogStore = useDialogStore();
-    return new Promise((resolve) => {
-        dialogStore.open(
-            "InteractiveDialog",
-            {
-                title: settings.title,
-                buttonCloseText: settings.buttonCloseText,
-                commandPlaceholder: i18n.getMessage("cliCommand"),
-            },
-            {
-                close: () => {
-                    dialogStore.close();
-                    resolve();
-                },
-            },
-        );
-    });
-}
-
-function setCliResponse(response: string[]): void {
-    const eol = "\n";
-    let output = eol;
-    for (const line of response) {
-        output += `${line}${eol}`;
-    }
-    const cliCommand = document.getElementById("cli-command");
-    if (cliCommand instanceof HTMLInputElement) {
-        cliCommand.value = "";
-    }
-    const cliResponse = document.getElementById("cli-response");
-    if (cliResponse) {
-        cliResponse.textContent = output;
+/**
+ * The command rebooted the FC. The session reconnects, as after a CLI save, or ends when the FC
+ * rebooted into a mode with no MSP. A lazy import: connection_session imports this module.
+ */
+async function followCliReboot(command: string): Promise<void> {
+    const session = await import("./connection_session");
+    if (cliRebootReturnsToFirmware(command)) {
+        session.prepareRebootReconnect().schedule();
+    } else {
+        session.endSessionForModeReboot();
     }
 }
 
@@ -73,32 +45,33 @@ function setCliResponse(response: string[]): void {
  * with its response shown in the dialog.
  */
 export function showCliPanel(): void {
-    void showInteractiveDialog({
-        title: i18n.getMessage("cliPanelTitle"),
-        buttonCloseText: i18n.getMessage("close"),
-    });
+    const dialogStore = useDialogStore();
+    // Ctrl+I can come again while the panel is open.
+    dialogStore.closeAll((dialog) => dialog.type === "InteractiveDialog");
 
-    // Wait for dialog to render before hooking up DOM elements
-    setTimeout(() => {
-        // clear response from previous session
-        const cliResponse = document.getElementById("cli-response");
-        if (cliResponse) {
-            cliResponse.textContent = "";
-        }
-
-        // cli-command input hook
-        const cliCommandInput = document.querySelector<HTMLInputElement>("input#cli-command");
-        if (cliCommandInput) {
-            cliCommandInput.onchange = function () {
-                const command = cliCommandInput.value;
-                if (!command) {
-                    return;
-                }
-                MSP.send_cli_command(command, (lines, error) => setCliResponse(error ? [error.message] : lines), {
-                    timeoutMs: CLI_PANEL_TIMEOUT_MS,
-                });
-            };
-            cliCommandInput.focus();
-        }
-    }, 100);
+    const panelId = dialogStore.open(
+        "InteractiveDialog",
+        {
+            title: i18n.getMessage("cliPanelTitle"),
+            buttonCloseText: i18n.getMessage("close"),
+            commandPlaceholder: i18n.getMessage("cliCommand"),
+            response: "",
+        },
+        {
+            command: (command: string) => {
+                MSP.send_cli_command(
+                    command,
+                    (lines, error) => {
+                        const response = error ? [error.message] : lines;
+                        dialogStore.updateProps(panelId, { response: ["", ...response, ""].join("\n") });
+                        if (!error && isCliRebootReply(lines)) {
+                            void followCliReboot(command);
+                        }
+                    },
+                    { timeoutMs: CLI_PANEL_TIMEOUT_MS },
+                );
+            },
+            close: () => dialogStore.close(panelId),
+        },
+    );
 }
