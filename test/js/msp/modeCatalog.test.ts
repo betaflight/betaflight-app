@@ -119,10 +119,8 @@ describe("MSP mode catalog", () => {
     });
 
     it.each([
-        ["1.49.0", 31, []],
+        ["1.44.0", 31, []],
         ["1.49.0", 32, [[BOX_IDS, [1]]]],
-        ["1.36.0", 32, [[BOX_IDS, [1]]]],
-        ["1.31.0", 32, []],
     ])("uses the correct last request for API %s with %s boxes", async (version, modeCount, tail) => {
         store.config.apiVersion = version;
         count = modeCount;
@@ -144,13 +142,16 @@ describe("MSP mode catalog", () => {
         expect(store.auxConfigIds).toEqual(ids);
     });
 
-    it("recovers from a delayed page-zero reply while requesting the next page", async () => {
+    it.each([
+        ["a delayed page-zero reply", namesPayload(names.slice(0, 32))],
+        ["an incomplete names reply", namesPayload(names.slice(32, 64)).slice(0, -1)],
+    ])("retries the page once after %s", async (_description, invalidNames) => {
         const respond = answer;
-        let stale = true;
+        let first = true;
         answer = (code, payload) => {
-            if (stale && code === BOX_NAMES && payload[0] === 1) {
-                stale = false;
-                reply(code, namesPayload(names.slice(0, 32)));
+            if (first && code === BOX_NAMES && payload[0] === 1) {
+                first = false;
+                reply(code, invalidNames);
             } else {
                 respond(code, payload);
             }
@@ -163,7 +164,7 @@ describe("MSP mode catalog", () => {
         expect(store.auxConfigIds).toEqual(ids);
     });
 
-    it.each(["duplicates", "mismatched names", "unsupported", "CRC", "disconnect"])(
+    it.each(["duplicates", "mismatched names", "incomplete names", "unsupported", "CRC", "disconnect"])(
         "never publishes a partial catalog after %s",
         async (failure) => {
             store.auxConfig = ["PREVIOUS"];
@@ -180,6 +181,8 @@ describe("MSP mode catalog", () => {
                     MSP.disconnect_cleanup();
                 } else if (failure === "mismatched names" && code === BOX_NAMES) {
                     reply(code, namesPayload(["SHORT"]));
+                } else if (failure === "incomplete names" && code === BOX_NAMES) {
+                    reply(code, namesPayload(names.slice(32, 64)).slice(0, -1));
                 } else {
                     respond(code, failure === "duplicates" ? [] : payload);
                 }
@@ -187,6 +190,9 @@ describe("MSP mode catalog", () => {
 
             const errorType = failure === "CRC" ? MspCrcError : failure === "disconnect" ? MspCancelledError : Error;
             await expect(helper.loadModeCatalog()).rejects.toBeInstanceOf(errorType);
+            if (failure === "incomplete names") {
+                expect(requests.filter(([code, payload]) => code === BOX_NAMES && payload[0] === 1)).toHaveLength(2);
+            }
             expect(store.auxConfig).toEqual(["PREVIOUS"]);
             expect(store.auxConfigIds).toEqual([17]);
         },

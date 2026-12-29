@@ -2812,7 +2812,14 @@
         "description": "Accessible label and placeholder for the Modes tab search field. Matches any part of a mode name from the second character."
     },
     "auxiliaryChainedLinks": {
-        "message": "A mode link cannot target a mode that is already linked to another mode."
+        "message": "{{mode}} cannot link to {{target}}, which is already linked to another mode."
+    },
+    "auxiliaryUnlistedMode": {
+        "message": "Unlisted mode (ID {{id}})"
+    },
+    "auxiliarySlotLimit": {
+        "message": "Too many ranges and links. The flight controller has {{count}} activation slots. Remove some before saving.",
+        "description": "Shown when the Modes tab needs more activation slots than are available. {{count}} is the slot count reported by the flight controller."
     },
     "auxiliaryLoadFailed": {
         "message": "Could not load flight modes and activation ranges. Reopen the Modes tab to try again."

@@ -49,17 +49,18 @@ export function useAuxiliarySave(
     const { saveToEeprom } = useReboot();
     const { openInfo } = useDialog();
 
+    const modeName = (id: number) =>
+        adjustBoxNameIfPeripheralWithModeID(
+            id,
+            fcStore.auxConfig[fcStore.auxConfigIds.indexOf(id)] ?? i18n.getMessage("auxiliaryUnlistedMode", { id }),
+        );
+
     const modesWithoutChannel = () =>
         modes
             .filter((mode) =>
                 mode.entries.some((entry) => entry.kind === "range" && entry.auxChannelIndex === AUTO_CHANNEL_INDEX),
             )
-            .map((mode) =>
-                adjustBoxNameIfPeripheralWithModeID(
-                    mode.id,
-                    fcStore.auxConfig[fcStore.auxConfigIds.indexOf(mode.id)] ?? String(mode.id),
-                ),
-            );
+            .map(({ id }) => modeName(id));
 
     const saveModes = async () => {
         const slotCount = requiredModeRangeCount.value;
@@ -77,14 +78,20 @@ export function useAuxiliarySave(
 
         return runSave(async () => {
             const { modeRanges, modeRangesExtra } = buildModeRangePayload(modes, slotCount, fcStore);
+            // The virtual FC reports zero activation slots.
             if (!useConnectionStore().virtualMode && modeRanges.length > slotCount) {
-                throw new Error("The mode assignments exceed the available activation range slots");
+                const message = i18n.getMessage("auxiliarySlotLimit", { count: slotCount });
+                throw withSaveFailureMessage(new Error(message), message);
             }
 
             const links = modeRangesExtra.filter(({ linkedTo }) => linkedTo !== 0);
             const linkedModeIds = new Set(links.map(({ id }) => id));
-            if (links.some(({ linkedTo }) => linkedModeIds.has(linkedTo))) {
-                const message = i18n.getMessage("auxiliaryChainedLinks");
+            const chainedLink = links.find(({ linkedTo }) => linkedModeIds.has(linkedTo));
+            if (chainedLink) {
+                const message = i18n.getMessage("auxiliaryChainedLinks", {
+                    mode: modeName(chainedLink.id),
+                    target: modeName(chainedLink.linkedTo),
+                });
                 throw withSaveFailureMessage(new Error(message), message);
             }
 

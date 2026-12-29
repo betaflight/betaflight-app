@@ -1,7 +1,29 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { ref } from "vue";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
+import { gui_log } from "../../../../src/js/gui_log";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useAuxiliarySave } from "../../../../src/composables/auxiliary/useAuxiliarySave";
 import type { Mode } from "../../../../src/js/utils/modeRanges";
@@ -14,7 +36,10 @@ vi.mock("../../../../src/composables/useReboot", () => ({ useReboot: () => ({ sa
 vi.mock("../../../../src/composables/useDialog", () => ({ useDialog: () => ({ openInfo }) }));
 vi.mock("../../../../src/js/gui_log", () => ({ gui_log: vi.fn() }));
 vi.mock("../../../../src/js/localization", () => ({
-    i18n: { getMessage: (key: string, params?: Record<string, string>) => (params ? `${key}:${params.modes}` : key) },
+    i18n: {
+        getMessage: (key: string, params?: Record<string, string | number>) =>
+            params ? `${key}:${Object.values(params).join(",")}` : key,
+    },
 }));
 
 const ARM: Mode = { id: 0, entries: [{ kind: "range", auxChannelIndex: 1, modeLogic: 0, sliderRange: [1700, 2100] }] };
@@ -95,8 +120,10 @@ describe("useAuxiliarySave", () => {
         expect(saveToEeprom).not.toHaveBeenCalled();
     });
 
-    it("rejects a chained link before EEPROM validation can delete its mode's assignments", async () => {
+    it("names both modes in a chained link before writing any slots", async () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
+        fcStore.auxConfig = ["ARM", "ANGLE", "HORIZON", "BEEPER"];
+        fcStore.auxConfigIds = [0, 1, 2, 13];
         const blank = { id: 0, auxChannelIndex: 0, range: { start: 900, end: 900 } };
         fcStore.modeRanges = [
             blank,
@@ -116,6 +143,7 @@ describe("useAuxiliarySave", () => {
         ];
 
         expect(await save(modes, 3)).toBe(false);
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("auxiliaryChainedLinks:BEEPER,HORIZON");
         expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
         expect(saveToEeprom).not.toHaveBeenCalled();
         expect(fcStore.modeRangesExtra.map(({ id }) => id)).toEqual([0, 1, 2]);
@@ -125,6 +153,7 @@ describe("useAuxiliarySave", () => {
         vi.spyOn(console, "error").mockImplementation(() => {});
 
         expect(await save([ARM, { ...ARM, id: 91 }], 1)).toBe(false);
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("auxiliarySlotLimit:1");
         expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
         expect(saveToEeprom).not.toHaveBeenCalled();
     });

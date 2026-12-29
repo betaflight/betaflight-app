@@ -222,7 +222,6 @@ function deliverResponse(callback: MspCallback, errorAware: boolean, frame: MspF
 }
 
 const BOX_PAGE_SIZE = 32;
-const BOX_PAGINATION_API_VERSION = "1.36.0";
 
 interface ModeCatalog {
     ids: number[];
@@ -235,7 +234,7 @@ function checkModeQueue(queue: MspRequest[]) {
     }
 }
 
-function isValidModePage(page: ModeCatalog, catalog: ModeCatalog, paginated: boolean): boolean {
+function isValidModePage(page: ModeCatalog, catalog: ModeCatalog): boolean {
     // MSP replies do not echo the page index. A delayed retry can deliver an earlier page.
     const repeatedNames =
         page.names.length === BOX_PAGE_SIZE &&
@@ -246,20 +245,17 @@ function isValidModePage(page: ModeCatalog, catalog: ModeCatalog, paginated: boo
         );
     return (
         page.ids.length === page.names.length &&
-        (!paginated || page.ids.length <= BOX_PAGE_SIZE) &&
+        page.ids.length <= BOX_PAGE_SIZE &&
         new Set(page.ids).size === page.ids.length &&
         !page.ids.some((id) => catalog.ids.includes(id)) &&
         !repeatedNames
     );
 }
 
-function readBoxNames(data: MspDataView): string[] {
+function readBoxNames(data: MspDataView): string[] | null {
     const bytes = new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
     const names = String.fromCodePoint(...bytes).split(";");
-    if (names.pop() !== "") {
-        throw new MspError("Incomplete MSP_BOXNAMES reply", MSPCodes.MSP_BOXNAMES);
-    }
-    return names;
+    return names.pop() === "" ? names : null;
 }
 
 class MspHelper {
@@ -642,7 +638,7 @@ class MspHelper {
         return promise;
     }
 
-    private async requestModePage(page: number, queue: MspRequest[]): Promise<ModeCatalog | undefined> {
+    private async requestModePage(page: number, queue: MspRequest[]): Promise<ModeCatalog | null | undefined> {
         const payload = page === 0 ? undefined : [page];
         const idReply = await MSP.promise(MSPCodes.MSP_BOXIDS, payload);
         checkModeQueue(queue);
@@ -664,12 +660,12 @@ class MspHelper {
         if (!nameReply || nameReply.unsupported) {
             throw new MspError("MSP_BOXNAMES was rejected", MSPCodes.MSP_BOXNAMES);
         }
-        return { ids, names: readBoxNames(nameReply.data) };
+        const names = readBoxNames(nameReply.data);
+        return names === null ? null : { ids, names };
     }
 
     private async fetchModeCatalog(queue: MspRequest[]) {
         const fcStore = useFlightControllerStore();
-        const paginated = fcStore.isApiVersionSupported(BOX_PAGINATION_API_VERSION);
         const catalog: ModeCatalog = { ids: [], names: [] };
         let page = 0;
         let retry = false;
@@ -677,11 +673,11 @@ class MspHelper {
         while (true) {
             const reply = await this.requestModePage(page, queue);
             checkModeQueue(queue);
-            if (!reply) {
+            if (reply === undefined) {
                 return;
             }
 
-            if (!isValidModePage(reply, catalog, paginated)) {
+            if (reply === null || !isValidModePage(reply, catalog)) {
                 if (retry) {
                     throw new MspError(`Invalid MSP mode catalog page ${page}`);
                 }
@@ -691,7 +687,7 @@ class MspHelper {
 
             catalog.ids.push(...reply.ids);
             catalog.names.push(...reply.names);
-            if (!paginated || reply.ids.length !== BOX_PAGE_SIZE) {
+            if (reply.ids.length !== BOX_PAGE_SIZE) {
                 break;
             }
             page++;
