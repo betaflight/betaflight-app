@@ -164,39 +164,48 @@ describe("MSP mode catalog", () => {
         expect(store.auxConfigIds).toEqual(ids);
     });
 
-    it.each(["duplicates", "mismatched names", "incomplete names", "unsupported", "CRC", "disconnect"])(
-        "never publishes a partial catalog after %s",
-        async (failure) => {
-            store.auxConfig = ["PREVIOUS"];
-            store.auxConfigIds = [17];
-            const respond = answer;
-            answer = (code, payload) => {
-                if (payload[0] !== 1) {
-                    respond(code, payload);
-                } else if (failure === "CRC") {
-                    reply(code, [], ">", true);
-                } else if (failure === "unsupported") {
-                    reply(code, [], "!");
-                } else if (failure === "disconnect") {
-                    MSP.disconnect_cleanup();
-                } else if (failure === "mismatched names" && code === BOX_NAMES) {
-                    reply(code, namesPayload(["SHORT"]));
-                } else if (failure === "incomplete names" && code === BOX_NAMES) {
-                    reply(code, namesPayload(names.slice(32, 64)).slice(0, -1));
-                } else {
-                    respond(code, failure === "duplicates" ? [] : payload);
-                }
-            };
-
-            const errorType = failure === "CRC" ? MspCrcError : failure === "disconnect" ? MspCancelledError : Error;
-            await expect(helper.loadModeCatalog()).rejects.toBeInstanceOf(errorType);
-            if (failure === "incomplete names") {
-                expect(requests.filter(([code, payload]) => code === BOX_NAMES && payload[0] === 1)).toHaveLength(2);
+    it.each([
+        "duplicate ID within the page",
+        "duplicate ID from an earlier page",
+        "mismatched names",
+        "incomplete names",
+        "unsupported",
+        "CRC",
+        "disconnect",
+    ])("never publishes a partial catalog after %s", async (failure) => {
+        store.auxConfig = ["PREVIOUS"];
+        store.auxConfigIds = [17];
+        const respond = answer;
+        answer = (code, payload) => {
+            if (payload[0] !== 1) {
+                respond(code, payload);
+            } else if (failure === "CRC") {
+                reply(code, [], ">", true);
+            } else if (failure === "unsupported") {
+                reply(code, [], "!");
+            } else if (failure === "disconnect") {
+                MSP.disconnect_cleanup();
+            } else if (failure === "duplicate ID within the page" && code === BOX_IDS) {
+                reply(code, [ids[33], ...ids.slice(33, 64)]);
+            } else if (failure === "duplicate ID from an earlier page" && code === BOX_IDS) {
+                reply(code, [ids[0], ...ids.slice(33, 64)]);
+            } else if (failure === "mismatched names" && code === BOX_NAMES) {
+                reply(code, namesPayload(["SHORT"]));
+            } else if (failure === "incomplete names" && code === BOX_NAMES) {
+                reply(code, namesPayload(names.slice(32, 64)).slice(0, -1));
+            } else {
+                respond(code, payload);
             }
-            expect(store.auxConfig).toEqual(["PREVIOUS"]);
-            expect(store.auxConfigIds).toEqual([17]);
-        },
-    );
+        };
+
+        const errorType = failure === "CRC" ? MspCrcError : failure === "disconnect" ? MspCancelledError : Error;
+        await expect(helper.loadModeCatalog()).rejects.toBeInstanceOf(errorType);
+        if (failure === "incomplete names") {
+            expect(requests.filter(([code, payload]) => code === BOX_NAMES && payload[0] === 1)).toHaveLength(2);
+        }
+        expect(store.auxConfig).toEqual(["PREVIOUS"]);
+        expect(store.auxConfigIds).toEqual([17]);
+    });
 
     it("keeps extended status flags at their box indexes and clears flags missing from the next status", () => {
         const status = (flags: number[]) =>

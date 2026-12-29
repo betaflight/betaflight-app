@@ -20,7 +20,9 @@
  */
 
 import type { Ref } from "vue";
+import MSP from "../../js/msp";
 import { mspHelper } from "../../js/msp/MSPHelper";
+import { isMspCancelled, MspCancelledError } from "../../js/msp/mspErrors";
 import { AUTO_CHANNEL_INDEX, buildModeRangePayload, type Mode } from "../../js/utils/modeRanges";
 import { i18n } from "../../js/localization";
 import adjustBoxNameIfPeripheralWithModeID from "../../js/peripherals";
@@ -30,10 +32,10 @@ import { useSaving, withSaveFailureMessage } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { useDialog } from "@/composables/useDialog";
 import type { DirtyState } from "@/composables/useDirtyState";
+import { loadAuxiliaryModeRanges } from "./useAuxiliaryData";
 
 /**
- * Save path for the Modes (Auxiliary) tab: marshal the edited modes into the store, send them
- * to the FC and persist to EEPROM. Refused up front while any range is still on "Auto", since
+ * Send the edited modes to the FC and persist them to EEPROM. Refused up front while any range is still on "Auto", since
  * the FC rejects a range without a channel and the save would abort part way through.
  * @param modes the tab's editable modes
  * @param requiredModeRangeCount the FC's slot count, undefined until loading succeeds
@@ -97,10 +99,24 @@ export function useAuxiliarySave(
 
             const savedSnapshot = takeSnapshot();
 
-            fcStore.modeRanges = modeRanges;
-            fcStore.modeRangesExtra = modeRangesExtra;
+            const queue = MSP.callbacks;
+            try {
+                await mspHelper.sendModeRanges({ modeRanges, modeRangesExtra });
+            } catch (error) {
+                if (queue === MSP.callbacks && !isMspCancelled(error)) {
+                    await loadAuxiliaryModeRanges().catch((readError: unknown) => {
+                        if (!isMspCancelled(readError)) {
+                            console.error("Failed to reload mode ranges", readError);
+                        }
+                    });
+                }
+                throw error;
+            }
 
-            await mspHelper.sendModeRanges();
+            if (queue !== MSP.callbacks) {
+                throw new MspCancelledError("MSP mode range save cleared");
+            }
+            fcStore.$patch({ modeRanges, modeRangesExtra });
             await saveToEeprom();
 
             // Only after a successful persist: refresh the dirty baseline.

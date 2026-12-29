@@ -43,7 +43,7 @@ import { updateTabList } from "../utils/updateTabList";
 import { showErrorDialog } from "../utils/showErrorDialog";
 import { OSD } from "../../components/tabs/osd/osd";
 import type { MspCallback, MspFrame, MspRequest, MspResponse } from "../msp";
-import type { CurrentMeterConfig, LedStripEntry } from "../../stores/fc.types";
+import type { CurrentMeterConfig, FcState, LedStripEntry } from "../../stores/fc.types";
 import type Features from "../Features";
 import type Beepers from "../Beepers";
 import { TABS } from "../tab_adapters";
@@ -230,7 +230,7 @@ interface ModeCatalog {
 
 function checkModeQueue(queue: MspRequest[]) {
     if (MSP.callbacks !== queue) {
-        throw new MspCancelledError("MSP mode catalog request cleared");
+        throw new MspCancelledError("MSP mode request cleared");
     }
 }
 
@@ -697,10 +697,9 @@ class MspHelper {
         fcStore.$patch({ auxConfig: catalog.names, auxConfigIds: catalog.ids });
     }
 
-    async sendModeRanges() {
-        const fcStore = useFlightControllerStore();
-        for (let modeRangeIndex = 0; modeRangeIndex < fcStore.modeRanges.length; modeRangeIndex++) {
-            const modeRange = fcStore.modeRanges[modeRangeIndex];
+    async sendModeRanges({ modeRanges, modeRangesExtra }: Pick<FcState, "modeRanges" | "modeRangesExtra">) {
+        const queue = MSP.callbacks;
+        for (const [modeRangeIndex, modeRange] of modeRanges.entries()) {
             const buffer = new MspBuffer();
 
             buffer
@@ -710,11 +709,12 @@ class MspHelper {
                 .push8((modeRange.range.start - 900) / 25)
                 .push8((modeRange.range.end - 900) / 25);
 
-            const modeRangeExtra = fcStore.modeRangesExtra[modeRangeIndex];
+            const modeRangeExtra = modeRangesExtra[modeRangeIndex];
 
             buffer.push8(modeRangeExtra.modeLogic).push8(modeRangeExtra.linkedTo);
 
             const reply = await MSP.promise(MSPCodes.MSP_SET_MODE_RANGE, buffer);
+            checkModeQueue(queue);
             if (reply?.unsupported) {
                 throw new MspError(`Mode range slot ${modeRangeIndex} was rejected`, MSPCodes.MSP_SET_MODE_RANGE);
             }
