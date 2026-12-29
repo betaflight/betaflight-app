@@ -21,6 +21,7 @@
 
 import { i18n } from "./localization";
 import { gui_log } from "./gui_log";
+import { logError } from "./utils/logError";
 import LoginApi from "./LoginApi";
 import UserApi, { type UserProfile } from "./UserApi";
 import { switchTab } from "./tab_switch";
@@ -125,7 +126,7 @@ class LoginManager {
             this.hideWaitingDialog();
         } catch (error) {
             this.hideWaitingDialog();
-            gui_log(`${i18n.getMessage("userCreatePasskeyFailed")}: ${error}`);
+            logError(i18n.getMessage("userCreatePasskeyFailed"), error);
             console.error("Create passkey error:", error);
             throw error;
         }
@@ -151,7 +152,7 @@ class LoginManager {
             this.hideWaitingDialog();
         } catch (error) {
             this.hideWaitingDialog();
-            gui_log(`${i18n.getMessage("userCreatePasskeyFailed")}: ${error}`);
+            logError(i18n.getMessage("userCreatePasskeyFailed"), error);
             console.error("Verify and create passkey error:", error);
             throw error;
         }
@@ -168,7 +169,7 @@ class LoginManager {
             this.hideWaitingDialog();
         } catch (error) {
             this.hideWaitingDialog();
-            gui_log(`${i18n.getMessage("userSendCodeFailed")}: ${error}`);
+            logError(i18n.getMessage("userSendCodeFailed"), error);
             console.error("Request verification code error:", error);
             throw error;
         }
@@ -192,7 +193,7 @@ class LoginManager {
             gui_log(i18n.getMessage("userLoginSuccess"));
         } catch (error) {
             this.hideWaitingDialog();
-            gui_log(`${i18n.getMessage("userLoginFailed")}: ${error}`);
+            logError(i18n.getMessage("userLoginFailed"), error);
             console.error("Email code login error:", error);
             throw error;
         }
@@ -217,7 +218,7 @@ class LoginManager {
             gui_log(i18n.getMessage("userLoginSuccess"));
         } catch (error) {
             this.hideWaitingDialog();
-            gui_log(`${i18n.getMessage("userLoginFailed")}: ${error}`);
+            logError(i18n.getMessage("userLoginFailed"), error);
             console.error("Login error:", error);
             throw error;
         }
@@ -249,7 +250,7 @@ class LoginManager {
             this._finishSession();
             gui_log(i18n.getMessage("userSignedOut"));
         } catch (error) {
-            gui_log(`${i18n.getMessage("userSignOutFailed")}: ${error}`);
+            logError(i18n.getMessage("userSignOutFailed"), error);
             console.error("Sign out error:", error);
         }
     }
