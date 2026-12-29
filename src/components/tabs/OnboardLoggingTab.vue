@@ -466,7 +466,6 @@ export default defineComponent({
         const saveProgress = ref(0);
         const saveCancelled = ref(false);
         const blockSize = ref(BLOCK_SIZE);
-        const writeError = ref(false);
 
         let sdcardTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -967,33 +966,35 @@ export default defineComponent({
                                 ).slice();
                                 uploadChunks?.push(bytes);
                                 const blob = new Blob([bytes]);
-                                FileSystem.writeChunck(openedFile, blob).then(() => {
-                                    if (saveCancelled.value || nextAddress >= maxBytes) {
-                                        if (saveCancelled.value) {
-                                            FileSystem.closeFile(openedFile);
-                                            dismissSavingDialog();
-                                        } else {
-                                            void finishSave({
-                                                openedFile,
-                                                uploadChunks,
-                                                name: uploadName,
-                                                startTime,
-                                                nextAddress,
-                                                totalBytesCompressed,
-                                                maxBytes,
-                                                eraseConnection,
-                                            });
+                                FileSystem.writeChunck(openedFile, blob)
+                                    .then(() => {
+                                        if (saveCancelled.value || nextAddress >= maxBytes) {
+                                            if (saveCancelled.value) {
+                                                FileSystem.closeFile(openedFile);
+                                                dismissSavingDialog();
+                                            } else {
+                                                void finishSave({
+                                                    openedFile,
+                                                    uploadChunks,
+                                                    name: uploadName,
+                                                    startTime,
+                                                    nextAddress,
+                                                    totalBytesCompressed,
+                                                    maxBytes,
+                                                    eraseConnection,
+                                                });
+                                            }
+                                            return;
                                         }
-                                        return;
-                                    }
 
-                                    if (writeError.value) {
-                                        dismissSavingDialog();
-                                        FileSystem.closeFile(openedFile);
-                                    } else {
                                         readDataflash(nextAddress, blockSize.value, onChunkRead);
-                                    }
-                                });
+                                    })
+                                    .catch((error) => {
+                                        console.error("Error writing blackbox file:", error);
+                                        gui_log(i18n.getMessage("dataflashFileWriteFailed"));
+                                        dismissSavingDialog();
+                                        FileSystem.closeFile(openedFile).catch(() => {});
+                                    });
                             } else {
                                 // Zero-byte block = end of file
                                 void finishSave({
@@ -1018,6 +1019,7 @@ export default defineComponent({
                     readDataflash(nextAddress, blockSize.value, onChunkRead);
                 } catch (error) {
                     console.error("Error saving blackbox file:", error);
+                    dismissSavingDialog();
                     gui_log(i18n.getMessage("dataflashFileWriteFailed"));
                     gui_log(
                         `<strong><span class="message-negative">${i18n.getMessage("error", {

@@ -366,6 +366,33 @@ describe("Onboard Logging flash save with cloud upload", () => {
         expect(mounted.vm.saveOpen).toBe(false);
     });
 
+    it("closes the dialog and keeps the flash when writing the local file fails", async () => {
+        vi.mocked(FileSystem.writeChunck).mockRejectedValueOnce(new Error("disk full"));
+        vi.mocked(FileSystem.closeFile).mockRejectedValueOnce(new Error("stream errored"));
+        const mounted = mountTab();
+        wrapper = mounted.wrapper;
+
+        await save(mounted.vm, true);
+
+        expect(gui_log).toHaveBeenCalledExactlyOnceWith("dataflashFileWriteFailed");
+        expect(FileSystem.closeFile).toHaveBeenCalledOnce();
+        expect(cloud.upload).not.toHaveBeenCalled();
+        expect(erase.start).not.toHaveBeenCalled();
+        expect(mounted.vm.saveOpen).toBe(false);
+    });
+
+    it("closes the dialog when the local file cannot be opened", async () => {
+        vi.mocked(FileSystem.openFile).mockRejectedValueOnce(new Error("no permission"));
+        const mounted = mountTab();
+        wrapper = mounted.wrapper;
+
+        await save(mounted.vm, true);
+
+        expect(gui_log).toHaveBeenCalledWith("dataflashFileWriteFailed");
+        expect(erase.start).not.toHaveBeenCalled();
+        expect(mounted.vm.saveOpen).toBe(false);
+    });
+
     describe("when the upload outlives the connection or the tab", () => {
         let finishUpload: () => void;
 
