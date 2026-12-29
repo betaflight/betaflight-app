@@ -32,7 +32,15 @@ If not, see <http://www.gnu.org/licenses/>.
             <USwitch v-model="autoScroll" size="xs" :label="$t('logAutoScroll')" />
         </div>
         <UiBox class="log-view__box">
-            <div ref="scrollArea" class="log-view__scroll selectable-text">
+            <div
+                ref="scrollArea"
+                class="log-view__scroll selectable-text"
+                role="log"
+                aria-live="polite"
+                aria-relevant="additions"
+                aria-atomic="false"
+                :aria-label="$t('tabLog')"
+            >
                 <p v-for="entry in store.entries" :key="entry.id" class="log-view__entry">
                     <span class="log-view__timestamp">{{ entry.timestamp }}</span>
                     <span v-html="entry.message"></span>
