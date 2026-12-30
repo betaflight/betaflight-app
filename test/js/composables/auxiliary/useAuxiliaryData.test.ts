@@ -28,7 +28,6 @@ import MSP from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
 import * as timers from "../../../../src/js/timers";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
-import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useAuxiliaryData } from "../../../../src/composables/auxiliary/useAuxiliaryData";
 
 vi.mock("../../../../src/js/msp", () => ({ default: { promise: vi.fn(), send_message: vi.fn() } }));
@@ -109,30 +108,14 @@ describe("useAuxiliaryData", () => {
         expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_MODE_RANGES_EXTRA);
     });
 
-    it("keeps the last complete ranges when the range-extra reply is truncated", async () => {
-        const fcStore = useFlightControllerStore();
-        const previousRange = { id: 13, auxChannelIndex: 1, range: { start: 1300, end: 1700 } };
-        const previousExtra = { id: 13, modeLogic: 0, linkedTo: 0 };
-        fcStore.modeRanges = [previousRange];
-        fcStore.modeRangesExtra = [previousExtra];
-        vi.mocked(MSP.promise).mockImplementation(async (code) => {
-            if (code === MSPCodes.MSP_MODE_RANGES) {
-                fcStore.modeRanges = [{ ...previousRange, id: 2 }];
-            } else if (code === MSPCodes.MSP_MODE_RANGES_EXTRA) {
-                fcStore.modeRangesExtra = [
-                    { ...previousExtra, id: 2 },
-                    { ...previousExtra, id: 0 },
-                ];
-            } else {
-                return;
-            }
-            const data = new MspDataView(new ArrayBuffer(4));
-            return { command: code, data, length: data.byteLength, crcError: false, unsupported: 0 };
-        });
-
+    it("rejects a truncated range-extra reply before enabling the tab", async () => {
+        const data = new MspDataView(Uint8Array.of(2, 0, 0, 0).buffer);
+        vi.mocked(MSP.promise).mockImplementation(async (code) =>
+            code === MSPCodes.MSP_MODE_RANGES_EXTRA
+                ? { command: code, data, length: data.byteLength, crcError: false, unsupported: 0 }
+                : undefined,
+        );
         await expect(mountData().data.loadAuxiliaryData()).rejects.toThrow("Invalid MSP_MODE_RANGES_EXTRA");
-        expect(fcStore.modeRanges).toEqual([previousRange]);
-        expect(fcStore.modeRangesExtra).toEqual([previousExtra]);
         expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP2_COMMON_SERIAL_CONFIG);
     });
 

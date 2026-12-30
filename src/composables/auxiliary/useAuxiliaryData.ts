@@ -21,47 +21,10 @@
 
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
-import { MspCancelledError, MspError } from "../../js/msp/mspErrors";
+import { MspError } from "../../js/msp/mspErrors";
 import { useFlightControllerStore } from "@/stores/fc";
 import { mspHelper } from "../../js/msp/MSPHelper";
 import { useInterval } from "@/composables/useInterval";
-
-export async function loadAuxiliaryModeRanges() {
-    const fcStore = useFlightControllerStore();
-    const queue = MSP.callbacks;
-    const previous = { modeRanges: fcStore.modeRanges, modeRangesExtra: fcStore.modeRangesExtra };
-
-    try {
-        const ranges = await MSP.promise(MSPCodes.MSP_MODE_RANGES);
-        if (queue !== MSP.callbacks) {
-            throw new MspCancelledError("MSP mode range load cleared");
-        }
-        if (ranges && (ranges.unsupported || ranges.length % 4 !== 0)) {
-            throw new MspError("Invalid MSP_MODE_RANGES reply", MSPCodes.MSP_MODE_RANGES);
-        }
-
-        const extra = await MSP.promise(MSPCodes.MSP_MODE_RANGES_EXTRA);
-        if (queue !== MSP.callbacks) {
-            throw new MspCancelledError("MSP mode range load cleared");
-        }
-        const { modeRanges, modeRangesExtra } = fcStore;
-        if (
-            extra &&
-            (extra.unsupported ||
-                extra.length !== 1 + 3 * modeRangesExtra.length ||
-                modeRanges.length !== modeRangesExtra.length ||
-                modeRanges.some(({ id }, index) => id !== modeRangesExtra[index].id))
-        ) {
-            throw new MspError("Invalid MSP_MODE_RANGES_EXTRA reply", MSPCodes.MSP_MODE_RANGES_EXTRA);
-        }
-    } catch (error) {
-        // The first reply can update its slots before the second reply fails.
-        if (queue === MSP.callbacks) {
-            fcStore.$patch(previous);
-        }
-        throw error;
-    }
-}
 
 /**
  * MSP traffic for the Modes (Auxiliary) tab: the initial load and the live RC / status polling.
@@ -73,7 +36,22 @@ export function useAuxiliaryData() {
     /** Fetch everything the tab renders from; the replies land in the flightController store. */
     const loadAuxiliaryData = async () => {
         await mspHelper.loadModeCatalog();
-        await loadAuxiliaryModeRanges();
+        const ranges = await MSP.promise(MSPCodes.MSP_MODE_RANGES);
+        if (ranges && (ranges.unsupported || ranges.length % 4 !== 0)) {
+            throw new MspError("Invalid MSP_MODE_RANGES reply", MSPCodes.MSP_MODE_RANGES);
+        }
+
+        const extra = await MSP.promise(MSPCodes.MSP_MODE_RANGES_EXTRA);
+        const { modeRanges, modeRangesExtra } = useFlightControllerStore();
+        if (
+            extra &&
+            (extra.unsupported ||
+                extra.length !== 1 + 3 * modeRangesExtra.length ||
+                modeRanges.length !== modeRangesExtra.length ||
+                modeRanges.some(({ id }, index) => id !== modeRangesExtra[index].id))
+        ) {
+            throw new MspError("Invalid MSP_MODE_RANGES_EXTRA reply", MSPCodes.MSP_MODE_RANGES_EXTRA);
+        }
         await MSP.promise(MSPCodes.MSP_RSSI_CONFIG);
         await MSP.promise(MSPCodes.MSP_RC);
         await MSP.promise(MSPCodes.MSP2_COMMON_SERIAL_CONFIG);

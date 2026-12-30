@@ -22,10 +22,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { ref } from "vue";
-import MSP from "../../../../src/js/msp";
-import MSPCodes from "../../../../src/js/msp/MSPCodes";
-import { MspDataView } from "../../../../src/js/msp/mspBytes";
-import { MspCancelledError, MspError } from "../../../../src/js/msp/mspErrors";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
 import { gui_log } from "../../../../src/js/gui_log";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
@@ -35,7 +31,6 @@ import type { Mode } from "../../../../src/js/utils/modeRanges";
 const saveToEeprom = vi.fn();
 const openInfo = vi.fn();
 
-vi.mock("../../../../src/js/msp", () => ({ default: { callbacks: [], promise: vi.fn() } }));
 vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { sendModeRanges: vi.fn() } }));
 vi.mock("../../../../src/composables/useReboot", () => ({ useReboot: () => ({ saveToEeprom }) }));
 vi.mock("../../../../src/composables/useDialog", () => ({ useDialog: () => ({ openInfo }) }));
@@ -169,66 +164,22 @@ describe("useAuxiliarySave", () => {
         expect(saveToEeprom).not.toHaveBeenCalled();
     });
 
-    it("reads back the accepted slots after a rejection and keeps the user's edits dirty", async () => {
-        const original = { id: 0, auxChannelIndex: 0, range: { start: 1400, end: 1600 } };
-        const unchanged = { id: 13, auxChannelIndex: 2, range: { start: 1300, end: 1700 } };
-        const accepted = { id: 0, auxChannelIndex: 1, range: { start: 1700, end: 2100 } };
-        fcStore.modeRanges = [original, unchanged];
-        const actualExtra = [
-            { id: 0, modeLogic: 0, linkedTo: 0 },
-            { id: 13, modeLogic: 0, linkedTo: 0 },
-        ];
-        fcStore.modeRangesExtra = [{ ...actualExtra[0], modeLogic: 1 }, actualExtra[1]];
-        const modes: Mode[] = [
-            ARM,
-            { id: 13, entries: [{ kind: "range", auxChannelIndex: 3, modeLogic: 1, sliderRange: [1500, 1900] }] },
-        ];
-        vi.mocked(mspHelper.sendModeRanges).mockRejectedValueOnce(
-            new MspError("Mode range slot 1 was rejected", MSPCodes.MSP_SET_MODE_RANGE),
-        );
-        vi.mocked(MSP.promise).mockImplementation(async (command) => {
-            if (command === MSPCodes.MSP_MODE_RANGES) {
-                fcStore.modeRanges = [accepted, unchanged];
-            } else if (command === MSPCodes.MSP_MODE_RANGES_EXTRA) {
-                fcStore.modeRangesExtra = actualExtra;
-            }
-            const length = command === MSPCodes.MSP_MODE_RANGES ? 8 : 7;
-            return {
-                command: command!,
-                data: new MspDataView(new ArrayBuffer(length)),
-                length,
-                crcError: false,
-                unsupported: 0,
-            };
-        });
+    it("leaves the store, the EEPROM and the baseline alone when the send fails", async () => {
+        const previous = { id: 0, auxChannelIndex: 0, range: { start: 1400, end: 1600 } };
+        const previousExtra = { id: 0, modeLogic: 1, linkedTo: 0 };
+        fcStore.modeRanges = [previous];
+        fcStore.modeRangesExtra = [previousExtra];
+        vi.mocked(mspHelper.sendModeRanges).mockRejectedValueOnce(new Error("MSP timeout"));
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const { saveModes, isSaving } = useAuxiliarySave(modes, ref(2), { takeSnapshot, markClean });
+        const { saveModes, isSaving } = useAuxiliarySave([ARM], ref(1), { takeSnapshot, markClean });
 
         expect(await saveModes()).toBe(false);
 
-        expect(vi.mocked(MSP.promise).mock.calls).toEqual([
-            [MSPCodes.MSP_MODE_RANGES],
-            [MSPCodes.MSP_MODE_RANGES_EXTRA],
-        ]);
-        expect(fcStore.modeRanges).toEqual([accepted, unchanged]);
-        expect(fcStore.modeRangesExtra).toEqual(actualExtra);
-        expect(modes[1].entries).toEqual([
-            { kind: "range", auxChannelIndex: 3, modeLogic: 1, sliderRange: [1500, 1900] },
-        ]);
+        expect(fcStore.modeRanges).toEqual([previous]);
+        expect(fcStore.modeRangesExtra).toEqual([previousExtra]);
         expect(saveToEeprom).not.toHaveBeenCalled();
         expect(markClean).not.toHaveBeenCalled();
         expect(isSaving.value).toBe(false);
-    });
-
-    it("does not read back slots when the write was cancelled by a disconnect", async () => {
-        vi.mocked(mspHelper.sendModeRanges).mockRejectedValueOnce(
-            new MspCancelledError("Disconnected", MSPCodes.MSP_SET_MODE_RANGE, "disconnected"),
-        );
-
-        expect(await save([ARM])).toBe(false);
-        expect(MSP.promise).not.toHaveBeenCalled();
-        expect(saveToEeprom).not.toHaveBeenCalled();
-        expect(markClean).not.toHaveBeenCalled();
     });
 
     it("leaves the baseline alone when the EEPROM write fails", async () => {

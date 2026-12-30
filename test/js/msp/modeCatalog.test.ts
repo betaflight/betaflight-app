@@ -26,7 +26,7 @@ import { serial } from "../../../src/js/serial";
 import MSPCodes from "../../../src/js/msp/MSPCodes";
 import MspHelper from "../../../src/js/msp/MSPHelper";
 import { MspBuffer } from "../../../src/js/msp/mspBytes";
-import { MspCancelledError, MspCrcError } from "../../../src/js/msp/mspErrors";
+import { MspCancelledError, MspCrcError, MspError } from "../../../src/js/msp/mspErrors";
 import { useFlightControllerStore } from "../../../src/stores/fc";
 
 const BOX_IDS = MSPCodes.MSP_BOXIDS;
@@ -205,6 +205,45 @@ describe("MSP mode catalog", () => {
         }
         expect(store.auxConfig).toEqual(["PREVIOUS"]);
         expect(store.auxConfigIds).toEqual([17]);
+    });
+
+    it("sends mode range and link bytes in slot order and stops on rejection or cancellation", async () => {
+        const slots = {
+            modeRanges: [
+                { id: 0, auxChannelIndex: 1, range: { start: 1700, end: 2100 } },
+                { id: 13, auxChannelIndex: 0, range: { start: 900, end: 900 } },
+                { id: 1, auxChannelIndex: 2, range: { start: 1300, end: 1700 } },
+            ],
+            modeRangesExtra: [
+                { id: 0, modeLogic: 0, linkedTo: 0 },
+                { id: 13, modeLogic: 1, linkedTo: 2 },
+                { id: 1, modeLogic: 0, linkedTo: 0 },
+            ],
+        };
+        const frames = [
+            [MSPCodes.MSP_SET_MODE_RANGE, [0, 0, 1, 32, 48, 0, 0]],
+            [MSPCodes.MSP_SET_MODE_RANGE, [1, 13, 0, 0, 0, 1, 2]],
+            [MSPCodes.MSP_SET_MODE_RANGE, [2, 1, 2, 16, 32, 0, 0]],
+        ];
+
+        answer = (code) => reply(code);
+        await helper.sendModeRanges(slots);
+        expect(requests).toEqual(frames);
+
+        requests = [];
+        answer = (code, [slot]) => reply(code, [], slot === 1 ? "!" : ">");
+        await expect(helper.sendModeRanges(slots)).rejects.toBeInstanceOf(MspError);
+        expect(requests).toEqual(frames.slice(0, 2));
+
+        requests = [];
+        answer = (code, [slot]) => {
+            reply(code);
+            if (slot === 1) {
+                MSP.callbacks_cleanup();
+            }
+        };
+        await expect(helper.sendModeRanges(slots)).rejects.toBeInstanceOf(MspCancelledError);
+        expect(requests).toEqual(frames.slice(0, 2));
     });
 
     it("keeps extended status flags at their box indexes and clears flags missing from the next status", () => {

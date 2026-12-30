@@ -20,9 +20,7 @@
  */
 
 import type { Ref } from "vue";
-import MSP from "../../js/msp";
 import { mspHelper } from "../../js/msp/MSPHelper";
-import { isMspCancelled, MspCancelledError } from "../../js/msp/mspErrors";
 import { AUTO_CHANNEL_INDEX, buildModeRangePayload, type Mode } from "../../js/utils/modeRanges";
 import { i18n } from "../../js/localization";
 import adjustBoxNameIfPeripheralWithModeID from "../../js/peripherals";
@@ -32,7 +30,6 @@ import { useSaving, withSaveFailureMessage } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { useDialog } from "@/composables/useDialog";
 import type { DirtyState } from "@/composables/useDirtyState";
-import { loadAuxiliaryModeRanges } from "./useAuxiliaryData";
 
 /**
  * Send the edited modes to the FC and persist them to EEPROM. Refused up front while any range is still on "Auto", since
@@ -99,23 +96,7 @@ export function useAuxiliarySave(
 
             const savedSnapshot = takeSnapshot();
 
-            const queue = MSP.callbacks;
-            try {
-                await mspHelper.sendModeRanges({ modeRanges, modeRangesExtra });
-            } catch (error) {
-                if (queue === MSP.callbacks && !isMspCancelled(error)) {
-                    await loadAuxiliaryModeRanges().catch((readError: unknown) => {
-                        if (!isMspCancelled(readError)) {
-                            console.error("Failed to reload mode ranges", readError);
-                        }
-                    });
-                }
-                throw error;
-            }
-
-            if (queue !== MSP.callbacks) {
-                throw new MspCancelledError("MSP mode range save cleared");
-            }
+            await mspHelper.sendModeRanges({ modeRanges, modeRangesExtra });
             fcStore.$patch({ modeRanges, modeRangesExtra });
             await saveToEeprom();
 
