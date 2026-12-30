@@ -510,7 +510,7 @@ async function checkReportProblems() {
 
     if (apiVersionTooNew) {
         const message = i18n.getMessage(
-            !isNativeShell() ? "firmwareApiVersionUnsupportedWeb" : "firmwareApiVersionUnsupportedInstalled",
+            isNativeShell() ? "firmwareApiVersionUnsupportedInstalled" : "firmwareApiVersionUnsupportedWeb",
             [useAppInfoStore().displayVersion, fcStore.config.flightControllerVersion],
         );
         openWarningDialog(message);
