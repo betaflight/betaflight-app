@@ -67,7 +67,7 @@ import { isMspCancelled } from "./msp/mspErrors";
 import { TABS } from "./tab_adapters";
 import { addTimeout } from "./timers";
 import { showCliPanel } from "./cli_panel";
-import { isPwaContext } from "./utils/checkCompatibility";
+import { isNativeShell } from "./utils/checkCompatibility";
 import {
     DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED,
     DEFAULT_ALLOWED_TABS,
@@ -510,7 +510,7 @@ async function checkReportProblems() {
 
     if (apiVersionTooNew) {
         const message = i18n.getMessage(
-            isPwaContext() ? "firmwareApiVersionUnsupportedWeb" : "firmwareApiVersionUnsupportedInstalled",
+            !isNativeShell() ? "firmwareApiVersionUnsupportedWeb" : "firmwareApiVersionUnsupportedInstalled",
             [useAppInfoStore().displayVersion, fcStore.config.flightControllerVersion],
         );
         openWarningDialog(message);

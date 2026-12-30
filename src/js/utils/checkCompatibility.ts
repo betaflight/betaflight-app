@@ -128,6 +128,13 @@ export function isTauri(): boolean {
 }
 
 /**
+ * @returns Whether running inside a native app shell.
+ */
+export function isNativeShell(): boolean {
+    return Capacitor.isNativePlatform() || isTauri();
+}
+
+/**
  * @returns Whether running inside a Tauri shell on macOS.
  */
 export function isTauriMacOS(): boolean {

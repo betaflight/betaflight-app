@@ -132,8 +132,11 @@ describe("loopback mock FC", () => {
             () => expect(useDialogStore().activeDialog?.type).toBe("InformationDialog"),
             { timeout: 2000 },
         );
+        await vi.waitFor(() => expect(getConnectionState().state).toBe(State.CONNECTED), { timeout: 2000 });
+        expect(useConnectionStore().connectionValid).toBe(true);
 
         const dialogs = useDialogStore();
+        expect(dialogs.activeDialog?.type).toBe("InformationDialog");
         expect(dialogs.dialogs.some(({ type }) => type === "ReportProblemsDialog")).toBe(false);
         const dialog = dialogs.activeDialog;
         expect(dialog?.props.text).toBe(messageKey);
@@ -150,6 +153,15 @@ describe("loopback mock FC", () => {
     it("shows installed-app update guidance when the FC MSP API is newer than supported", async () => {
         vi.stubGlobal("__TAURI_INTERNALS__", {});
         await expectUnsupportedApiWarning("firmwareApiVersionUnsupportedInstalled");
+    });
+
+    it("shows web update guidance in an embedded browser deployment", async () => {
+        document.head.insertAdjacentHTML("beforeend", '<meta name="bf-transport" content="websocket">');
+        try {
+            await expectUnsupportedApiWarning("firmwareApiVersionUnsupportedWeb");
+        } finally {
+            document.querySelector('meta[name="bf-transport"]')?.remove();
+        }
     });
 
     it("copies the connection timestamp to the global CONNECTION object, and clears it on disconnect", async () => {
