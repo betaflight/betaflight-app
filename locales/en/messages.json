@@ -447,9 +447,6 @@
     "checkForConfiguratorUnstableVersions": {
         "message": "Show update notifications for unstable versions of the app"
     },
-    "configuratorUpdateHelp": {
-        "message": "When internet is available, the app should automatically ask for available updates."
-    },
     "rebootFlightController": {
         "message": "Rebooting flight controller, reconnect when ready"
     },
