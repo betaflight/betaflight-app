@@ -334,8 +334,13 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
      * vehicle, except on Betaflight before 2027.6. That firmware denies -1 and starts at the first item for 0.
      */
     async function startMission(lastItem: number): Promise<CommandResult> {
+        const target = client;
         const result = await command(MAV_CMD.MISSION_START, [FIRST_ITEM, lastItem]);
-        return result.result === MAV_RESULT.DENIED ? command(MAV_CMD.MISSION_START, [DEFAULT_ITEM, lastItem]) : result;
+        // Another vehicle can take over in the chunk that has the answer.
+        if (result.result !== MAV_RESULT.DENIED || client !== target) {
+            return result;
+        }
+        return command(MAV_CMD.MISSION_START, [DEFAULT_ITEM, lastItem]);
     }
 
     /** Overrides the guided and mission ground speed; null returns to the vehicle's default. */

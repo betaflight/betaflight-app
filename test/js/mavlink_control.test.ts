@@ -679,6 +679,30 @@ describe("guided commands", () => {
         expect(missionStarts()).toEqual([-1, 0]);
     });
 
+    it("does not start the mission of a vehicle that takes over in the same chunk as the denial", async () => {
+        vehicle.ignore.COMMAND_LONG = 1;
+        const pending = control.startMission(4);
+        const denial = vehicleFrame(
+            "COMMAND_ACK",
+            {
+                command: MAV_CMD.MISSION_START,
+                result: MAV_RESULT.DENIED,
+                progress: 0,
+                result_param2: 0,
+                target_system: 255,
+                target_component: 190,
+            },
+            { seq: 50 },
+        );
+        const replacement = vehicleHeartbeat({ seq: 51 }, MAV_AUTOPILOT.ARDUPILOTMEGA);
+        const chunk = new Uint8Array(denial.length + replacement.length);
+        chunk.set(denial);
+        chunk.set(replacement, denial.length);
+        transport.receive(chunk);
+        expect((await pending).result).toBe(MAV_RESULT.DENIED);
+        expect(missionStarts()).toEqual([-1]);
+    });
+
     it.each([MAV_RESULT.ACCEPTED, MAV_RESULT.TEMPORARILY_REJECTED, MAV_RESULT.FAILED, MAV_RESULT.UNSUPPORTED])(
         "sends one mission start when the vehicle answers %i",
         async (result) => {
