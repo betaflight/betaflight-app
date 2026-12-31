@@ -1129,6 +1129,9 @@ async function processBuildConfiguration() {
         try {
             await MSP.promise(MSPCodes.MSP2_GET_TEXT, mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.BUILDKEY));
         } catch (error) {
+            if (isMspCancelled(error)) {
+                return;
+            }
             console.error("Failed to request build key:", error);
         }
         gui_log(i18n.getMessage("buildKey", fcStore.config.buildKey));
@@ -1141,13 +1144,19 @@ async function processBuildConfiguration() {
             semver.lt(fcStore.config.apiVersion, API_VERSION_1_46)
         ) {
             const buildApi = new BuildApi();
+            const attempt = handshakeAttempt;
+            let options;
             try {
-                const options = await buildApi.requestBuildOptions(fcStore.config.buildKey);
-                if (options) {
-                    fcStore.config.buildOptions = options?.request?.options ?? [];
-                }
+                options = await buildApi.requestBuildOptions(fcStore.config.buildKey);
             } catch (error) {
                 console.error("Failed to request build options: ", error);
+            }
+            // The link closed or opened again during the request: this handshake is stale.
+            if (attempt !== handshakeAttempt) {
+                return;
+            }
+            if (options) {
+                fcStore.config.buildOptions = options?.request?.options ?? [];
             }
         }
     }
@@ -1192,6 +1201,9 @@ async function processCraftName() {
             await MSP.promise(MSPCodes.MSP_NAME);
         }
     } catch (error) {
+        if (isMspCancelled(error)) {
+            return;
+        }
         console.error("Failed to request craft name:", error);
     }
 
@@ -1211,6 +1223,9 @@ async function processCraftName() {
                 mspHelper!.crunch(MSPCodes.MSP2_GET_TEXT, MSP2TextType.PILOT_NAME),
             );
         } catch (error) {
+            if (isMspCancelled(error)) {
+                return;
+            }
             console.error("Failed to request pilot name:", error);
         }
     }
@@ -1233,7 +1248,6 @@ async function disableArmingUnlessArmed() {
     removeTimeout("connecting");
     setConnectionTimeout();
 
-    const attempt = handshakeAttempt;
     let questionKey: string | null = null;
     try {
         // The mode in the store dates from the start of the handshake, so read it again.
@@ -1246,11 +1260,6 @@ async function disableArmingUnlessArmed() {
         }
         console.error("Failed to read the armed state:", error);
         questionKey = "connectArmedStateUnknownText";
-    }
-
-    // The link closed or a disconnect started during the read: this handshake is stale.
-    if (attempt !== handshakeAttempt) {
-        return;
     }
 
     if (questionKey) {
