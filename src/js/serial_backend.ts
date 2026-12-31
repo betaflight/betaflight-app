@@ -52,6 +52,7 @@ import { unmountVueTab } from "./vue_tab_mounter";
 import { selectDefaultTabWhenConnected, switchTab } from "./tab_switch";
 import { useConnectionStore } from "../stores/connection";
 import { useDialogStore } from "../stores/dialog";
+import { readArmed } from "./msp/armedState";
 import { isMspCancelled } from "./msp/mspErrors";
 import { TABS, tabSwitchCleanup } from "./tab_adapters";
 import { addTimeout, killAllIntervals, killAllTimeouts, removeTimeout } from "./timers";
@@ -91,6 +92,10 @@ let connectionTimeoutPending = false;
 // Tracked so an intentional disconnect during the reboot window can cancel it — otherwise the
 // retry would resurrect a connection the user just cancelled.
 let rebootReconnectTimerId: ReturnType<typeof setTimeout> | ReturnType<typeof setInterval> | false = false;
+// Changes on each open and each reset, so that a handshake step that waits can tell it is stale.
+let handshakeAttempt = 0;
+// The question that the handshake waits for. It closes with the handshake.
+let handshakeQuestionId: number | null = null;
 
 // The transport-open flag formerly stored here as `isConnected` now lives in
 // the connection state — read via `getConnectionState().linkOpen`, mutated via setLinkOpen.
@@ -341,11 +346,22 @@ function closeRebootDialog() {
     }
 }
 
+/** The handshake takes no more steps: a step that waits sees a stale attempt, and the question closes. */
+function endHandshakeAttempt() {
+    handshakeAttempt++;
+    if (handshakeQuestionId !== null) {
+        useDialogStore().close(handshakeQuestionId);
+        handshakeQuestionId = null;
+    }
+}
+
 function prepareDisconnect() {
     // Mark this as an intentional disconnect so the later protocol "disconnect" event
     // (handled by onClosed) does not run the unexpected-disconnect teardown on top of
     // finishClose(). Covers both the Disconnect button and the removedDevice route.
     getConnectionState().markIntentionalDisconnect();
+    // The link stays open until the FC releases arming, so the handshake must not disarm the craft.
+    endHandshakeAttempt();
 
     // Cancel any in-flight reboot reconnect so a user-initiated disconnect during the reboot
     // window is not undone by a retry. (The reboot retry itself reconnects via beginConnect,
@@ -806,6 +822,7 @@ function resetConnection() {
     connectionStore.connectionValid = false;
     connectionStore.cliValid = false;
     connectionStore.cliActive = false;
+    endHandshakeAttempt();
 
     // unlock port select & baud
     DeviceHandler.devicePickerDisabled = false;
@@ -895,6 +912,7 @@ function read_serial_adapter(event: Event) {
 }
 
 function onOpen(openInfo: unknown) {
+    handshakeAttempt++;
     const connectionStore = useConnectionStore();
     const fcStore = useFlightControllerStore();
     if (openInfo) {
@@ -1198,7 +1216,82 @@ async function processCraftName() {
     }
 
     fcStore.config.armingDisabled = false;
-    mspHelper!.disableArming(setRtc);
+    await disableArmingUnlessArmed();
+}
+
+/**
+ * Disables arming for the MSP session, which makes the firmware disarm an armed craft. When the FC
+ * is armed, or does not report its state, the user decides first.
+ */
+async function disableArmingUnlessArmed() {
+    if (useConnectionStore().virtualMode) {
+        mspHelper!.disableArming(setRtc);
+        return;
+    }
+
+    // A full timeout for the status read, so that a silent FC gives the question.
+    removeTimeout("connecting");
+    setConnectionTimeout();
+
+    const attempt = handshakeAttempt;
+    let questionKey: string | null = null;
+    try {
+        // The mode in the store dates from the start of the handshake, so read it again.
+        if (await readArmed()) {
+            questionKey = "connectArmedText";
+        }
+    } catch (error) {
+        if (isMspCancelled(error)) {
+            return;
+        }
+        console.error("Failed to read the armed state:", error);
+        questionKey = "connectArmedStateUnknownText";
+    }
+
+    // The link closed or a disconnect started during the read: this handshake is stale.
+    if (attempt !== handshakeAttempt) {
+        return;
+    }
+
+    if (questionKey) {
+        askToDisarm(questionKey);
+    } else {
+        mspHelper!.disableArming(setRtc);
+    }
+}
+
+function askToDisarm(textKey: string) {
+    const attempt = handshakeAttempt;
+    const dialogStore = useDialogStore();
+    removeTimeout("connecting");
+    const questionId = dialogStore.open(
+        "YesNoDialog",
+        {
+            title: i18n.getMessage("connectArmedTitle"),
+            text: i18n.getMessage(textKey),
+            yesText: i18n.getMessage("connectArmedConfirm"),
+            noText: i18n.getMessage("disconnect"),
+            destructive: true,
+        },
+        {
+            yes: () => {
+                dialogStore.close(questionId);
+                // The link closed while the question was open: this handshake is stale.
+                if (attempt !== handshakeAttempt) {
+                    return;
+                }
+                setConnectionTimeout();
+                mspHelper!.disableArming(setRtc);
+            },
+            no: () => {
+                dialogStore.close(questionId);
+                if (attempt === handshakeAttempt) {
+                    connectDisconnect();
+                }
+            },
+        },
+    );
+    handshakeQuestionId = questionId;
 }
 
 function setRtc() {

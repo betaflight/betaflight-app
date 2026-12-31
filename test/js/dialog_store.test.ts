@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import { useDialogStore } from "../../src/stores/dialog";
 
@@ -29,10 +29,6 @@ describe("dialog store", () => {
     beforeEach(() => {
         setActivePinia(createPinia());
         store = useDialogStore();
-    });
-
-    afterEach(() => {
-        vi.useRealTimers();
     });
 
     it("starts with no dialog open", () => {
@@ -54,13 +50,12 @@ describe("dialog store", () => {
             expect(store.activeDialog?.listeners.no).toBe(no);
         });
 
-        it("stamps the dialog with the time it opened", () => {
-            vi.useFakeTimers();
-            vi.setSystemTime(new Date("2026-01-02T03:04:05Z"));
+        it("returns a different id for each dialog", () => {
+            const first = store.open("WaitDialog");
+            const second = store.open("RebootDialog");
 
-            store.open("WaitDialog");
-
-            expect(store.activeDialog?.id).toBe(Date.parse("2026-01-02T03:04:05Z"));
+            expect(second).not.toBe(first);
+            expect(store.activeDialog?.id).toBe(second);
         });
 
         it("defaults to empty props and listeners", () => {
@@ -90,6 +85,23 @@ describe("dialog store", () => {
     });
 
     describe("close", () => {
+        it("closes the dialog with the given id", () => {
+            const id = store.open("YesNoDialog", { title: "Question" });
+
+            store.close(id);
+
+            expect(store.activeDialog).toBeNull();
+        });
+
+        it("leaves another dialog open when the id was replaced", () => {
+            const first = store.open("YesNoDialog", { title: "First" });
+            store.open("InformationDialog", { title: "Second" });
+
+            store.close(first);
+
+            expect(store.activeDialog?.props.title).toBe("Second");
+        });
+
         it("clears the open dialog", () => {
             store.open("InformationDialog", { title: "Title" });
 

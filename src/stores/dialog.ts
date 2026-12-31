@@ -55,18 +55,23 @@ export interface ActiveDialog {
 
 export const useDialogStore = defineStore("dialog", () => {
     const activeDialog = ref<ActiveDialog | null>(null);
+    let lastId = 0;
 
-    function open(type: DialogType, props: DialogProps = {}, listeners: DialogListeners = {}): void {
-        activeDialog.value = {
-            id: Date.now(), // specific ID if we want to track stack later
-            type,
-            props,
-            listeners,
-        };
+    /** @returns the id for close() */
+    function open(type: DialogType, props: DialogProps = {}, listeners: DialogListeners = {}): number {
+        const id = ++lastId;
+        activeDialog.value = { id, type, props, listeners };
+        return id;
     }
 
-    function close(): void {
-        activeDialog.value = null;
+    /**
+     * Closes the open dialog. Code that closes a dialog later passes its id: another dialog can have
+     * replaced it by then.
+     */
+    function close(id?: number): void {
+        if (id === undefined || activeDialog.value?.id === id) {
+            activeDialog.value = null;
+        }
     }
 
     function updateProps(newProps: DialogProps): void {
