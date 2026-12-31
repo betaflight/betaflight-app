@@ -188,6 +188,11 @@ function validatePositionalWaypoint(waypointData: WaypointInput): boolean {
     return true;
 }
 
+function stopEditing() {
+    state.editingWaypointUid = null;
+    state.showEditorDialog = false;
+}
+
 export function useFlightPlan() {
     // Validate waypoint data
     const validateWaypoint = (waypointData: WaypointInput) => {
@@ -321,7 +326,7 @@ export function useFlightPlan() {
             state.selectedWaypointUid = null;
         }
         if (state.editingWaypointUid === uid) {
-            state.editingWaypointUid = null;
+            stopEditing();
         }
 
         savePlan();
@@ -371,12 +376,12 @@ export function useFlightPlan() {
                 state.selectedWaypointUid = null;
             }
             if (state.editingWaypointUid && uidsToClear.has(state.editingWaypointUid)) {
-                state.editingWaypointUid = null;
+                stopEditing();
             }
         } else {
             state.waypoints = [];
             state.selectedWaypointUid = null;
-            state.editingWaypointUid = null;
+            stopEditing();
         }
         savePlan();
         gui_log(i18n.getMessage("flightPlanCleared"));
@@ -512,7 +517,7 @@ export function useFlightPlan() {
 
             state.waypoints = waypoints;
             state.selectedWaypointUid = null;
-            state.editingWaypointUid = null;
+            stopEditing();
 
             if (waypoints.length > 0) {
                 gui_log(i18n.getMessage("flightPlanLoadedFromFC"));

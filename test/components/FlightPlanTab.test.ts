@@ -185,6 +185,39 @@ describe("FlightPlanTab clear flow", () => {
         wrapper.unmount();
     });
 
+    it("closes the editor only when the pending FC clear removes the waypoint in it", async () => {
+        let resolveClear: (() => void) | undefined;
+        sendCliCommandMock.mockImplementation((cmd: string, cb?: (lines: string[], err?: Error | null) => void) => {
+            if (cmd === "waypoint clear") {
+                resolveClear = () => cb?.(["ok"], null);
+                return;
+            }
+            cb?.(["ok"], null);
+        });
+        const { wrapper, plan } = await mountTab();
+
+        await triggerClearConfirm(wrapper);
+        plan.editWaypoint(plan.waypoints.value[0].uid);
+        expect(plan.showEditorDialog.value).toBe(true);
+        resolveClear?.();
+        await flushPromises();
+
+        expect(plan.waypoints.value).toHaveLength(0);
+        expect(plan.editingWaypointUid.value).toBeNull();
+        expect(plan.showEditorDialog.value).toBe(false);
+
+        plan.addWaypoint({ latitude: 52.1, longitude: 5.1, altitude: 100, speed: 10, type: "flyover" });
+        await flushPromises();
+        await triggerClearConfirm(wrapper);
+        plan.openAddWaypoint();
+        resolveClear?.();
+        await flushPromises();
+
+        expect(plan.waypoints.value).toHaveLength(0);
+        expect(plan.showEditorDialog.value).toBe(true);
+        wrapper.unmount();
+    });
+
     it("clears local plan directly when disconnected", async () => {
         connectionState.connectionValid = false;
 
