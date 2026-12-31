@@ -713,6 +713,7 @@ const generateSegmentSamples = (segmentsToFetch: SegmentToFetch[]) => {
 // Fetch elevations in batches, in feet
 const fetchElevationBatches = async (samplesToFetch: SampleToFetch[]) => {
     const allElevations: number[] = [];
+    let attribution: string | null = null;
 
     for (let i = 0; i < samplesToFetch.length; i += MAX_ELEVATION_POINTS) {
         const batch = samplesToFetch.slice(i, i + MAX_ELEVATION_POINTS);
@@ -725,10 +726,10 @@ const fetchElevationBatches = async (samplesToFetch: SampleToFetch[]) => {
             throw new Error("Elevation lookup answered without an elevation for every point");
         }
         allElevations.push(...elevations.map((elevation) => Math.round(elevation * METERS_TO_FEET)));
-        groundAttribution.value = report.attribution ?? null;
+        attribution = report.attribution ?? null;
     }
 
-    return allElevations;
+    return { allElevations, attribution };
 };
 
 // Cache fetched segments and produce absolute-distance samples
@@ -788,16 +789,19 @@ const fetchGroundElevation = async () => {
     try {
         const { segmentsToFetch, cachedSamples } = partitionSegments();
         const allSegmentSamples = [...cachedSamples];
+        let attribution = groundAttribution.value;
 
         if (segmentsToFetch.length > 0) {
             const { samplesToFetch, segmentSampleRanges } = generateSegmentSamples(segmentsToFetch);
-            const allElevations = await fetchElevationBatches(samplesToFetch);
-            allSegmentSamples.push(...cacheAndMergeSamples(segmentSampleRanges, samplesToFetch, allElevations));
+            const lookup = await fetchElevationBatches(samplesToFetch);
+            attribution = lookup.attribution;
+            allSegmentSamples.push(...cacheAndMergeSamples(segmentSampleRanges, samplesToFetch, lookup.allElevations));
         }
 
         if (currentSeq === elevationFetchSeq.value) {
             allSegmentSamples.sort((a, b) => a.distance - b.distance);
             terrainSamples.value = allSegmentSamples;
+            groundAttribution.value = attribution;
             groundLookupFailed.value = false;
 
             if (allSegmentSamples.length > 0) {

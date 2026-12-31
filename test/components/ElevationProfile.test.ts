@@ -42,12 +42,12 @@ let shortAnswer = false;
 
 const pointsOf = (url: unknown) => new URL(String(url)).searchParams.get("points")!.split(";");
 /** The preflight service's answer: the same ground, in metres, under each asked point but the missing ones. */
-const elevationsAnswer = (url: unknown, meters: number, missing = 0) =>
+const elevationsAnswer = (url: unknown, meters: number, missing = 0, attribution = "Test DEM") =>
     Response.json({
         elevations: pointsOf(url)
             .slice(missing)
             .map(() => meters),
-        attribution: "Test DEM",
+        attribution,
     });
 
 async function mountProfile(altitudes: number[], fields: Record<string, unknown>[] = []) {
@@ -192,6 +192,18 @@ describe("ElevationProfile", () => {
         expect(asked).toEqual([100, 56]);
         // 800 m at the last waypoint.
         expect(wrapper.text()).toMatch(/flightPlanMaxGroundElev:\s*2625 ft/);
+        // The ground rises all along the route: on the chart, every point is right of and not below the last.
+        const numbers = wrapper
+            .find(".terrain-line")
+            .attributes("d")!
+            .match(/-?[\d.]+/g)!
+            .map(Number);
+        const xs = numbers.filter((_, index) => index % 2 === 0);
+        const ys = numbers.filter((_, index) => index % 2 === 1);
+        expect(xs).toHaveLength(156);
+        expect(xs).toEqual([...xs].sort((a, b) => a - b));
+        expect(ys).toEqual([...ys].sort((a, b) => b - a));
+        expect(ys[0]! - ys.at(-1)!).toBeGreaterThan(10);
     });
 
     it("shows no credit without ground", async () => {
@@ -244,11 +256,11 @@ describe("ElevationProfile", () => {
     });
 
     /** Holds the next lookup back; the returned function answers it with this ground, in metres. */
-    function holdNextLookup(meters: number) {
+    function holdNextLookup(meters: number, attribution?: string) {
         let answer = () => {};
         vi.mocked(fetch).mockImplementationOnce((url) => {
             return new Promise((resolve) => {
-                answer = () => resolve(elevationsAnswer(url, meters));
+                answer = () => resolve(elevationsAnswer(url, meters, 0, attribution));
             });
         });
         return () => answer();
@@ -278,6 +290,19 @@ describe("ElevationProfile", () => {
         moveSecondWaypoint({ altitude: 250 });
         await settle();
         expect(wrapper.text()).toMatch(/flightPlanMaxGroundElev:\s*984 ft/);
+    });
+
+    it("keeps the credit of the ground it shows when an older lookup is answered late", async () => {
+        groundMeters = 100;
+        const wrapper = await mountProfile([100, 200]);
+        const answerFirst = holdNextLookup(100, "Old DEM");
+        moveSecondWaypoint({ latitude: 31.6 });
+        await flushPromises();
+        moveSecondWaypoint({ latitude: 31.7 });
+        await settle();
+        answerFirst();
+        await settle();
+        expect(wrapper.find('[data-testid="elevation-ground-credit"]').text()).toContain("Test DEM");
     });
 
     // Told by sight only: every edit that changes a leg starts a lookup, which would be read out each time.
