@@ -220,11 +220,12 @@ vi.mock("../../src/js/sensor_helpers", () => ({ __esModule: true, have_sensor: (
 vi.mock("../../src/js/utils/updateTabList", () => ({ __esModule: true, updateTabList: vi.fn() }));
 vi.mock("../../src/js/utils/applyExpertMode", () => ({ __esModule: true, applyExpertMode: vi.fn() }));
 vi.mock("../../src/js/ConfigStorage", () => ({ __esModule: true, get: () => ({}), set: vi.fn() }));
-vi.mock("../../src/js/utils/connection", () => ({ __esModule: true, ispConnected: () => false }));
+vi.mock("../../src/js/utils/connection", () => ({ __esModule: true, ispConnected: vi.fn(() => false) }));
 vi.mock("../../src/components/eventBus", () => ({
     __esModule: true,
     EventBus: { $on: vi.fn(), $emit: vi.fn() },
 }));
+vi.mock("../../src/js/msp/armedState", () => ({ __esModule: true, readArmed: vi.fn() }));
 
 import {
     cancelRebootReconnect,
@@ -242,6 +243,10 @@ import { EventBus } from "../../src/components/eventBus";
 import { __resetConnectionStateForTests, getConnectionState } from "../../src/js/connection_state";
 import { useNavigationStore } from "../../src/stores/navigation";
 import { useConnectionStore } from "../../src/stores/connection";
+import BuildApi from "../../src/js/BuildApi";
+import { readArmed } from "../../src/js/msp/armedState";
+import { ispConnected } from "../../src/js/utils/connection";
+import { MspCancelledError, MspTimeoutError } from "../../src/js/msp/mspErrors";
 
 // Reset all mock state and bring the module to a known DISCONNECTED state
 // before each test. Because module-private state (isConnected,
@@ -1389,5 +1394,201 @@ describe("serial_backend MSP unresponsive-FC teardown", () => {
         MSP.onTimeout!(MSPCodes.MSP_ANALOG);
 
         expect(serial.disconnect).not.toHaveBeenCalled();
+    });
+});
+
+describe("serial_backend arming guard on connect", () => {
+    const QUESTION_ID = 7;
+    const HANDSHAKE_REPLIES: Record<string, () => void> = {
+        MSP_API_VERSION: () => (useFlightControllerStore().config.apiVersion = "1.47.0"),
+        MSP_FC_VARIANT: () => (useFlightControllerStore().config.flightControllerIdentifier = "BTFL"),
+        MSP_FC_VERSION: () => undefined,
+        MSP_BUILD_INFO: () => undefined,
+        MSP_BOARD_INFO: () => undefined,
+    };
+
+    beforeEach(() => {
+        resetMocks();
+        dialogStore.open.mockReturnValue(QUESTION_ID);
+        // MSPCodes is mocked to give each name as the code.
+        vi.mocked(MSP.send_message).mockImplementation((code, _data, _sent, callback) => {
+            const reply = HANDSHAKE_REPLIES[code as unknown as string];
+            if (reply) {
+                reply();
+                (callback as () => void)();
+            }
+            return true;
+        });
+    });
+
+    afterEach(() => {
+        vi.mocked(MSP.send_message).mockReset();
+        dialogStore.open.mockReset();
+        vi.mocked(readArmed).mockReset();
+    });
+
+    function connectToArmingStep() {
+        establishConnection();
+        getConnectionState().setLinkOpen(true);
+    }
+
+    async function connectToQuestion() {
+        connectToArmingStep();
+        await vi.waitFor(() =>
+            expect(dialogStore.open).toHaveBeenCalledWith("YesNoDialog", expect.anything(), expect.anything()),
+        );
+        const [, props, listeners] = dialogStore.open.mock.calls.at(-1) as unknown as [
+            string,
+            Record<string, unknown>,
+            { yes: () => void; no: () => void },
+        ];
+        return { props, listeners };
+    }
+
+    it("disables arming without a question when the FC is disarmed", async () => {
+        vi.mocked(readArmed).mockResolvedValue(false);
+
+        connectToArmingStep();
+
+        await vi.waitFor(() => expect(mspHelperInstance.disableArming).toHaveBeenCalledTimes(1));
+        expect(dialogStore.open).not.toHaveBeenCalled();
+    });
+
+    it("disables arming on an armed FC only after the user confirms", async () => {
+        vi.mocked(readArmed).mockResolvedValue(true);
+        const { props, listeners } = await connectToQuestion();
+
+        expect(props).toMatchObject({
+            title: "connectArmedTitle",
+            text: "connectArmedText",
+            yesText: "connectArmedConfirm",
+            destructive: true,
+        });
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+        // The question waits without a time limit.
+        expect(timers.removeTimeout).toHaveBeenLastCalledWith("connecting");
+        timers.addTimeout.mockClear();
+
+        listeners.yes();
+
+        expect(dialogStore.close).toHaveBeenCalledWith(QUESTION_ID);
+        expect(timers.addTimeout).toHaveBeenCalledWith("connecting", expect.any(Function), expect.any(Number));
+        expect(mspHelperInstance.disableArming).toHaveBeenCalledTimes(1);
+    });
+
+    it("disconnects and leaves arming alone when the user declines", async () => {
+        vi.mocked(readArmed).mockResolvedValue(true);
+        const { listeners } = await connectToQuestion();
+
+        listeners.no();
+
+        expect(mspHelperInstance.enableArming).toHaveBeenCalledTimes(1);
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+    });
+
+    it("asks when the FC does not report its state", async () => {
+        vi.mocked(readArmed).mockRejectedValue(new MspTimeoutError("timeout"));
+        const { props } = await connectToQuestion();
+
+        expect(props.text).toBe("connectArmedStateUnknownText");
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+    });
+
+    it("stops when the read is cancelled", async () => {
+        vi.mocked(readArmed).mockRejectedValue(new MspCancelledError("cancelled"));
+
+        connectToArmingStep();
+        await vi.waitFor(() => expect(readArmed).toHaveBeenCalled());
+        await new Promise((resolve) => setTimeout(resolve, 0));
+
+        expect(dialogStore.open).not.toHaveBeenCalled();
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+    });
+
+    // A disconnect cancels the request in flight, and the link stays open until the FC releases arming.
+    it.each([
+        ["build key", 3],
+        ["craft name", 4],
+        ["pilot name", 5],
+    ])("stops when a disconnect cancels the %s request", async (_name, step) => {
+        let cancel: (error: Error) => void = () => undefined;
+        let requests = 0;
+        vi.mocked(MSP.promise).mockImplementation(() =>
+            ++requests === step ? new Promise((_resolve, reject) => (cancel = reject)) : Promise.resolve(undefined),
+        );
+        try {
+            connectToArmingStep();
+            await vi.waitFor(() => expect(MSP.promise).toHaveBeenCalledTimes(step));
+            timers.addTimeout.mockClear();
+
+            disconnect();
+            cancel(new MspCancelledError("cancelled"));
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(MSP.promise).toHaveBeenCalledTimes(step);
+            expect(readArmed).not.toHaveBeenCalled();
+            expect(timers.addTimeout).not.toHaveBeenCalledWith("connecting", expect.anything(), expect.anything());
+            expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+        } finally {
+            vi.mocked(MSP.promise).mockImplementation(() => Promise.resolve(undefined));
+        }
+    });
+
+    it("stops when a disconnect started during the build options request", async () => {
+        const fc = useFlightControllerStore();
+        let answer: (options: undefined) => void = () => undefined;
+        const requestBuildOptions = vi.fn(() => new Promise<undefined>((resolve) => (answer = resolve)));
+        vi.mocked(BuildApi).mockImplementation(function () {
+            return { requestBuildOptions } as unknown as BuildApi;
+        });
+        vi.mocked(ispConnected).mockReturnValue(true);
+        vi.mocked(MSP.promise).mockImplementation(async () => {
+            fc.config.apiVersion = "1.45.0";
+            fc.config.buildKey = "0".repeat(32);
+            return undefined;
+        });
+        try {
+            connectToArmingStep();
+            await vi.waitFor(() => expect(requestBuildOptions).toHaveBeenCalled());
+
+            disconnect();
+            answer(undefined);
+            await new Promise((resolve) => setTimeout(resolve, 0));
+
+            expect(readArmed).not.toHaveBeenCalled();
+            expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+        } finally {
+            vi.mocked(BuildApi).mockReset();
+            vi.mocked(ispConnected).mockReturnValue(false);
+            vi.mocked(MSP.promise).mockImplementation(() => Promise.resolve(undefined));
+        }
+    });
+
+    it("closes the question on a disconnect and ignores a late answer", async () => {
+        vi.mocked(readArmed).mockResolvedValue(true);
+        const { listeners } = await connectToQuestion();
+
+        disconnect();
+
+        expect(dialogStore.close).toHaveBeenCalledWith(QUESTION_ID);
+        listeners.yes();
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+    });
+
+    it("ignores a late answer after the link dropped", async () => {
+        vi.mocked(readArmed).mockResolvedValue(true);
+        const { listeners } = await connectToQuestion();
+
+        serialHandlers.disconnect({ detail: true });
+        listeners.yes();
+
+        expect(mspHelperInstance.disableArming).not.toHaveBeenCalled();
+    });
+
+    it("does not read the armed state of the virtual FC", async () => {
+        establishVirtualConnection();
+
+        await vi.waitFor(() => expect(mspHelperInstance.disableArming).toHaveBeenCalledTimes(1));
+        expect(readArmed).not.toHaveBeenCalled();
     });
 });

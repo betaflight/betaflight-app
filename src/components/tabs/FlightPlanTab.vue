@@ -138,11 +138,16 @@ const handleClear = () => {
 };
 
 const confirmClear = async () => {
-    clearPlan();
-    if (canUseFC.value) {
-        await clearOnFC();
-    }
     showClearDialog.value = false;
+    if (canUseFC.value) {
+        const confirmedUids = new Set(waypoints.value.map((wp) => wp.uid));
+        if (!(await runSave(clearOnFC))) {
+            return;
+        }
+        clearPlan(confirmedUids);
+        return;
+    }
+    clearPlan();
 };
 
 const confirmLoadFromFC = async () => {
