@@ -39,6 +39,8 @@ export const PREFLIGHT_API_URL = "https://preflight.betaflight.com";
 const TIMEOUT_MS = 15_000;
 const IP_TIMEOUT_MS = 10_000;
 const TOKEN_WAIT_MS = 5_000;
+/** The most points one elevations lookup takes. */
+export const MAX_ELEVATION_POINTS = 100;
 
 export type WeatherCondition =
     | "unknown"
@@ -162,6 +164,12 @@ export interface ElevationReport {
     attribution: string;
 }
 
+export interface ElevationsReport {
+    /** m above mean sea level, one per point asked for, in the same order */
+    elevations: number[];
+    attribution: string;
+}
+
 export interface TerrainReport {
     /** ground at the launch point, m above mean sea level */
     launch: number;
@@ -238,6 +246,13 @@ export default class PreflightApi {
         return this.get("/v1/elevation", { lat, lon });
     }
 
+    /** @param points  at most MAX_ELEVATION_POINTS. */
+    elevations(points: { lat: number; lon: number }[]): Promise<ElevationsReport> {
+        return this.get("/v1/elevations", {
+            points: points.map(({ lat, lon }) => `${lat.toFixed(5)},${lon.toFixed(5)}`).join(";"),
+        });
+    }
+
     /** @param reload  bypass the HTTP cache, e.g. for a retry. */
     terrain(lat: number, lon: number, reload = false): Promise<TerrainReport> {
         return this.get("/v1/terrain", { lat, lon }, reload);
@@ -263,13 +278,13 @@ export default class PreflightApi {
     /** @param timeoutMs  the whole lookup's deadline, including the wait for a login token. */
     private async get<T>(
         path: string,
-        query?: Record<string, number>,
+        query?: Record<string, number | string>,
         reload = false,
         timeoutMs = TIMEOUT_MS,
     ): Promise<T> {
         const url = new URL(path, PREFLIGHT_API_URL);
         for (const [name, value] of Object.entries(query ?? {})) {
-            url.searchParams.set(name, value.toFixed(5));
+            url.searchParams.set(name, typeof value === "number" ? value.toFixed(5) : value);
         }
         const cache: RequestCache = reload ? "reload" : "default";
         const controller = new AbortController();

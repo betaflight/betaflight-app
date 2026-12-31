@@ -180,6 +180,9 @@
             </div>
             <!-- The chart is one image to a screen reader: the selected waypoint's figures, in text. -->
             <p v-if="selectedText" class="sr-only" data-testid="elevation-selected-text">{{ selectedText }}</p>
+            <p v-if="groundKnown && groundAttribution" class="ground-credit" data-testid="elevation-ground-credit">
+                {{ $t("preflightObstaclesSource") }} {{ groundAttribution }}
+            </p>
         </template>
 
         <p v-else class="text-sm text-muted">{{ $t("flightPlanNoWaypointsForProfile") }}</p>
@@ -194,6 +197,7 @@ import UiBox from "@/components/elements/UiBox.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
 import { METERS_TO_FEET } from "@/js/utils/common";
+import { MAX_ELEVATION_POINTS, preflightApi } from "@/js/PreflightApi";
 import { getDistance } from "ol/sphere";
 import { HOURS_UNIT, METERS_TO_NAUTICAL_MILES, MINUTES_UNIT } from "@/js/flight_plan_limits";
 
@@ -278,6 +282,8 @@ const terrainSamples = ref<TerrainSample[]>([]); // Terrain samples with {distan
 const isFetchingElevation = ref(false);
 /** The last lookup of the ground gave no usable answer: said under the figures, which show no ground then. */
 const groundLookupFailed = ref(false);
+/** Credit for the ground elevation data. */
+const groundAttribution = ref<string | null>(null);
 const elevationFetchSeq = ref(0); // Monotonic sequence to prevent race conditions
 
 // Segment-level caching for terrain data
@@ -704,37 +710,22 @@ const generateSegmentSamples = (segmentsToFetch: SegmentToFetch[]) => {
     return { samplesToFetch, segmentSampleRanges };
 };
 
-// Fetch elevations from API in batches
+// Fetch elevations in batches, in feet
 const fetchElevationBatches = async (samplesToFetch: SampleToFetch[]) => {
     const allElevations: number[] = [];
-    const batchSize = 100;
 
-    for (let i = 0; i < samplesToFetch.length; i += batchSize) {
-        const batch = samplesToFetch.slice(i, i + batchSize);
-        const locations = batch.map((s) => ({ latitude: s.latitude, longitude: s.longitude }));
-
-        const response = await fetch("https://api.open-elevation.com/api/v1/lookup", {
-            method: "POST",
-            headers: { Accept: "application/json", "Content-Type": "application/json" },
-            body: JSON.stringify({ locations }),
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
-        }
+    for (let i = 0; i < samplesToFetch.length; i += MAX_ELEVATION_POINTS) {
+        const batch = samplesToFetch.slice(i, i + MAX_ELEVATION_POINTS);
+        const report = await preflightApi.elevations(batch.map((s) => ({ lat: s.latitude, lon: s.longitude })));
 
         // One elevation for each point asked for, or the lookup has failed: a missing one is not sea
         // level, and a short answer would put every later elevation on the wrong point.
-        const data: { results?: { elevation: number }[] } = await response.json();
-        const elevations = (data.results ?? []).map((result) => result?.elevation);
+        const elevations = report.elevations ?? [];
         if (elevations.length !== batch.length || !elevations.every((elevation) => Number.isFinite(elevation))) {
             throw new Error("Elevation lookup answered without an elevation for every point");
         }
         allElevations.push(...elevations.map((elevation) => Math.round(elevation * METERS_TO_FEET)));
-
-        if (i + batchSize < samplesToFetch.length) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-        }
+        groundAttribution.value = report.attribution ?? null;
     }
 
     return allElevations;
@@ -874,6 +865,12 @@ watch(
         min-width: 50rem;
         height: auto;
         display: block;
+    }
+
+    .ground-credit {
+        margin-top: 0.5rem;
+        font-size: 11px;
+        color: var(--surface-800);
     }
 
     /* SVG styles */

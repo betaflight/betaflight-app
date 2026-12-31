@@ -56,6 +56,21 @@ describe("PreflightApi", () => {
         expect(init.cache).toBe("default");
     });
 
+    it("asks for several points in one lookup", async () => {
+        fetchMock.mockResolvedValue(reply(200, { elevations: [38.1, 0], attribution: "DEM" }));
+        const api = new PreflightApi(null, () => "en");
+
+        const report = await api.elevations([
+            { lat: -33.87, lon: 151.2 },
+            { lat: 47.123456, lon: -8 },
+        ]);
+
+        expect(report.elevations).toEqual([38.1, 0]);
+        const url = new URL(requestOf(fetchMock.mock.calls[0]).url);
+        expect(url.pathname).toBe("/v1/elevations");
+        expect(url.searchParams.get("points")).toBe("-33.87000,151.20000;47.12346,-8.00000");
+    });
+
     it("sends the access token when signed in", async () => {
         fetchMock.mockResolvedValue(reply(200, { kp: 2, attribution: "NOAA" }));
         const api = new PreflightApi({ getAccessToken: async () => "token-1" }, () => "de");

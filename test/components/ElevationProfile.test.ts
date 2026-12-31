@@ -33,12 +33,22 @@ vi.mock("i18next-vue", () => ({
             params?.number ? [key, params.number, params.altitude].filter(Boolean).join(":") : key,
     }),
 }));
-vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
+vi.mock("@/js/localization", () => ({ i18n: { getMessage: (key: string) => key, getCurrentLocale: () => "en" } }));
 
 /** The ground at each asked point, in metres; null leaves the lookup unanswered. */
 let groundMeters: number | null = null;
 /** The lookup answers with one elevation too few. */
 let shortAnswer = false;
+
+const pointsOf = (url: unknown) => new URL(String(url)).searchParams.get("points")!.split(";");
+/** The preflight service's answer: the same ground, in metres, under each asked point but the missing ones. */
+const elevationsAnswer = (url: unknown, meters: number, missing = 0) =>
+    Response.json({
+        elevations: pointsOf(url)
+            .slice(missing)
+            .map(() => meters),
+        attribution: "Test DEM",
+    });
 
 async function mountProfile(altitudes: number[], fields: Record<string, unknown>[] = []) {
     setActivePinia(createPinia());
@@ -94,19 +104,11 @@ describe("ElevationProfile", () => {
         vi.spyOn(console, "warn").mockImplementation(() => {});
         vi.stubGlobal(
             "fetch",
-            vi.fn(async (_url: string, init?: { body?: string }) => {
+            vi.fn(async (url: URL) => {
                 if (groundMeters === null) {
                     throw new Error("offline");
                 }
-                const { locations } = JSON.parse(init?.body ?? '{"locations":[]}');
-                return {
-                    ok: true,
-                    json: async () => ({
-                        results: locations
-                            .slice(shortAnswer ? 1 : 0)
-                            .map((location: object) => ({ ...location, elevation: groundMeters })),
-                    }),
-                };
+                return elevationsAnswer(url, groundMeters, shortAnswer ? 1 : 0);
             }),
         );
     });
@@ -162,6 +164,41 @@ describe("ElevationProfile", () => {
         expect(Math.sign(tickValues(wrapper)[0]!)).toBe(Math.sign(meters));
     });
 
+    it("asks the preflight service for the ground and credits its source", async () => {
+        groundMeters = 100;
+        const wrapper = await mountProfile([100, 200]);
+        const urls = vi.mocked(fetch).mock.calls.map(([url]) => String(url));
+        expect(urls.length).toBeGreaterThan(0);
+        expect(urls.every((url) => url.startsWith("https://preflight.betaflight.com/v1/elevations?"))).toBe(true);
+        expect(urls.flatMap(pointsOf)[0]).toBe("31.50000,35.50000");
+        expect(wrapper.find('[data-testid="elevation-ground-credit"]').text()).toContain("Test DEM");
+    });
+
+    it("splits a long route over several lookups and keeps every elevation on its own point", async () => {
+        const asked: number[] = [];
+        vi.mocked(fetch).mockImplementation(async (url) => {
+            const points = pointsOf(url);
+            asked.push(points.length);
+            return Response.json({
+                elevations: points.map((point) => (Number.parseFloat(point) - 31) * 1000),
+                attribution: "Test DEM",
+            });
+        });
+        // Legs of 11 km take 52 samples each.
+        const wrapper = await mountProfile(
+            [100, 100, 100, 100],
+            [31.5, 31.6, 31.7, 31.8].map((latitude) => ({ latitude })),
+        );
+        expect(asked).toEqual([100, 56]);
+        // 800 m at the last waypoint.
+        expect(wrapper.text()).toMatch(/flightPlanMaxGroundElev:\s*2625 ft/);
+    });
+
+    it("shows no credit without ground", async () => {
+        const wrapper = await mountProfile([100, 200]);
+        expect(wrapper.find('[data-testid="elevation-ground-credit"]').exists()).toBe(false);
+    });
+
     // 0.01° of latitude is 0.6 nautical miles: 3.6 min at 10 kn. The firmware flies the leg after a
     // delay so that it takes at least the delay (legCruiseCapMps), and the last of several delays counts.
     it.each([
@@ -209,11 +246,9 @@ describe("ElevationProfile", () => {
     /** Holds the next lookup back; the returned function answers it with this ground, in metres. */
     function holdNextLookup(meters: number) {
         let answer = () => {};
-        vi.mocked(fetch).mockImplementationOnce((_url, init) => {
-            const { locations } = JSON.parse(String(init?.body));
-            const results = locations.map((location: object) => ({ ...location, elevation: meters }));
+        vi.mocked(fetch).mockImplementationOnce((url) => {
             return new Promise((resolve) => {
-                answer = () => resolve({ ok: true, json: async () => ({ results }) } as Response);
+                answer = () => resolve(elevationsAnswer(url, meters));
             });
         });
         return () => answer();
