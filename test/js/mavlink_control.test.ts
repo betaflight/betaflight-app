@@ -651,7 +651,7 @@ describe("guided commands", () => {
         await control.resume();
         expect(lastLong()).toMatchObject({ command: MAV_CMD.DO_PAUSE_CONTINUE, param1: 1 });
         await control.startMission(4);
-        expect(lastLong()).toMatchObject({ command: MAV_CMD.MISSION_START, param1: 0, param2: 4 });
+        expect(lastLong()).toMatchObject({ command: MAV_CMD.MISSION_START, param1: -1, param2: 4 });
         await control.changeSpeed(4.5);
         expect(lastLong()).toMatchObject({
             command: MAV_CMD.DO_CHANGE_SPEED,
@@ -661,4 +661,30 @@ describe("guided commands", () => {
         await control.changeSpeed(null);
         expect(lastLong()).toMatchObject({ param2: -2 });
     });
+
+    const missionStarts = () =>
+        commandsOf(vehicle)
+            .filter((sent) => sent.command === MAV_CMD.MISSION_START)
+            .map((sent) => sent.param1);
+
+    it("starts the mission with 0 on firmware that denies -1", async () => {
+        const accept = vehicle.accept.bind(vehicle);
+        vehicle.accept = (data) => {
+            // Betaflight before 2027.6: -1 is no item, 0 is the first item
+            const denied = missionStarts().length === 0;
+            vehicle.commandResults.set(MAV_CMD.MISSION_START, denied ? MAV_RESULT.DENIED : MAV_RESULT.ACCEPTED);
+            accept(data);
+        };
+        expect((await control.startMission(4)).result).toBe(MAV_RESULT.ACCEPTED);
+        expect(missionStarts()).toEqual([-1, 0]);
+    });
+
+    it.each([MAV_RESULT.ACCEPTED, MAV_RESULT.TEMPORARILY_REJECTED, MAV_RESULT.FAILED, MAV_RESULT.UNSUPPORTED])(
+        "sends one mission start when the vehicle answers %i",
+        async (result) => {
+            vehicle.commandResults.set(MAV_CMD.MISSION_START, result);
+            expect((await control.startMission(4)).result).toBe(result);
+            expect(missionStarts()).toEqual([-1]);
+        },
+    );
 });
