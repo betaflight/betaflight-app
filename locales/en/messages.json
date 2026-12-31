@@ -3449,6 +3449,9 @@
     "flightPlanPattern": {
         "message": "Hold Pattern"
     },
+    "flightPlanPatternNone": {
+        "message": "None (hold position)"
+    },
     "flightPlanPatternCircle": {
         "message": "Circle"
     },
