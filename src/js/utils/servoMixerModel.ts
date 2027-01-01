@@ -88,12 +88,16 @@ export const SERVO_NAMES = [
 
 const CHANNEL_FORWARDING_DISABLED = 255;
 
+export function forwardedServoTargets(configs: Array<{ indexOfChannelToForward: number }>): number[] {
+    return configs.flatMap((config, target) =>
+        config.indexOfChannelToForward === CHANNEL_FORWARDING_DISABLED ? [] : [target],
+    );
+}
+
 export function servoLayoutOptions({ servoConfig, features }: Pick<FcState, "servoConfig" | "features">) {
     return {
         servoTilt: features.features?.isEnabled("SERVO_TILT") ?? false,
-        forwardedServos: servoConfig.flatMap((config, target) =>
-            config.indexOfChannelToForward === CHANNEL_FORWARDING_DISABLED ? [] : [target],
-        ),
+        forwardedServos: forwardedServoTargets(servoConfig),
     };
 }
 
@@ -156,15 +160,6 @@ export function pwmSlotToServoIndex(
         return null;
     }
     return layout[slotIndex];
-}
-
-/**
- * Physical output (0-based) carrying firmware servo `target`, or null when
- * the mixer doesn't drive it.
- */
-export function servoTargetToSlot(target: number, mixerMode: number, options: SlotLayoutOptions = {}): number | null {
-    const slot = servoSlotLayout(mixerMode, options).indexOf(target);
-    return slot < 0 ? null : slot;
 }
 
 /**
@@ -328,4 +323,123 @@ export function invalidServoMixRules(rules: ServoRule[]): number[] {
 /** Keep the validated rules independent of edits made during the save. */
 export function servoMixRulesToSave(rules: ServoRule[]): { invalid: number[]; rules: ServoRule[] } {
     return { invalid: invalidServoMixRules(rules), rules: rules.map((rule) => ({ ...rule })) };
+}
+
+const FLIGHT_AXES = ["roll", "pitch", "yaw", "throttle"] as const;
+const AIRPLANE_ROLES = {
+    roll: "aileron",
+    pitch: "elevator",
+    yaw: "rudder",
+    throttle: "throttle",
+    aux: "aux",
+    gimbal: "gimbal",
+};
+
+// The stabilized and RC inputs use the same axis order.
+function inputAxis(input: number) {
+    if (input < IN_RC_AUX1) {
+        return FLIGHT_AXES[input % FLIGHT_AXES.length];
+    }
+    return input < IN_GIMBAL_PITCH ? "aux" : "gimbal";
+}
+
+// Pitch and yaw can also drive a bicopter. Use surface names only for fixed-wing mixers.
+export function servoOutputRole(rules: ServoRule[], target: number, mixerMode: number): string | null {
+    const active = rules.filter((rule) => rule.target === target && rule.rate !== 0);
+    if (!active.length || active.some((rule) => !SERVO_MIX_INPUT_LABELS[rule.input])) {
+        return null;
+    }
+    const axes = new Set(active.map((rule) => inputAxis(rule.input)));
+    const fixedWing =
+        mixerMode === MIXER_IDS.AIRPLANE ||
+        mixerMode === MIXER_IDS.CUSTOM_AIRPLANE ||
+        mixerMode === MIXER_IDS.FLYING_WING;
+    if (axes.size === 1) {
+        const [axis] = axes;
+        return fixedWing ? AIRPLANE_ROLES[axis] : axis;
+    }
+    if (fixedWing && axes.size === 2 && axes.has("pitch")) {
+        if (axes.has("roll")) {
+            return "elevon";
+        }
+        if (axes.has("yaw")) {
+            return "vtail";
+        }
+    }
+    return "mixed";
+}
+
+export interface ServoMixTemplate {
+    labelKey: string;
+    /** per output, the rules driving it */
+    outputs: Array<Array<{ input: number; rate: number }>>;
+}
+
+type ServoMixTemplatePlan =
+    { ok: true; rules: ServoRule[] } | { ok: false; errorKey: string; errorParams: Record<string, number> };
+
+export const SERVO_MIX_TEMPLATES: ServoMixTemplate[] = [
+    {
+        labelKey: "servosMixerTemplateAilerons",
+        outputs: [[{ input: IN_ROLL, rate: 100 }], [{ input: IN_ROLL, rate: 100 }]],
+    },
+    {
+        labelKey: "servosMixerTemplateElevator",
+        outputs: [[{ input: IN_PITCH, rate: 100 }]],
+    },
+    {
+        labelKey: "servosMixerTemplateRudder",
+        outputs: [[{ input: IN_YAW, rate: 100 }]],
+    },
+    {
+        labelKey: "servosMixerTemplateElevons",
+        outputs: [
+            [
+                { input: IN_ROLL, rate: 100 },
+                { input: IN_PITCH, rate: 100 },
+            ],
+            [
+                { input: IN_ROLL, rate: -100 },
+                { input: IN_PITCH, rate: 100 },
+            ],
+        ],
+    },
+    {
+        labelKey: "servosMixerTemplateVTail",
+        outputs: [
+            [
+                { input: IN_PITCH, rate: 100 },
+                { input: IN_YAW, rate: 100 },
+            ],
+            [
+                { input: IN_PITCH, rate: 100 },
+                { input: IN_YAW, rate: -100 },
+            ],
+        ],
+    },
+];
+
+// The firmware adds a forwarded channel to the rules of the same servo.
+export function planServoMixTemplate(
+    rules: ServoRule[],
+    template: ServoMixTemplate,
+    forwardedServos: number[] = [],
+): ServoMixTemplatePlan {
+    const newRuleCount = template.outputs.flat().length;
+    if (rules.length + newRuleCount > MAX_SERVO_RULES) {
+        return { ok: false, errorKey: "servosMixerTemplateTooManyRules", errorParams: { max: MAX_SERVO_RULES } };
+    }
+    const used = new Set([...rules.map((rule) => rule.target), ...forwardedServos]);
+    const free = servoSlotLayout(MIXER_IDS.CUSTOM_AIRPLANE).filter((target) => !used.has(target));
+    if (free.length < template.outputs.length) {
+        return {
+            ok: false,
+            errorKey: "servosMixerTemplateNoFreeOutputs",
+            errorParams: { needed: template.outputs.length, free: free.length },
+        };
+    }
+    const planned = template.outputs.flatMap((outputRules, i) =>
+        outputRules.map((rule) => makeServoMixRule(free[i], rule.input, rule.rate)),
+    );
+    return { ok: true, rules: planned };
 }

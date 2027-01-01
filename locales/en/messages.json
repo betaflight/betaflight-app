@@ -3304,6 +3304,81 @@
     "servosMixerCliHint": {
         "message": "In the CLI, the smix command uses firmware servo numbers instead: {{map}}."
     },
+    "servosMixerRole": {
+        "message": "Role"
+    },
+    "servosMixerRoleHelp": {
+        "message": "The role is estimated from all nonzero rules on this output. Check the control surface and direction before flying."
+    },
+    "servosMixerRole_roll": {
+        "message": "Roll"
+    },
+    "servosMixerRole_pitch": {
+        "message": "Pitch"
+    },
+    "servosMixerRole_yaw": {
+        "message": "Yaw"
+    },
+    "servosMixerRole_aileron": {
+        "message": "Aileron"
+    },
+    "servosMixerRole_elevator": {
+        "message": "Elevator"
+    },
+    "servosMixerRole_rudder": {
+        "message": "Rudder"
+    },
+    "servosMixerRole_throttle": {
+        "message": "Throttle"
+    },
+    "servosMixerRole_aux": {
+        "message": "Aux"
+    },
+    "servosMixerRole_gimbal": {
+        "message": "Gimbal"
+    },
+    "servosMixerRole_elevon": {
+        "message": "Elevon"
+    },
+    "servosMixerRole_vtail": {
+        "message": "V-tail"
+    },
+    "servosMixerRole_mixed": {
+        "message": "Mixed"
+    },
+    "servosMixerTemplateAilerons": {
+        "message": "Ailerons"
+    },
+    "servosMixerTemplateElevator": {
+        "message": "Elevator"
+    },
+    "servosMixerTemplateRudder": {
+        "message": "Rudder"
+    },
+    "servosMixerTemplateElevons": {
+        "message": "Elevons"
+    },
+    "servosMixerTemplateVTail": {
+        "message": "V-tail"
+    },
+    "servosMixerTemplateTooManyRules": {
+        "message": "Adding this template would exceed the limit of {{max}} rules."
+    },
+    "servosMixerTemplateNoFreeOutputs": {
+        "message": "Free outputs required from Servo 1 to Servo 6: {{needed}}. Available: {{free}}."
+    },
+    "servosMixerFromAirplane": {
+        "message": "Same as Airplane"
+    },
+    "servosMixerFromTri": {
+        "message": "Same as Tricopter"
+    },
+    "servosMixerFromAirplaneHelp": {
+        "message": "Available when the rule list is empty. Copies the Airplane rules except the throttle servo (Servo 6). If you use a throttle servo, add a STABILIZED_THROTTLE rule for it."
+    },
+    "servosMixerFromTriHelp": {
+        "message": "Available when the rule list is empty."
+    },
     "servosMixerOutputServo": {
         "message": "Servo {{index}}"
     },

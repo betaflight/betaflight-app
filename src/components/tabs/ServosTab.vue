@@ -114,194 +114,16 @@
                     </div>
                 </UiBox>
 
-                <!-- Servo mixer rules (smix). Only the set the firmware runs is shown:
-                     built-in rules on preset mixers, the custom list on custom mixers. -->
-                <UiBox
-                    v-if="builtinRules || editsCustomRules"
-                    :title="$t('servosMixerRulesTitle')"
-                    type="neutral"
-                    collapsible
-                >
-                    <p class="text-sm text-muted mb-2">{{ $t("servosMixerRulesDesc") }}</p>
-                    <p v-if="cliTargetMap" class="text-xs text-muted mb-2">
-                        {{ $t("servosMixerCliHint", { map: cliTargetMap }) }}
-                    </p>
-
-                    <!-- Preset mixers (AIRPLANE, FLYING_WING, TRI, ...) run rules built into
-                         the firmware; MSP_SERVO_MIX_RULES only returns the custom list, so
-                         the built-in set is shown read-only. -->
-                    <div v-if="builtinRules" class="mb-3">
-                        <p class="text-xs text-muted mb-1">{{ $t("servosMixerBuiltinHint") }}</p>
-                        <div class="overflow-x-auto">
-                            <div
-                                class="grid items-center gap-x-2 gap-y-1 min-w-0 text-sm"
-                                style="grid-template-columns: 2rem 9rem 10rem repeat(4, minmax(4rem, 1fr))"
-                            >
-                                <div class="text-center text-xs font-bold py-1">#</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerOutput") }}</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerInput") }}</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerRate") }}</div>
-                                <div class="flex items-center justify-center gap-1 text-xs font-bold py-1">
-                                    {{ $t("servosMixerSpeed") }}
-                                    <HelpIcon :text="$t('servosMixerSpeedHelp')" />
-                                </div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerMin") }}</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerMax") }}</div>
-                                <template v-for="(rule, idx) in builtinRules" :key="'builtin' + idx">
-                                    <div class="text-center text-muted py-1">{{ idx + 1 }}</div>
-                                    <div class="truncate">{{ servoOutputLabel(rule.target) }}</div>
-                                    <div class="truncate">{{ SERVO_MIX_INPUT_LABELS[rule.input] }}</div>
-                                    <div class="text-center">{{ rule.rate }}</div>
-                                    <div class="text-center">{{ rule.speed }}</div>
-                                    <div class="text-center">{{ rule.min }}</div>
-                                    <div class="text-center">{{ rule.max }}</div>
-                                </template>
-                            </div>
-                        </div>
-                    </div>
-
-                    <template v-if="editsCustomRules">
-                        <UiBox v-if="mixerLoadFailed" type="error" highlight>
-                            <p>{{ $t("servosMixerLoadFailed") }}</p>
-                        </UiBox>
-
-                        <div class="overflow-x-auto">
-                            <div
-                                v-if="servoMixRules.length > 0"
-                                class="grid items-center gap-x-2 gap-y-1 min-w-0"
-                                style="
-                                    grid-template-columns:
-                                        2rem 9rem 10rem minmax(4rem, 1fr) minmax(4rem, 1fr) minmax(4rem, 1fr)
-                                        minmax(4rem, 1fr) 7rem 2rem;
-                                "
-                            >
-                                <div class="text-center text-xs font-bold py-1">#</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerOutput") }}</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerInput") }}</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerRate") }}</div>
-                                <div class="flex items-center justify-center gap-1 text-xs font-bold py-1">
-                                    {{ $t("servosMixerSpeed") }}
-                                    <HelpIcon :text="$t('servosMixerSpeedHelp')" />
-                                </div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerMin") }}</div>
-                                <div class="text-center text-xs font-bold py-1">{{ $t("servosMixerMax") }}</div>
-                                <div class="flex items-center justify-center gap-1 text-xs font-bold py-1">
-                                    {{ $t("servosMixerBox") }}
-                                    <HelpIcon :text="$t('servosMixerBoxHelp')" />
-                                </div>
-                                <div></div>
-
-                                <template v-for="(rule, idx) in servoMixRules" :key="idx">
-                                    <div class="text-center text-sm py-1">{{ idx + 1 }}</div>
-                                    <USelect
-                                        v-model="rule.target"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerOutput')"
-                                        :items="servoMixOutputItems"
-                                        size="xs"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <USelect
-                                        v-model="rule.input"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerInput')"
-                                        :items="servoMixInputItems"
-                                        size="xs"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <UInputNumber
-                                        v-model="rule.rate"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerRate')"
-                                        :min="SERVO_MIX_RATE_MIN"
-                                        :max="SERVO_MIX_RATE_MAX"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <UInputNumber
-                                        v-model="rule.speed"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerSpeed')"
-                                        :min="0"
-                                        :max="255"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <UInputNumber
-                                        v-model="rule.min"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerMin')"
-                                        :min="SERVO_MIX_MIN"
-                                        :max="SERVO_MIX_MAX"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <UInputNumber
-                                        v-model="rule.max"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerMax')"
-                                        :min="SERVO_MIX_MIN"
-                                        :max="SERVO_MIX_MAX"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <USelect
-                                        v-model="rule.box"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerBox')"
-                                        :items="servoMixBoxItems"
-                                        size="xs"
-                                        class="w-full"
-                                        :disabled="isSaving"
-                                        @change="onMixRuleChange"
-                                    />
-                                    <UButton
-                                        icon="i-lucide-x"
-                                        color="error"
-                                        variant="ghost"
-                                        size="xs"
-                                        :title="$t('servosMixerDeleteRule')"
-                                        :aria-label="ruleFieldLabel(idx, 'servosMixerDeleteRule')"
-                                        :data-rule-delete="idx"
-                                        :disabled="isSaving"
-                                        @click="removeServoMixRule(idx)"
-                                    />
-                                </template>
-                            </div>
-                            <div v-else-if="!mixerLoadFailed" class="text-sm text-muted italic py-2 text-center">
-                                {{ $t("servosMixerNoRules") }}
-                            </div>
-                        </div>
-
-                        <div class="flex items-center gap-2 mt-3">
-                            <UButton
-                                :label="$t('servosMixerAddRule')"
-                                icon="i-lucide-plus"
-                                size="xs"
-                                variant="outline"
-                                data-rule-add
-                                :disabled="servoMixRules.length >= MAX_SERVO_RULES || mixerLoadFailed || isSaving"
-                                @click="addServoMixRule"
-                            />
-                            <span v-if="!mixerLoadFailed" class="text-xs text-muted ml-auto">
-                                {{ servoMixRules.length }} / {{ MAX_SERVO_RULES }}
-                            </span>
-                        </div>
-                    </template>
-                </UiBox>
+                <ServoMixerEditor
+                    :rules="servoMixRules"
+                    :mixer-mode="mixerMode"
+                    :output-items="outputItems"
+                    :cli-target-map="cliTargetMap"
+                    :is-saving="isSaving"
+                    :load-failed="mixerLoadFailed"
+                    :forwarded-servos="forwardedServos"
+                    @update:rules="onMixRuleChange"
+                />
 
                 <!-- Servo visualization bars, one per physical output, showing the
                      firmware servo that output carries on the active mixer. -->
@@ -361,10 +183,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, nextTick } from "vue";
+import { ref, reactive, computed, onMounted } from "vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
-import HelpIcon from "@/components/elements/HelpIcon.vue";
+import ServoMixerEditor from "./servos/ServoMixerEditor.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import { useTranslation } from "i18next-vue";
 import { useFlightControllerStore } from "@/stores/fc";
@@ -374,23 +196,12 @@ import { useServosData } from "@/composables/servos/useServosData";
 import { useServosSave } from "@/composables/servos/useServosSave";
 import { clamp } from "@/js/utils/common";
 import {
-    SERVO_NAMES,
-    SERVO_MIX_INPUT_LABELS,
-    SERVO_MIX_BOX_NAMES,
-    SERVO_MIX_INPUT_STABILIZED_THROTTLE,
-    SERVO_MIX_MIN,
-    SERVO_MIX_MAX,
-    SERVO_MIX_RATE_MIN,
-    SERVO_MIX_RATE_MAX,
-    MAX_SERVO_RULES,
     activeServoMixRules,
-    builtinServoMixRules,
+    forwardedServoTargets,
     servoMixRulesToSave,
-    makeServoMixRule,
     pwmSlotToServoIndex,
     servoLayoutOptions,
     servoOutputItems,
-    servoTargetToSlot,
     usesCustomServoRules,
 } from "@/js/utils/servoMixerModel";
 import type { ServoConfig, ServoRule } from "@/stores/fc.types";
@@ -408,7 +219,7 @@ const servoData = reactive<number[]>([]);
 const originalConfigs = ref("");
 
 // Custom servo mixer rules, staged locally until Save.
-const servoMixRules = reactive<ServoRule[]>([]);
+const servoMixRules = ref<ServoRule[]>([]);
 const mixerDirty = ref(false);
 // Set when MSP_SERVO_MIX_RULES couldn't be parsed: the FC's rules are unknown.
 const mixerLoadFailed = ref(false);
@@ -466,29 +277,6 @@ const editsCustomRules = computed(() => usesCustomServoRules(mixerMode.value));
 // use, so a save can't overwrite them with an empty list.
 const rulesUnknown = computed(() => editsCustomRules.value && mixerLoadFailed.value);
 
-// Label a firmware servo target by the physical output carrying it ("Servo 1"
-// = first servo output). Targets the mixer doesn't drive keep their firmware
-// name so CLI users can still find them.
-function servoOutputLabel(target: number) {
-    const slot = servoTargetToSlot(target, mixerMode.value, layoutOptions.value);
-    if (slot != null) {
-        return t("servosMixerOutputServo", { index: slot + 1 });
-    }
-    return t("servosMixerOutputNotDriven", { name: SERVO_NAMES[target] });
-}
-
-// Output dropdown: driven outputs in physical order, undriven targets last
-// and disabled. One entry per target; a rule on a target drives every output
-// carrying it.
-const servoMixOutputItems = computed(() =>
-    outputItems.value
-        .filter((item, i, items) => items.findIndex((other) => other.target === item.target) === i)
-        .map((item) => ({
-            value: item.target,
-            label: servoOutputLabel(item.target),
-            disabled: item.slot == null,
-        })),
-);
 // The CLI servo and smix commands take the firmware servo index, not the
 // output number the tab shows; spell out the mapping for the active mixer.
 const cliTargetMap = computed(() =>
@@ -497,55 +285,17 @@ const cliTargetMap = computed(() =>
         .map((item) => `${t("servosMixerOutputServo", { index: (item.slot ?? 0) + 1 })} = ${item.target}`)
         .join(", "),
 );
-const servoMixInputItems = computed(() => SERVO_MIX_INPUT_LABELS.map((label, i) => ({ value: i, label })));
-const servoMixBoxItems = computed(() => [
-    { value: 0, label: t("servosMixerBoxAlways") },
-    ...SERVO_MIX_BOX_NAMES.map((label, i) => ({
-        value: i + 1,
-        label,
-        disabled: !fcStore.auxConfig.includes(label),
-    })),
-]);
 
-// Built-in rules of the active preset mixer (null on custom mixers and
-// multirotors). The STABILIZED_THROTTLE rule (AIRPLANE / FLYING_WING) drives
-// a throttle servo for IC engines; on electric planes it only confuses, so it
-// is not listed.
-const builtinRules = computed(
-    () =>
-        builtinServoMixRules(mixerMode.value)?.filter((rule) => rule.input !== SERVO_MIX_INPUT_STABILIZED_THROTTLE) ??
-        null,
-);
+// Save sends the staged forwarding edits together with the rules.
+const forwardedServos = computed(() => forwardedServoTargets(servoConfigs));
 
-function addServoMixRule() {
-    if (servoMixRules.length >= MAX_SERVO_RULES) {
-        return;
-    }
-    // Start on the first driven output no rule uses yet, else the first driven one.
-    const driven = servoMixOutputItems.value.filter((item) => !item.disabled);
-    const used = new Set(servoMixRules.map((rule) => rule.target));
-    const target = (driven.find((item) => !used.has(item.value)) ?? driven[0])?.value ?? 0;
-    servoMixRules.push(makeServoMixRule(target, 0, 100));
-    mixerDirty.value = true;
-}
-
-// The focused Delete button goes away with its rule, so keep keyboard focus in the list:
-// the rule that moved into this slot, else the one above, else Add rule.
-async function removeServoMixRule(idx: number) {
-    servoMixRules.splice(idx, 1);
-    mixerDirty.value = true;
-    await nextTick();
-    const next = Math.min(idx, servoMixRules.length - 1);
-    const selector = next >= 0 ? `[data-rule-delete="${next}"]` : "[data-rule-add]";
-    document.querySelector<HTMLElement>(selector)?.focus();
-}
-
-function onMixRuleChange() {
+function onMixRuleChange(rules: ServoRule[]) {
+    servoMixRules.value = rules;
     mixerDirty.value = true;
 }
 
 function loadServoMixRules() {
-    servoMixRules.length = 0;
+    servoMixRules.value = [];
     mixerDirty.value = false;
     mixerLoadFailed.value = fcStore.servoRulesParseOk === false;
     if (mixerLoadFailed.value) {
@@ -554,7 +304,7 @@ function loadServoMixRules() {
         }
         return;
     }
-    servoMixRules.push(...activeServoMixRules(fcStore.servoRules));
+    servoMixRules.value = activeServoMixRules(fcStore.servoRules);
 }
 
 // Firmware servo carried by physical output `slotIndex`; MSP_SERVO reports
@@ -574,11 +324,6 @@ function getBarHeight(value: number) {
 function getBarOpacity(value: number) {
     const alpha = clamp((value - 1000) / 1000, 0, 1);
     return alpha.toFixed(2);
-}
-
-// The column headers aren't tied to the controls, so each one names its rule and field.
-function ruleFieldLabel(ruleIndex: number, fieldKey: string) {
-    return t("servosMixerRuleFieldLabel", { index: ruleIndex + 1, field: t(fieldKey) });
 }
 
 // Channel forward checkbox — only one per servo (radio-like behavior)
@@ -629,7 +374,7 @@ function saveServoConfig() {
         return;
     }
     // Validate edited rules before any configuration is sent.
-    const mixerSave = mixerDirty.value ? servoMixRulesToSave(servoMixRules) : null;
+    const mixerSave = mixerDirty.value ? servoMixRulesToSave(servoMixRules.value) : null;
     if (mixerSave && mixerSave.invalid.length > 0) {
         gui_log(t("servosMixerRulesInvalid", { rules: mixerSave.invalid.map((i) => i + 1).join(", ") }));
         return;

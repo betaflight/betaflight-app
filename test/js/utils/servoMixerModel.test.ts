@@ -21,6 +21,9 @@
 import { describe, expect, it } from "vitest";
 import {
     MAX_SERVO_RULES,
+    SERVO_MIX_TEMPLATES,
+    planServoMixTemplate,
+    servoOutputRole,
     MIXER_IDS,
     activeServoMixRules,
     builtinServoMixRules,
@@ -29,7 +32,6 @@ import {
     padServoMixRulesToMax,
     pwmSlotToServoIndex,
     servoOutputItems,
-    servoTargetToSlot,
     usesCustomServoRules,
     servoMixRulesToSave,
 } from "../../../src/js/utils/servoMixerModel";
@@ -113,13 +115,6 @@ describe("pwmSlotToServoIndex", () => {
 });
 
 describe("physical servo outputs", () => {
-    it("maps firmware servo targets to the physical output carrying them", () => {
-        expect(servoTargetToSlot(3, MIXER_IDS.FLYING_WING)).toBe(0);
-        expect(servoTargetToSlot(4, MIXER_IDS.FLYING_WING)).toBe(1);
-        expect(servoTargetToSlot(6, MIXER_IDS.FLYING_WING)).toBeNull();
-        expect(servoTargetToSlot(2, MIXER_IDS.CUSTOM_AIRPLANE)).toBe(0);
-    });
-
     it("lists driven outputs in physical order, then undriven targets", () => {
         expect(servoOutputItems(MIXER_IDS.FLYING_WING)).toEqual([
             { target: 3, slot: 0 },
@@ -242,5 +237,101 @@ describe("servoMixRulesToSave", () => {
 
     it("lists the rules Save must refuse", () => {
         expect(servoMixRulesToSave([rule(2, 100), rule(3, 0), rule(4, 50, 60, 40)]).invalid).toEqual([1, 2]);
+    });
+});
+
+describe("servoOutputRole", () => {
+    it.each([
+        [[0, 4], "aileron"],
+        [[1, 5], "elevator"],
+        [[2, 6], "rudder"],
+        [[3, 7], "throttle"],
+        [[8, 11], "aux"],
+        [[12, 13], "gimbal"],
+        [[4, 1], "elevon"],
+        [[1, 6], "vtail"],
+        [[0, 1, 2], "mixed"],
+        [[0, 2], "mixed"],
+        [[14], null],
+        [[0, 255], null],
+        [[], null],
+    ] as const)("infers the role of airplane inputs %j", (inputs, expected) => {
+        const rules = inputs.map((input) => makeServoMixRule(2, input, -100));
+        rules.push(makeServoMixRule(3, 0, 100), makeServoMixRule(2, 2, 0));
+        expect(servoOutputRole(rules, 2, MIXER_IDS.CUSTOM_AIRPLANE)).toBe(expected);
+    });
+
+    it("distinguishes a yaw servo and a mixed bicopter output from airplane surfaces", () => {
+        const rules = [makeServoMixRule(5, 2, 100)];
+        expect(servoOutputRole(rules, 5, MIXER_IDS.CUSTOM_TRI)).toBe("yaw");
+        rules.push(makeServoMixRule(5, 1, 100));
+        expect(servoOutputRole(rules, 5, MIXER_IDS.BICOPTER)).toBe("mixed");
+    });
+});
+
+describe("planServoMixTemplate", () => {
+    const template = (name: string) =>
+        SERVO_MIX_TEMPLATES.find((item) => item.labelKey === `servosMixerTemplate${name}`)!;
+    it.each([
+        [
+            "Ailerons",
+            [
+                [3, 0, 100],
+                [5, 0, 100],
+            ],
+        ],
+        ["Elevator", [[3, 1, 100]]],
+        ["Rudder", [[3, 2, 100]]],
+        [
+            "Elevons",
+            [
+                [3, 0, 100],
+                [3, 1, 100],
+                [5, 0, -100],
+                [5, 1, 100],
+            ],
+        ],
+        [
+            "VTail",
+            [
+                [3, 1, 100],
+                [3, 2, 100],
+                [5, 1, 100],
+                [5, 2, -100],
+            ],
+        ],
+    ] as const)("puts %s on the first free outputs without changing existing rules", (name, expected) => {
+        const existing = [makeServoMixRule(2, 0, 100), makeServoMixRule(4, 1, 100)];
+        const plan = planServoMixTemplate(existing, template(name));
+        expect(plan).toEqual({
+            ok: true,
+            rules: expected.map(([target, input, rate]) => makeServoMixRule(target, input, rate)),
+        });
+        expect(existing).toHaveLength(2);
+    });
+
+    it("does not spill onto tilt or forwarding channels when only one airplane output is free", () => {
+        const existing = [2, 3, 4, 5, 6].map((target) => makeServoMixRule(target, 0, 100));
+        expect(planServoMixTemplate(existing, template("Ailerons"))).toEqual({
+            ok: false,
+            errorKey: "servosMixerTemplateNoFreeOutputs",
+            errorParams: { needed: 2, free: 1 },
+        });
+    });
+
+    it("skips an output that forwards a channel", () => {
+        const plan = planServoMixTemplate([], template("Ailerons"), [2]);
+        expect(plan).toEqual({ ok: true, rules: [makeServoMixRule(3, 0, 100), makeServoMixRule(4, 0, 100)] });
+    });
+
+    it("allows the sixteenth rule but refuses a template that would only partly fit", () => {
+        const existing = Array.from({ length: MAX_SERVO_RULES - 4 }, () => makeServoMixRule(2, 0, 100));
+        expect(planServoMixTemplate(existing, template("Elevons")).ok).toBe(true);
+        existing.push(makeServoMixRule(2, 1, 100));
+        expect(planServoMixTemplate(existing, template("Elevons"))).toEqual({
+            ok: false,
+            errorKey: "servosMixerTemplateTooManyRules",
+            errorParams: { max: MAX_SERVO_RULES },
+        });
     });
 });
