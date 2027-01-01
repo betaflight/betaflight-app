@@ -26,6 +26,7 @@ import { createPinia, setActivePinia } from "pinia";
 import MSP, { type MspResponse } from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
+import { MspCancelledError, MspError } from "../../../../src/js/msp/mspErrors";
 import * as timers from "../../../../src/js/timers";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useServosData } from "../../../../src/composables/servos/useServosData";
@@ -69,6 +70,26 @@ describe("useServosData", () => {
 
         expect(vi.mocked(MSP.promise).mock.calls.map(([code]) => code)).toEqual(LOAD_ORDER);
         expect(mspHelper.loadModeCatalog).toHaveBeenCalledOnce();
+    });
+
+    it("finishes loading servo configs when the mode catalog is rejected", async () => {
+        const error = new MspError("MSP_BOXIDS was rejected", MSPCodes.MSP_BOXIDS);
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(mspHelper.loadModeCatalog).mockRejectedValueOnce(error);
+
+        try {
+            await expect(mountData().data.loadServoConfigs()).resolves.toBeUndefined();
+            expect(log).toHaveBeenCalledWith("Failed to load servo mixer modes", error);
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    it("stops loading if the mode catalog request is cancelled", async () => {
+        const error = new MspCancelledError();
+        vi.mocked(mspHelper.loadModeCatalog).mockRejectedValueOnce(error);
+
+        await expect(mountData().data.loadServoConfigs()).rejects.toBe(error);
     });
 
     it("marks the mix rules unknown when the FC answers the request with an error", async () => {

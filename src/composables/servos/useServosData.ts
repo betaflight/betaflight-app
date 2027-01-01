@@ -22,6 +22,7 @@
 import MSP from "@/js/msp";
 import MSPCodes from "@/js/msp/MSPCodes";
 import { mspHelper } from "@/js/msp/MSPHelper";
+import { isMspCancelled } from "@/js/msp/mspErrors";
 import { useInterval } from "@/composables/useInterval";
 import { useFlightControllerStore } from "@/stores/fc";
 
@@ -47,7 +48,14 @@ export function useServosData() {
             fcStore.servoRulesParseOk = false;
         }
         await MSP.promise(MSPCodes.MSP_RC);
-        await mspHelper.loadModeCatalog();
+        try {
+            await mspHelper.loadModeCatalog();
+        } catch (error) {
+            if (isMspCancelled(error)) {
+                throw error;
+            }
+            console.error("Failed to load servo mixer modes", error);
+        }
     };
 
     /**
