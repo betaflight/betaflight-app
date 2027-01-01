@@ -35,6 +35,8 @@ import {
     type LoadedPresetsRepo,
 } from "../components/tabs/presets/PresetsRepoIndexed/PresetsRepoIndexed";
 import PresetSource from "../components/tabs/presets/SourcesDialog/PresetSource";
+import PresetParser from "../components/tabs/presets/PresetsRepoIndexed/PresetParser";
+import type { BatchCommand } from "../composables/useMspCliSession";
 import {
     PRESETS_MAX_RESULTS,
     PRESETS_STORAGE_KEYS,
@@ -663,10 +665,10 @@ export const usePresetsStore = defineStore("presets", () => {
         pickedPresetList.value = [];
     }
 
-    function getPickedPresetsCli() {
+    function getPickedPresetsCli(): BatchCommand[] {
         return pickedPresetList.value
-            .flatMap((pickedPreset) => pickedPreset.presetCli)
-            .filter((command) => command.trim() !== "");
+            .flatMap((pickedPreset) => PresetParser.markSkipIfMissingBlocks(pickedPreset.presetCli))
+            .filter(({ command }) => command.trim() !== "");
     }
 
     function markPickedPresetsAsFavorites() {

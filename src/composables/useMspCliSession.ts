@@ -26,6 +26,7 @@ import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
 import { useFlightControllerStore } from "@/stores/fc";
 import { prepareRebootReconnect } from "../js/connection_session";
+import { getSetting } from "./useMspSetting";
 
 const DEFAULT_COMMAND_TIMEOUT_MS = 2000;
 const SAVE_COMMAND_TIMEOUT_MS = 5000;
@@ -34,6 +35,8 @@ const LINE_DELAY_MS = 15;
 const PROFILE_COMMAND_DELAY_MS = 100;
 const ERROR_PREFIX = "###ERROR";
 const NOT_SENT_REBOOTING = "Not sent: the FC is rebooting";
+// In every build; if the FC can't report it (no working MSP2_CLI_SETTING before 2026.12.1), flagged lines are just sent.
+const PROBE_REFERENCE_SETTING = "gyro_hardware_lpf";
 
 export const MIN_FC_VERSION_FOR_MSP_CLI = "4.5.4";
 
@@ -67,6 +70,12 @@ export interface BatchFailure {
     errors: string[];
 }
 
+export interface BatchCommand {
+    command: string;
+    /** Not sent if the FC reports it has no such setting. */
+    skipIfMissing?: boolean;
+}
+
 export interface BatchOptions {
     onProgress?: (progress: BatchProgress) => void;
     onError?: (failure: BatchFailure) => void;
@@ -84,7 +93,7 @@ export interface MspCliSession {
     isBatchRunning: Ref<boolean>;
     send: typeof send;
     readDumpAll: typeof readDumpAll;
-    runBatch: (commands: string[], options?: BatchOptions) => Promise<BatchResult>;
+    runBatch: (commands: readonly (string | BatchCommand)[], options?: BatchOptions) => Promise<BatchResult>;
     cancel: () => void;
 }
 
@@ -111,6 +120,36 @@ function shouldSkip(line: string): boolean {
 /** The `###ERROR` lines of a CLI reply. */
 export function parseErrors(lines: readonly string[]): string[] {
     return lines.filter((line) => line.startsWith(ERROR_PREFIX));
+}
+
+function toBatchCommand(entry: string | BatchCommand): BatchCommand {
+    return typeof entry === "string" ? { command: entry } : entry;
+}
+
+function settingName(setCommand: string): string | null {
+    return /^set\s+([^\s=]+)/i.exec(setCommand.trim())?.[1].toLowerCase() ?? null;
+}
+
+async function hasSetting(name: string): Promise<boolean | null> {
+    try {
+        return (await getSetting(name)) !== null;
+    } catch (error) {
+        console.warn(`Could not ask the FC about the setting '${name}':`, error);
+        return null;
+    }
+}
+
+function createMissingSettingCheck(isCancelled: () => boolean): (setCommand: string) => Promise<boolean> {
+    let canProbe: boolean | null = null;
+
+    return async (setCommand) => {
+        const name = settingName(setCommand);
+        if (!name) {
+            return false;
+        }
+        canProbe ??= await hasSetting(PROBE_REFERENCE_SETTING);
+        return canProbe === true && !isCancelled() && (await hasSetting(name)) === false;
+    };
 }
 
 function delayAfter(line: string): number {
@@ -291,19 +330,22 @@ export function useMspCliSession(): MspCliSession {
     let cancelRequested = false;
 
     async function runBatch(
-        commands: string[],
+        commands: readonly (string | BatchCommand)[],
         { onProgress, onError, commandTimeoutMs = DEFAULT_COMMAND_TIMEOUT_MS }: BatchOptions = {},
     ): Promise<BatchResult> {
         cancelRequested = false;
         isBatchRunning.value = true;
 
         const errors: BatchFailure[] = [];
+        const isMissingSetting = createMissingSettingCheck(() => cancelRequested);
         const total = commands.length;
         let index = 0;
         let sent = 0;
 
         try {
-            for (const rawLine of commands) {
+            for (const entry of commands) {
+                const { command: rawLine, skipIfMissing = false } = toBatchCommand(entry);
+
                 if (cancelRequested) {
                     break;
                 }
@@ -316,6 +358,16 @@ export function useMspCliSession(): MspCliSession {
                 }
 
                 const line = rawLine.trim();
+                const isSkipped = skipIfMissing && (await isMissingSetting(line)); // NOSONAR: in order, before the line is sent
+                if (cancelRequested) {
+                    break;
+                }
+                if (isSkipped) {
+                    console.info(`CLI: skipped '${line}': this build has no such setting`);
+                    onProgress?.({ index, total, sent, errorCount: errors.length });
+                    continue;
+                }
+
                 let response: string[];
                 try {
                     response = await send(line, { timeoutMs: commandTimeoutMs }); // NOSONAR: commands run one at a time, in order
@@ -338,7 +390,8 @@ export function useMspCliSession(): MspCliSession {
 
                 // The command rebooted the FC. The later commands cannot reach it.
                 if (isCliRebootReply(response)) {
-                    for (const rest of commands.slice(index).filter((rest) => !shouldSkip(rest))) {
+                    const remaining = commands.slice(index).map((entry) => toBatchCommand(entry).command);
+                    for (const rest of remaining.filter((rest) => !shouldSkip(rest))) {
                         const failure = {
                             command: rest.trim(),
                             response: [NOT_SENT_REBOOTING],
