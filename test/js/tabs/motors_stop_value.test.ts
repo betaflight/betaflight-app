@@ -1,4 +1,26 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { createApp, h } from "vue";
+import { mount } from "@vue/test-utils";
 import { createPinia, getActivePinia, setActivePinia } from "pinia";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ref } from "vue";
@@ -143,6 +165,7 @@ vi.mock("@/js/utils/common", async (importOriginal) => ({
 }));
 
 import MotorsTab from "../../../src/components/tabs/MotorsTab.vue";
+import EscDshotDirectionDialog from "../../../src/components/dialogs/EscDshotDirectionDialog.vue";
 import MSP from "../../../src/js/msp";
 import MSPCodes from "../../../src/js/msp/MSPCodes";
 import { MspCancelledError } from "../../../src/js/msp/mspErrors";
@@ -152,6 +175,7 @@ import Features from "../../../src/js/Features";
 import { mixerList } from "../../../src/js/model";
 
 const QUAD_X_MIXER_ID = mixerList.findIndex((m) => m.name === "Quad X") + 1;
+const CUSTOM_AIRPLANE_MIXER_ID = mixerList.findIndex((m) => m.name === "Custom Airplane") + 1;
 const DSHOT300_PROTOCOL_INDEX = 6;
 
 let fcStore: ReturnType<typeof useFlightControllerStore>;
@@ -178,9 +202,17 @@ interface FcOptions {
     enable3d: boolean;
     neutral: number;
     protocolIndex?: number;
+    mixerId?: number;
+    motorCount?: number;
 }
 
-function configureFc({ enable3d, neutral, protocolIndex = DSHOT300_PROTOCOL_INDEX }: FcOptions) {
+function configureFc({
+    enable3d,
+    neutral,
+    protocolIndex = DSHOT300_PROTOCOL_INDEX,
+    mixerId = QUAD_X_MIXER_ID,
+    motorCount = 4,
+}: FcOptions) {
     fcStore.resetState();
     fcStore.config.apiVersion = "1.47.0";
     fcStore.features.features = new Features(fcStore.config);
@@ -190,10 +222,10 @@ function configureFc({ enable3d, neutral, protocolIndex = DSHOT300_PROTOCOL_INDE
     fcStore.motor3dConfig.neutral = neutral;
     fcStore.motorConfig.mincommand = 1000;
     fcStore.motorConfig.maxthrottle = 2000;
-    fcStore.motorConfig.motor_count = 4;
+    fcStore.motorConfig.motor_count = motorCount;
     fcStore.motorConfig.motor_poles = 14;
     fcStore.motorConfig.use_dshot_telemetry = true;
-    fcStore.mixerConfig.mixer = QUAD_X_MIXER_ID;
+    fcStore.mixerConfig.mixer = mixerId;
     fcStore.mixerConfig.reverseMotorDir = 0;
     fcStore.pidAdvancedConfig.fast_pwm_protocol = protocolIndex;
     fcStore.pidAdvancedConfig.motorIdle = 6.5;
@@ -220,6 +252,17 @@ function dialogCall(name: string) {
     const call = dialogOpen.mock.calls.find((c) => c[0] === name);
     expect(call).toBeDefined();
     return call!;
+}
+
+function mountDirectionDialog(container: HTMLElement) {
+    findButton(container, "escDshotDirectionDialog-Open").click();
+    const [, { motorConfig }] = dialogCall("EscDshotDirectionDialog");
+    return mount(EscDshotDirectionDialog, {
+        props: { motorConfig },
+        global: {
+            stubs: { USwitch: { template: "<button @click=\"$emit('update:modelValue', true)\" />" } },
+        },
+    });
 }
 
 describe("MotorsTab 3D motor-stop-value wiring", () => {
@@ -307,6 +350,98 @@ describe("MotorsTab 3D motor-stop-value wiring", () => {
 
         const call = dialogCall("EscDshotDirectionDialog");
         expect(call[1].motorConfig.motorStopValue).toBe(1000);
+    });
+
+    it.each([
+        { mixerId: CUSTOM_AIRPLANE_MIXER_ID, motorCount: 1 },
+        { mixerId: CUSTOM_AIRPLANE_MIXER_ID, motorCount: 2 },
+        { mixerId: QUAD_X_MIXER_ID, motorCount: 4 },
+    ])(
+        "uses the reported $motorCount motors for direction controls and MSP writes",
+        async ({ mixerId, motorCount }) => {
+            const container = await mountReady({ enable3d: false, neutral: 1500, mixerId, motorCount });
+            const direction = mountDirectionDialog(container);
+            const motorLabels = Array.from({ length: motorCount }, (_, index) => String(index + 1));
+
+            vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+            try {
+                await direction.get("#escDshotDirectionDialog-Warning button").trigger("click");
+                await direction.get("#escDshotDirectionDialog-StartNormalBlock button").trigger("click");
+
+                const buttons = direction.findAll("#escDshotDirectionDialog-SelectMotorButtonsWrapper button");
+                expect(buttons.map((button) => button.text())).toEqual([...motorLabels, "All"]);
+
+                const individual = buttons[motorCount - 1];
+                const all = buttons[motorCount];
+                const stop = motorLabels.flatMap(() => [232, 3]); // 1000, little-endian
+                const spinAll = motorLabels.flatMap(() => [41, 4]); // 1065, little-endian
+                const spinOne = [...stop.slice(2), 41, 4];
+
+                vi.mocked(MSP.send_message).mockClear();
+                await individual.trigger("mousedown");
+                await individual.trigger("mouseup");
+                await all.trigger("mousedown");
+                await all.trigger("mouseup");
+                vi.advanceTimersByTime(400);
+
+                expect(vi.mocked(MSP.send_message).mock.calls).toEqual([
+                    [MSPCodes.MSP_SET_MOTOR, spinOne],
+                    [MSPCodes.MSP_SET_MOTOR, stop],
+                    [MSPCodes.MSP_SET_MOTOR, spinAll],
+                    [MSPCodes.MSP_SET_MOTOR, stop],
+                ]);
+            } finally {
+                direction.unmount();
+                vi.useRealTimers();
+            }
+        },
+    );
+
+    it("spins and stops both motors in the direction wizard", async () => {
+        const container = await mountReady({
+            enable3d: false,
+            neutral: 1500,
+            mixerId: CUSTOM_AIRPLANE_MIXER_ID,
+            motorCount: 2,
+        });
+        const direction = mountDirectionDialog(container);
+        vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+        try {
+            await direction.get("#escDshotDirectionDialog-Warning button").trigger("click");
+            await direction.get("#escDshotDirectionDialog-StartWizardBlock button").trigger("click");
+            await direction.get("#escDshotDirectionDialog-WizardDialog > button").trigger("click");
+            vi.advanceTimersByTime(200);
+
+            const buttons = direction.findAll("#escDshotDirectionDialog-WizardMotorButtons button");
+            expect(buttons.map((button) => button.text())).toEqual(["1", "2"]);
+            expect(MSP.send_message).toHaveBeenLastCalledWith(MSPCodes.MSP_SET_MOTOR, [41, 4, 41, 4]);
+
+            vi.mocked(MSP.send_message).mockClear();
+            await buttons[1].trigger("click");
+            await direction.get("#escDshotDirectionDialog-SpinningWizard > button").trigger("click");
+            vi.advanceTimersByTime(800);
+            expect(MSP.send_message).toHaveBeenCalledExactlyOnceWith(MSPCodes.MSP_SET_MOTOR, [232, 3, 232, 3]);
+        } finally {
+            direction.unmount();
+            vi.useRealTimers();
+        }
+    });
+
+    it("keeps the ESC direction dialog disabled until a motor count is available", async () => {
+        const container = await mountReady({
+            enable3d: false,
+            neutral: 1500,
+            mixerId: CUSTOM_AIRPLANE_MIXER_ID,
+            motorCount: 0,
+        });
+        const button = findButton(container, "escDshotDirectionDialog-Open");
+        expect(button.disabled).toBe(true);
+        button.click();
+        expect(dialogOpen).not.toHaveBeenCalled();
+
+        fcStore.motorConfig.motor_count = 2;
+        await new Promise((resolve) => setTimeout(resolve, 0));
+        expect(button.disabled).toBe(false);
     });
 
     it("stops motors at the DShot 3D stop value, not the configured neutral, before a config save", async () => {
@@ -401,13 +536,16 @@ describe("MotorsTab 3D motor-stop-value wiring", () => {
                 : Promise.resolve(undefined),
         );
         try {
-            await mountReady({ enable3d: false, neutral: 1500 });
+            const container = await mountReady({ enable3d: false, neutral: 1500 });
+            const directionButton = findButton(container, "escDshotDirectionDialog-Open");
             expect(MSP.promise).toHaveBeenCalledWith(MSPCodes.MSP_ARMING_CONFIG);
             expect(initializeDefaults).not.toHaveBeenCalled();
+            expect(directionButton.disabled).toBe(true);
 
             release();
             await new Promise((resolve) => setTimeout(resolve, 0));
             expect(initializeDefaults).toHaveBeenCalledOnce();
+            expect(directionButton.disabled).toBe(false);
         } finally {
             vi.mocked(MSP.promise).mockResolvedValue(undefined);
         }

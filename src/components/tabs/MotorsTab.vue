@@ -32,7 +32,7 @@
                                 <UButton
                                     v-if="digitalProtocolConfigured"
                                     :label="$t('escDshotDirectionDialog-Open')"
-                                    :disabled="buttonStates.toolsDisabled"
+                                    :disabled="buttonStates.toolsDisabled || !fcStore.motorConfig.motor_count"
                                     size="xs"
                                     @click="openEscDshotDirectionDialog()"
                                 />
@@ -1469,15 +1469,12 @@ const openMotorOutputReorderDialog = () => {
 };
 
 const openEscDshotDirectionDialog = () => {
-    // Calculate motor configuration
-    const mixer = fcStore.mixerConfig.mixer;
-    const numberOfMotors = mixer > 0 && mixer <= mixerList.length ? mixerList[mixer - 1].motors : 0;
-
     // Use the idle throttle value for safe motor spinning
     // This matches the original formula: zeroThrottleValue + (motorIdle * 1000) / 100
     const motorConfig = {
         escProtocolIsDshot: digitalProtocolConfigured.value,
-        numberOfMotors: numberOfMotors,
+        // MSP_SET_MOTOR needs one value per motor reported by the FC.
+        numberOfMotors: fcStore.motorConfig.motor_count,
         motorStopValue: zeroThrottleValue.value,
         motorSpinValue: idleThrottleValue.value,
     };
