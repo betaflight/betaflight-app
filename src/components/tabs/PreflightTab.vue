@@ -1489,7 +1489,7 @@ export default defineComponent({
             { accessorKey: "precipProbability", header: i18n.getMessage("preflightRainProb") },
         ]);
 
-        // The forecast includes the previous hour, so mark past rows
+        // Hours pass while the tab stays open, so mark past rows
         const pastHours = computed(() =>
             pastHourCount(
                 (preflight.weather.hourly ?? []).map((row) => row.time),

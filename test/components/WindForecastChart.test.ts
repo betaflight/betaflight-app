@@ -94,3 +94,15 @@ describe("WindForecastChart current hour", () => {
         expect(selectedHour(wrapper)).toBe("2");
     });
 });
+
+describe("WindForecastChart missing readings", () => {
+    it("shows a dash without a dot or a rain label", async () => {
+        const wrapper = chart(start);
+        await wrapper.setProps({
+            hours: hours.map((row) => ({ ...row, windSpeed80m: null, precipitationProbability: null })),
+        });
+        expect(wrapper.findAll(".wf-labels strong")[1].text()).toBe("-");
+        expect(wrapper.findAll(".wf-dot")).toHaveLength(3);
+        expect(wrapper.find(".wf-rain-label").exists()).toBe(false);
+    });
+});

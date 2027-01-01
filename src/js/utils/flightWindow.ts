@@ -49,10 +49,10 @@ export interface FlightWindow {
     ticks: { time: number; label: string; major: boolean }[];
 }
 
-const hourMinuteFormatters = new Map<string | undefined, Intl.DateTimeFormat>();
+const hourMinuteFormatters = new Map<string, Intl.DateTimeFormat>();
 
-/** HH:mm in `timeZone`, or the system zone without one. Cached per zone. Throws a RangeError for a zone the runtime doesn't know. */
-export function hourMinuteFormatter(timeZone?: string): Intl.DateTimeFormat {
+/** HH:mm in `timeZone`. Cached per zone. Throws a RangeError for a zone the runtime doesn't know. */
+export function hourMinuteFormatter(timeZone: string): Intl.DateTimeFormat {
     let formatter = hourMinuteFormatters.get(timeZone);
     if (!formatter) {
         formatter = new Intl.DateTimeFormat("en-GB", {
