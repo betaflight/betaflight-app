@@ -55,6 +55,12 @@ If not, see <http://www.gnu.org/licenses/>.
                 <LogView ref="logView" />
             </div>
         </section>
+        <!-- LogView lives inside a v-show section (display: none when closed), which removes its
+             live region from the accessibility tree. Mirror new entries here while closed so
+             assistive technology still announces failures such as refused saves. -->
+        <div class="sr-only" aria-live="polite" aria-atomic="true">
+            <p v-if="announcedMessage" :key="announcementKey">{{ announcedMessage }}</p>
+        </div>
     </Teleport>
 </template>
 
@@ -62,17 +68,26 @@ If not, see <http://www.gnu.org/licenses/>.
 import { nextTick, ref, watch } from "vue";
 import { useResizeObserver } from "@vueuse/core";
 import LogView from "./LogView.vue";
+import { useLogStore } from "@/stores/log";
 import { useNavigationStore } from "@/stores/navigation";
 import { openLogWindow } from "@/js/log_window";
 import { isAndroid } from "@/js/utils/checkCompatibility";
 
 const EDGE_GAP = 16;
 
+const logStore = useLogStore();
 const navigationStore = useNavigationStore();
 const canPopOut = !isAndroid();
 const panel = ref<HTMLElement | null>(null);
 const logView = ref<InstanceType<typeof LogView> | null>(null);
 const position = ref<{ x: number; y: number } | null>(null);
+const announcedMessage = ref("");
+const announcementKey = ref(0);
+
+function plainText(html: string): string {
+    const doc = new DOMParser().parseFromString(html.replace(/<br\s*\/?>/gi, " "), "text/html");
+    return (doc.body.textContent ?? "").replace(/\s+/g, " ").trim();
+}
 
 // The panel lives inside #main-wrapper, which the UI scale option transforms; positions are in
 // its unscaled pixels while pointer events report scaled ones.
@@ -147,11 +162,27 @@ function popOut() {
 }
 
 watch(
+    () => logStore.entries[logStore.entries.length - 1],
+    (latest) => {
+        if (!latest) {
+            announcedMessage.value = "";
+            return;
+        }
+        if (navigationStore.logPanelOpen) {
+            return;
+        }
+        announcedMessage.value = plainText(latest.message);
+        announcementKey.value += 1;
+    },
+);
+
+watch(
     () => navigationStore.logPanelOpen,
     async (open) => {
         if (!open) {
             return;
         }
+        announcedMessage.value = "";
         await nextTick();
         if (position.value) {
             keepInView();
