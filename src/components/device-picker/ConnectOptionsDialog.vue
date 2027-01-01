@@ -100,15 +100,8 @@
 <script lang="ts">
 import { computed, defineComponent, ref, watch } from "vue";
 import { i18n } from "../../js/localization";
+import { VIRTUAL_FIRMWARE_VERSIONS } from "../../js/virtualFirmwareVersions";
 import { useConnectionBookmarksStore, type ConnectionBookmark } from "../../stores/connectionBookmarks";
-
-const FIRMWARE_VERSIONS = [
-    { value: "1.48.0", label: "MSP: 1.48 | Firmware: 2026.06.*" },
-    { value: "1.47.0", label: "MSP: 1.47 | Firmware: 2025.12.*" },
-    { value: "1.46.0", label: "MSP: 1.46 | Firmware: 4.5.*" },
-    { value: "1.45.0", label: "MSP: 1.45 | Firmware: 4.4.*" },
-    { value: "1.44.0", label: "MSP: 1.44 | Firmware: 4.3.*" },
-];
 
 export default defineComponent({
     name: "ConnectOptionsDialog",
@@ -208,7 +201,7 @@ export default defineComponent({
             bookmarks,
             canSaveBookmark,
             saveBookmarkLabel,
-            firmwareVersions: FIRMWARE_VERSIONS,
+            firmwareVersions: VIRTUAL_FIRMWARE_VERSIONS,
             title,
             canConfirm,
             onSaveBookmark,
