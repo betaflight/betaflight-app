@@ -217,28 +217,26 @@
                         </template>
                     </InfoGrid>
                     <div v-if="isExpert" class="flex flex-col gap-2 mt-2">
-                        <UButton
-                            :label="$t('initialSetupButtonReset')"
-                            color="error"
-                            class="w-full justify-center"
-                            size="xs"
-                            @click="showConfirmReset"
-                        >
-                            <template #trailing>
-                                <HelpIcon :text="$t('initialSetupResetText')" />
-                            </template>
-                        </UButton>
-                        <UButton
-                            :label="$t('initialSetupButtonRebootBootloader')"
-                            color="primary"
-                            class="w-full justify-center"
-                            size="xs"
-                            @click="onRebootBootloader"
-                        >
-                            <template #trailing>
-                                <HelpIcon :text="$t('initialSetupRebootBootloaderText')" />
-                            </template>
-                        </UButton>
+                        <div class="flex items-center gap-2">
+                            <UButton
+                                :label="$t('initialSetupButtonReset')"
+                                color="error"
+                                class="flex-1 min-w-0 justify-center"
+                                size="xs"
+                                @click="showConfirmReset"
+                            />
+                            <HelpIcon :text="$t('initialSetupResetText')" />
+                        </div>
+                        <div class="flex items-center gap-2">
+                            <UButton
+                                :label="$t('initialSetupButtonRebootBootloader')"
+                                color="primary"
+                                class="flex-1 min-w-0 justify-center"
+                                size="xs"
+                                @click="onRebootBootloader"
+                            />
+                            <HelpIcon :text="$t('initialSetupRebootBootloaderText')" />
+                        </div>
                     </div>
                 </UiBox>
 
