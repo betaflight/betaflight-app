@@ -1,6 +1,28 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import MSP from "../../src/js/msp";
+import { serial } from "../../src/js/serial";
 import { API_VERSION_1_46, API_VERSION_1_47, API_VERSION_1_48, API_VERSION_1_49 } from "../../src/js/data_storage";
 import { fetchSensorNames, gpsProtocols, sensorTypes } from "../../src/js/sensor_types";
 import { useFlightControllerStore } from "../../src/stores/fc";
@@ -29,7 +51,7 @@ describe("sensor_types", () => {
 
             await fetchSensorNames();
 
-            expect(cli).toHaveBeenCalledWith("sensor_hardware", expect.any(Function));
+            expect(cli).toHaveBeenCalledWith("sensor_hardware", expect.any(Function), { timeoutMs: 2000 });
             expect(fcStore.sensorNames.gyro).toEqual(["AUTO", "NONE", "BMI270"]);
             expect(fcStore.sensorNames.sonar).toEqual(["NONE", "TFMINI"]);
             expect(fcStore.sensorNames.mag).toEqual(["AUTO", "NONE", "QMC5883"]);
@@ -43,6 +65,41 @@ describe("sensor_types", () => {
 
             expect(fcStore.sensorNames).not.toHaveProperty("lidar");
             expect(fcStore.sensorNames.baro).toEqual(["DEFAULT", "NONE"]);
+        });
+
+        it("gives up when the FC does not answer, and lets the next CLI command go", async () => {
+            vi.useFakeTimers();
+            const sent = vi.spyOn(serial, "send").mockResolvedValue({ bytesSent: 1 });
+            const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+            try {
+                const fetching = fetchSensorNames();
+                MSP.send_cli_command("get mag_hardware");
+                expect(sent).toHaveBeenCalledTimes(1);
+
+                await vi.advanceTimersByTimeAsync(2000 + MSP.cli_drain_grace_ms);
+
+                expect(sent).toHaveBeenCalledTimes(2);
+                await fetching;
+                expect(warn).toHaveBeenCalledWith(expect.stringContaining("Timed out"));
+                expect(fcStore.sensorNames.gyro).toEqual([]);
+            } finally {
+                MSP.disconnect_cleanup();
+                vi.useRealTimers();
+            }
+        });
+
+        it("asks the FC again after a failed fetch", async () => {
+            fcStore.config.apiVersion = API_VERSION_1_48;
+            vi.spyOn(console, "warn").mockImplementation(() => {});
+            const cli = vi.spyOn(MSP, "send_cli_command").mockImplementationOnce((_command, callback) => {
+                callback?.([], new Error("Timed out"));
+            });
+            expect((await sensorTypes()).mag.elements).toEqual([]);
+
+            cli.mockImplementationOnce((_command, callback) => {
+                callback?.(["mag: AUTO,NONE"]);
+            });
+            expect((await sensorTypes()).mag.elements).toEqual(["AUTO", "NONE"]);
         });
     });
 
