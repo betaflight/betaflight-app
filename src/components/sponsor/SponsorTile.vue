@@ -12,6 +12,7 @@ import BuildApi from "../../js/BuildApi";
 import DarkTheme from "../../js/DarkTheme";
 import { useInterval } from "../../composables/useInterval";
 import { ispConnected } from "../../js/utils/connection";
+import { sanitizeSponsorHtml } from "../../js/utils/sponsorHtml";
 
 export default defineComponent({
     name: "SponsorTile",
@@ -35,10 +36,8 @@ export default defineComponent({
             }
 
             try {
-                const newContent = await buildApi.loadSponsorTile(
-                    DarkTheme.enabled ? "dark" : "light",
-                    props.sponsorType,
-                );
+                const html = await buildApi.loadSponsorTile(DarkTheme.enabled ? "dark" : "light", props.sponsorType);
+                const newContent = html ? sanitizeSponsorHtml(html) : html;
                 if (newContent && newContent !== content.value) {
                     // Fade out
                     isVisible.value = false;

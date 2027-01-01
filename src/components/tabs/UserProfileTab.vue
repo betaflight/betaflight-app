@@ -198,6 +198,8 @@
 </template>
 
 <script setup lang="ts">
+import { escapeHtml } from "@/js/utils/common";
+import { logError } from "@/js/utils/logError";
 import { ref, computed, nextTick, onMounted, onUnmounted } from "vue";
 import { useTranslation } from "i18next-vue";
 import BaseTab from "./BaseTab.vue";
@@ -278,14 +280,14 @@ async function loadProfile() {
             profile.value = await userApi.profile();
         } catch (error) {
             profile.value = null;
-            gui_log(`${t("userProfileLoadFailed")}: ${error}`);
+            logError(t("userProfileLoadFailed"), error);
         }
 
         try {
             tokens.value = await userApi.getTokens();
         } catch (error) {
             tokens.value = [];
-            gui_log(`${t("userTokenLoadFailed")}: ${error}`);
+            logError(t("userTokenLoadFailed"), error);
         }
     } catch (error) {
         console.error("Error checking login state:", error);
@@ -302,7 +304,7 @@ async function loadProfile() {
         passkeys.value = await userApi.getPasskeys();
     } catch (error) {
         passkeys.value = [];
-        gui_log(`${t("userPasskeyLoadFailed")}: ${error}`);
+        logError(t("userPasskeyLoadFailed"), error);
     }
 
     isLoading.value = false;
@@ -361,7 +363,7 @@ async function saveProfileChanges() {
     } catch (error) {
         const message = `${t("userProfileUpdateFailed")}: ${(error as Error).message || error}`;
         editError.value = message;
-        gui_log(message);
+        gui_log(escapeHtml(message));
     }
 }
 
@@ -381,7 +383,7 @@ async function deleteToken(tokenId: UserToken["id"]) {
         tokens.value = tokens.value.filter((tk) => tk.id !== tokenId);
         gui_log(t("userTokenDeleteSuccess"));
     } catch (error) {
-        gui_log(`${t("userTokenDeleteFailed")}: ${error}`);
+        logError(t("userTokenDeleteFailed"), error);
     }
 }
 
@@ -401,7 +403,7 @@ async function deletePasskey(passkeyId: UserPasskey["id"]) {
         passkeys.value = passkeys.value.filter((pk) => pk.id !== passkeyId);
         gui_log(t("userPasskeyDeleteSuccess"));
     } catch (error) {
-        gui_log(`${t("userPasskeyDeleteFailed")}: ${error}`);
+        logError(t("userPasskeyDeleteFailed"), error);
     }
 }
 
@@ -420,7 +422,7 @@ async function deleteAccount() {
         await loginManager.deleteAccount(deleteAccountEmail.value.trim());
         deleteAccountEmail.value = "";
     } catch (error) {
-        gui_log(`${t("userAccountDeleteFailed")}: ${error}`);
+        logError(t("userAccountDeleteFailed"), error);
     } finally {
         isDeletingAccount.value = false;
     }
