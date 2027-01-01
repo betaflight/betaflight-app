@@ -16,12 +16,7 @@
         <meta name="theme-color" content="#eea600" />
     </head>
     <body>
-        <!-- Every dialog lives in Vue now (see src/components/dialogs). Do not add markup after
-             <app></app>: it would be parsed as slot content and dropped, since App.vue has no slot. -->
-        <div id="main-wrapper">
-            <!-- The teleport target shares the app stacking context so dialogs can cover it. -->
-            <div class="floating-connect"></div>
-            <app></app>
-        </div>
+        <!-- Vue renders the app into #main-wrapper (see components/init.ts) and replaces any markup put here. -->
+        <div id="main-wrapper"></div>
     </body>
 </html>

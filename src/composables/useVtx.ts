@@ -20,7 +20,6 @@
  */
 
 import { reactive, ref, computed, toRaw } from "vue";
-import djv from "djv";
 import { i18n } from "../js/localization";
 import { getTracking } from "../js/Analytics";
 import { mspHelper } from "../js/msp/MSPHelper";
@@ -28,6 +27,7 @@ import { useFlightControllerStore } from "@/stores/fc";
 import MSP, { type MspPayload } from "../js/msp";
 import MSPCodes from "../js/msp/MSPCodes";
 import { VtxDeviceTypes } from "../js/utils/VtxDeviceStatus/VtxDeviceStatus";
+import { validateJsonSchema } from "../js/utils/jsonSchema";
 import type VtxDeviceStatusSmartAudio from "../js/utils/VtxDeviceStatus/SmartAudioDeviceStatus";
 import { generateFilename } from "../js/utils/generate_filename";
 import { gui_log } from "../js/gui_log";
@@ -170,7 +170,6 @@ function buildPowerOptionsFromRange(range: PowerRange) {
 
 export function useVtx() {
     const fcStore = useFlightControllerStore();
-    const env = new djv();
 
     // Reactive state
     const updating = ref(true);
@@ -480,7 +479,7 @@ export function useVtx() {
             throw new Error("Failed to fetch VTX schema");
         }
 
-        const valid = env.validate(schemaJson, vtxJsonConfig) === undefined;
+        const valid = validateJsonSchema(schemaJson, vtxJsonConfig) === undefined;
         console.log("Validation against schema result:", valid);
         if (!valid) {
             throw new Error("VTX config validation failed");
