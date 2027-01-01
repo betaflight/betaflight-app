@@ -1074,7 +1074,7 @@ export default defineComponent({
                 abortBackup("firmwareFlasherCanceledBackup");
                 return;
             }
-            AutoBackup.execute(lease, (result) => {
+            void AutoBackup.execute(lease, (result) => {
                 if (result) {
                     callBackWhenPortAvailable();
                 } else {
