@@ -45,6 +45,7 @@ describe("gpx-export-worker", () => {
     it("writes a track point for each position, timed from the log start", async () => {
         const gpx = await runWorker({
             sysConfig: { "Log start datetime": "2024-01-02T03:04:05.000Z" },
+            startTime: 0,
             fieldNames,
             frames: [
                 // No fix yet: latitude 0, so the frame is skipped.
@@ -64,9 +65,29 @@ describe("gpx-export-worker", () => {
         ]);
     });
 
+    it("counts the times from the log start, not from power-up", async () => {
+        const gpx = await runWorker({
+            sysConfig: { "Log start datetime": "2024-01-02T03:04:05.000Z" },
+            startTime: 250000000,
+            fieldNames,
+            frames: [
+                [
+                    [250000000, 299792000, 311342000, 123],
+                    [251500000, 299793000, 311342000, 123],
+                ],
+            ],
+        });
+
+        expect(gpx.match(/<time>.*<\/time>/g)).toEqual([
+            "<time>2024-01-02T03:04:05.000Z</time>",
+            "<time>2024-01-02T03:04:06.500Z</time>",
+        ]);
+    });
+
     it("skips frames before the first GPS frame, and writes a missing altitude as 0", async () => {
         const gpx = await runWorker({
             sysConfig: { "Log start datetime": "2024-01-02T03:04:05.000Z" },
+            startTime: 0,
             fieldNames,
             frames: [
                 [
@@ -84,6 +105,7 @@ describe("gpx-export-worker", () => {
     it("writes a repeated fix once, at the frame it first appeared in, and ends at the last frame", async () => {
         const gpx = await runWorker({
             sysConfig: { "Log start datetime": "2024-01-02T03:04:05.000Z" },
+            startTime: 0,
             fieldNames,
             frames: [
                 [
@@ -118,6 +140,7 @@ describe("gpx-export-worker", () => {
     it("skips a frame without a longitude", async () => {
         const gpx = await runWorker({
             sysConfig: { "Log start datetime": "2024-01-02T03:04:05.000Z" },
+            startTime: 0,
             fieldNames,
             frames: [[[1000000, 299792000, 0, 100]]],
         });

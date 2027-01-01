@@ -30,6 +30,8 @@
 interface GpxExportRequest {
     /** Log header values; "Log start datetime" anchors the track's timestamps. */
     sysConfig: Record<string, unknown>;
+    /** The frame time, in microseconds, that agrees with "Log start datetime". */
+    startTime: number;
     fieldNames: string[];
     /**
      * The log's chunks, each a list of frames, each a row of field values. The GPS slots are null
@@ -64,7 +66,7 @@ gpxWorker.onmessage = function (event) {
     const altitudeIndex = event.data.fieldNames.indexOf("GPS_altitude");
 
     function trkpt(frame: (number | null)[]): string {
-        const timeMillis = Math.floor(Number(frame[timeIndex]) / 1000);
+        const timeMillis = Math.floor((Number(frame[timeIndex]) - event.data.startTime) / 1000);
         const lat = Number(frame[latIndex]) / 10000000;
         const lng = Number(frame[lngIndex]) / 10000000;
         // A null altitude counts as 0, as `/` made it.

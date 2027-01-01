@@ -52,10 +52,37 @@ describe("GpxExporter", () => {
         expect(worker.posted).toEqual([
             {
                 sysConfig: { "Log start datetime": "2024-01-02T03:04:05.000Z" },
+                startTime: 0,
                 fieldNames: ["time", "GPS_coord[0]"],
                 frames: [[[0, 1]], [[125, 2]]],
             },
         ]);
+    });
+
+    // 250 s from power-up to the header. The PID loop runs every 125 us * 4, so 240000 loops take 120 s.
+    it.each([
+        ["with the header", 0, 250_000_000],
+        ["120 s after the header", 240_000, 370_000_000],
+    ])("sends the time of the header when the first frame comes %s", (_, loopIteration, time) => {
+        GpxExporter({
+            ...flightLog,
+            getChunksInTimeRange: () => chunksOf([[loopIteration, time]]),
+            getMinTime: () => time,
+            getSysConfig: () => ({ looptime: 125, pid_process_denom: 4 }) as SysConfig,
+        }).dump(() => {});
+
+        expect(FakeWorker.instances[0].posted[0]).toMatchObject({ startTime: 250_000_000 });
+    });
+
+    it.each([Number.NaN, Infinity])("sends the time of the first frame when the loop time is %s", (looptime) => {
+        GpxExporter({
+            ...flightLog,
+            getChunksInTimeRange: () => chunksOf([[240_000, 370_000_000]]),
+            getMinTime: () => 370_000_000,
+            getSysConfig: () => ({ looptime, pid_process_denom: 4 }) as SysConfig,
+        }).dump(() => {});
+
+        expect(FakeWorker.instances[0].posted[0]).toMatchObject({ startTime: 370_000_000 });
     });
 
     it("hands the track to the callback and stops the worker", () => {

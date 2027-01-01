@@ -20,6 +20,19 @@
  */
 
 import { type ExportableFlightLog, logFrames, runExportWorker } from "./export_worker";
+import type { LogFrame } from "./flightlog";
+
+/**
+ * The frame time when the firmware wrote "Log start datetime". Frame times count from power-up.
+ * loopIteration counts from the header: the first frame has 0, unless logging was paused at that time.
+ */
+function logStartTime(flightLog: ExportableFlightLog, frames: LogFrame[][]): number {
+    const { looptime, pid_process_denom } = flightLog.getSysConfig();
+    const [loopIteration] = frames[0][0];
+    const sinceHeader = loopIteration * (looptime ?? 0) * (pid_process_denom ?? 1);
+    // The parser stores NaN or Infinity for a header it cannot read
+    return flightLog.getMinTime() - (Number.isFinite(sinceHeader) ? sinceHeader : 0);
+}
 
 /**
  * @param flightLog the log whose GPS track to export
@@ -30,10 +43,12 @@ export function GpxExporter(flightLog: ExportableFlightLog) {
      * @param failure is a callback triggered when the worker fails
      */
     function dump(success: (gpx: string) => void, failure: (event: Event) => void = () => {}): void {
+        const frames = logFrames(flightLog);
         const request = {
             sysConfig: flightLog.getSysConfig(),
+            startTime: logStartTime(flightLog, frames),
             fieldNames: flightLog.getMainFieldNames(),
-            frames: logFrames(flightLog),
+            frames,
         };
         const worker = new Worker(new URL("../js/webworkers/gpx-export-worker.ts", import.meta.url));
         runExportWorker(worker, request, success, failure);
