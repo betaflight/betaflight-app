@@ -228,6 +228,10 @@ enum MSPCodes {
     MSP2_GYRO_SENSOR_ACTIVE = 0x300d,
     MSP2_CLI_SETTING = 0x3010,
     MSP2_CLI_SETTING_INFO = 0x3011,
+    // 0x3013 is MSP2_SENSOR_HX711 in betaflight/betaflight#15868
+    MSP2_GET_LED_STRIP_PROFILE_COUNT = 0x3014,
+    MSP2_GET_LED_STRIP_PROFILE_CONFIG = 0x3015,
+    MSP2_SET_LED_STRIP_PROFILE_CONFIG = 0x3016,
 }
 
 /**
@@ -251,9 +255,10 @@ export enum MSP2TextType {
     BUILDKEY = 5,
     RELEASENAME = 6,
     // Firmware allocates CUSTOM_MSG_MAX_NUM (4) consecutive entries from here, so 7-10
-    // are taken and the next new type must be >= 12.
+    // are taken. LED_STRIP_PROFILE_NAME is 12; the next new type must be >= 13.
     CUSTOM_MSG_0 = 7,
     BATTERY_PROFILE_NAME = 11,
+    LED_STRIP_PROFILE_NAME = 12,
 }
 
 export default MSPCodes;

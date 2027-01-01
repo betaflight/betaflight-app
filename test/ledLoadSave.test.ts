@@ -48,6 +48,21 @@ describe("LED load and save", () => {
         },
     );
 
+    it("does not send LED profile MSP below API 1.50", async () => {
+        const fc = setupLedStore();
+        fc.ledStripMultiProfileSupported = true;
+        fc.ledStripProfileCount = 3;
+        vi.mocked(MSP.promise).mockImplementation(async (code) => {
+            if (code === MSPCodes.MSP2_GET_LED_STRIP_CONFIG_VALUES) fc.ledConfigValuesLoaded = true;
+        });
+        await useLedStrip().loadData();
+        const codes = vi.mocked(MSP.promise).mock.calls.map(([code]) => code);
+        expect(codes).not.toContain(MSPCodes.MSP2_GET_LED_STRIP_PROFILE_COUNT);
+        expect(codes).not.toContain(MSPCodes.MSP2_GET_LED_STRIP_PROFILE_CONFIG);
+        expect(fc.ledStripProfileCount).toBe(1);
+        expect(fc.ledStripMultiProfileSupported).toBe(false);
+    });
+
     it("loads config values on Basic firmware and saves unchanged bytes idempotently", async () => {
         const fc = setupLedStore();
         fc.ledStripAdvanced = false;
@@ -164,6 +179,48 @@ describe("LED load and save", () => {
         });
         await expect(saveConfig()).rejects.toThrow("write failed");
         expect(saveToEeprom).not.toHaveBeenCalled();
+    });
+
+    it("saves each LED profile over MSP2 without copying the edit buffer onto Status", async () => {
+        const fc = setupLedStore();
+        fc.ledStripMultiProfileSupported = true;
+        fc.ledStripProfileCount = 3;
+        fc.ledStripProfile = 2;
+        const colors = (h: number) => Array.from({ length: 16 }, () => ({ h, s: 0, v: 255 }));
+        const profile = (h: number) => ({
+            strip: fc.ledStrip.map((led) => ({ ...led })),
+            colors: colors(h),
+            modeColors: fc.ledModeColors.map((entry) => ({ ...entry })),
+            brightness: 0,
+            larsonStep: 0,
+            rainbowDelta: 0,
+            rainbowFreq: 0,
+            blinkPattern: 0,
+            blinkFlashMs: 0,
+            blinkGapMs: 0,
+            blinkPauseMs: 0,
+            renderer: 0,
+        });
+        fc.ledStripProfiles = [profile(30), profile(0), profile(120)];
+        fc.ledColors = colors(120);
+        const { saveConfig, switchEditProfile } = useLedStrip();
+        switchEditProfile(1);
+        await saveConfig();
+        const calls = vi.mocked(MSP.promise).mock.calls;
+        const codes = calls.map(([code]) => code);
+        expect(codes.filter((code) => code === MSPCodes.MSP2_SET_LED_STRIP_PROFILE_CONFIG)).toHaveLength(12);
+        expect(codes).not.toContain(MSPCodes.MSP_SET_LED_STRIP_CONFIG);
+        expect(codes).not.toContain(MSPCodes.MSP_SET_LED_COLORS);
+        expect(codes).not.toContain(MSPCodes.MSP_SET_LED_STRIP_MODECOLOR);
+        const payloads = calls
+            .filter(([code]) => code === MSPCodes.MSP2_SET_LED_STRIP_PROFILE_CONFIG)
+            .map(([, bytes]) => Array.from(bytes as number[]));
+        const colorPayloads = payloads.filter((payload) => payload[1] === 1);
+        const valuePayloads = payloads.filter((payload) => payload[1] === 3);
+        expect(colorPayloads.map((payload) => payload[0])).toEqual([0, 1, 2]);
+        expect(valuePayloads.every((payload) => payload.at(-1) === 2)).toBe(true);
+        const hueAt = (payload: number[]) => payload[3] | (payload[4] << 8);
+        expect(colorPayloads.map(hueAt)).toEqual([30, 0, 120]);
     });
 
     it("does not send unsupported brightness writes to API 1.44", async () => {
