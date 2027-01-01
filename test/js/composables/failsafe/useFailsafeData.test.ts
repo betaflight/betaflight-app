@@ -24,6 +24,7 @@ import { createPinia, setActivePinia } from "pinia";
 import MSP from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
+import { useNavigationStore } from "../../../../src/stores/navigation";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useFailsafeData } from "../../../../src/composables/failsafe/useFailsafeData";
 
@@ -57,6 +58,19 @@ describe("useFailsafeData", () => {
 
         expect(requested()).toEqual(LOAD_ORDER);
         expect(mspHelper.loadModeCatalog).toHaveBeenCalledOnce();
+    });
+
+    it("loads the mixer with the servo configuration and requests features only once", async () => {
+        useNavigationStore().allowedTabs = ["servos"];
+
+        await useFailsafeData().loadFailsafeData();
+
+        expect(requested()).toEqual([
+            ...LOAD_ORDER.slice(0, -1),
+            MSPCodes.MSP_MIXER_CONFIG,
+            MSPCodes.MSP_SERVO_CONFIGURATIONS,
+            MSPCodes.MSP_MODE_RANGES,
+        ]);
     });
 
     it("skips GPS Rescue before API 1.41", async () => {

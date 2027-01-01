@@ -34,7 +34,13 @@ import { type CONFIGURATION_PROBLEM_FLAGS, useFlightControllerStore } from "../s
 import MSP from "./msp";
 import MSPCodes, { MSP2TextType } from "./msp/MSPCodes";
 import PortUsage from "./port_usage";
-import { API_VERSION_1_45, API_VERSION_1_46, API_VERSION_1_47, API_VERSION_ACCEPTED } from "./data_storage";
+import {
+    API_VERSION_1_45,
+    API_VERSION_1_46,
+    API_VERSION_1_47,
+    API_VERSION_ACCEPTED,
+    API_VERSION_MAX_SUPPORTED,
+} from "./data_storage";
 import { bit_check } from "./bit";
 import { have_sensor } from "./sensor_helpers";
 import { gui_log } from "./gui_log";
@@ -55,16 +61,17 @@ import { selectDefaultTabWhenConnected, switchTab } from "./tab_switch";
 import { useConnectionStore } from "../stores/connection";
 import { useDevicesStore } from "../stores/devices";
 import { useDialogStore } from "../stores/dialog";
+import { useAppInfoStore } from "../stores/appInfo";
 import { readArmed } from "./msp/armedState";
 import { isMspCancelled } from "./msp/mspErrors";
 import { TABS } from "./tab_adapters";
 import { addTimeout } from "./timers";
 import { showCliPanel } from "./cli_panel";
+import { isNativeShell } from "./utils/checkCompatibility";
 import {
+    allowedTabsForBuildOptions,
     DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED,
-    DEFAULT_ALLOWED_TABS,
     DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED,
-    DEFAULT_CLOUD_BUILD_TAB_OPTIONS,
     useNavigationStore,
 } from "../stores/navigation";
 import { getConnectionState } from "../stores/connectionInstances";
@@ -269,8 +276,7 @@ export function clearConnectionTimestamp() {
     setConnectionTimestamp(null);
 }
 
-// Centralized helper: show version mismatch warning and switch to CLI
-function showVersionMismatchAndCli(message: string) {
+function openWarningDialog(message: string) {
     const dialogStore = useDialogStore();
     dialogStore.open(
         "InformationDialog",
@@ -283,7 +289,11 @@ function showVersionMismatchAndCli(message: string) {
             confirm: () => dialogStore.close(),
         },
     );
+}
 
+// Centralized helper: show version mismatch warning and switch to CLI
+function showVersionMismatchAndCli(message: string) {
+    openWarningDialog(message);
     connectCli();
 }
 
@@ -481,6 +491,7 @@ async function checkReportProblems() {
 
     let needsProblemReportingDialog = false;
     const problems: ReportedProblem[] = [];
+    const apiVersionTooNew = semver.gt(fcStore.config.apiVersion, API_VERSION_MAX_SUPPORTED);
 
     // only check for more problems if we are not already aborting
     needsProblemReportingDialog =
@@ -494,6 +505,14 @@ async function checkReportProblems() {
     if (needsProblemReportingDialog) {
         const dialogStore = useDialogStore();
         dialogStore.open("ReportProblemsDialog", { problems }, { close: () => dialogStore.close() });
+    }
+
+    if (apiVersionTooNew) {
+        const message = i18n.getMessage(
+            isNativeShell() ? "firmwareApiVersionUnsupportedInstalled" : "firmwareApiVersionUnsupportedWeb",
+            [useAppInfoStore().displayVersion, fcStore.config.flightControllerVersion],
+        );
+        openWarningDialog(message);
     }
 
     void processUid();
@@ -703,20 +722,7 @@ function finishOpen() {
     }
 
     if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45) && fcStore.config.buildOptions.length) {
-        const allowedTabs = [...DEFAULT_ALLOWED_TABS];
-
-        for (const tab of DEFAULT_CLOUD_BUILD_TAB_OPTIONS) {
-            if (fcStore.config.buildOptions.some((opt) => opt.toLowerCase().includes(tab))) {
-                allowedTabs.push(tab);
-            }
-        }
-
-        // Special case: USE_WING includes servo functionality but doesn't expose USE_SERVOS in build options
-        if (fcStore.config.buildOptions.some((opt) => opt.includes("USE_WING")) && !allowedTabs.includes("servos")) {
-            allowedTabs.push("servos");
-        }
-
-        useNavigationStore().allowedTabs = allowedTabs;
+        useNavigationStore().allowedTabs = allowedTabsForBuildOptions(fcStore.config.buildOptions);
     } else {
         useNavigationStore().allowedTabs = [...DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED];
     }
