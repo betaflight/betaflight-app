@@ -138,7 +138,9 @@ function snapshotRebootTarget(): RebootTarget {
     const connectedTo = useConnectionStore().connectedTo;
     return {
         address: connectedTo ?? devicesStore.resolvedSelection(),
-        device: Discovery.describeDevice(connectedTo ?? devicesStore.selected),
+        device:
+            Discovery.describeDevice(connectedTo ?? devicesStore.selected) ??
+            (connectedTo ? getConnectionState().deviceAtOpen : null),
     };
 }
 
@@ -443,10 +445,10 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
     // A user connect ends the reboot. Else the reboot cycle acts on the new link. A kept BLE link
     // to another device closes here: serial.connect does not close the old transport.
     const state = getConnectionState();
+    const sameTarget = sameAddress(address, state.rebootTarget?.address ?? null);
     if (!automatic && state.isRebootWindowOpen) {
         // To the rebooted device, the attempt uses the kept BLE link. A close and a fast open
         // give a deaf GATT session on Linux/BlueZ.
-        const sameTarget = sameAddress(address, state.rebootTarget?.address ?? null);
         if (sameTarget) {
             rebootLinkKept = false;
         }
@@ -467,6 +469,9 @@ function beginConnect(address: ConnectableAddress, automatic: boolean) {
 
     console.log(`${logHead} Connecting to: ${describeAddress(address)}`);
     connectionStore.connectingTo = address;
+    // A retry can open the original port before discovery lists it again.
+    const retryDevice = automatic && sameTarget ? state.rebootTarget?.device : null;
+    state.recordDevice(Discovery.describeDevice(address) ?? retryDevice ?? null);
 
     // lock the device picker while we are connecting / connected
     useDevicesStore().setPickerDisabled(true);

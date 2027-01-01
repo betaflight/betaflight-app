@@ -589,12 +589,25 @@ describe("Discovery reboot-target identity", () => {
             [{ path: "serial_1", displayName: "COM3" }],
             undefined,
         ],
+        [
+            "does not match on zero USB ids",
+            { path: "bluetooth-A", vendorId: 0, productId: 0 },
+            [{ path: "bluetooth-B", displayName: "B", vendorId: 0, productId: 0 }],
+            undefined,
+        ],
         ["does not mistake another device for it", target, [other], undefined],
         ["finds nothing for no descriptor", null, [other], undefined],
     ])("%s", (_name, descriptor, list, expected) => {
         devices().lists.serial = list;
 
         expect(Discovery.findDescribedDevice(descriptor)).toEqual(expected);
+    });
+
+    it("still finds the exact Bluetooth path when USB ids are zero", () => {
+        const moduleA = { path: "bluetooth-A", displayName: "A", vendorId: 0, productId: 0 };
+        devices().lists.bluetooth = [{ ...moduleA, path: "bluetooth-B", displayName: "B" }, moduleA];
+
+        expect(Discovery.findDescribedDevice(moduleA)).toEqual(at("bluetooth", moduleA.path));
     });
 
     it.each([

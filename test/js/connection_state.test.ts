@@ -220,6 +220,16 @@ describe("operational flags", () => {
         expect(c.consumeIntentionalDisconnect()).toBe(false);
     });
 
+    it("keeps the recorded device until the link closes", () => {
+        const c = make();
+        const device = { path: "serial_3", vendorId: 1155, productId: 22336 };
+        c.recordDevice(device);
+        c.setLinkOpen(true);
+        expect(c.deviceAtOpen).toEqual(device);
+        c.setLinkOpen(false);
+        expect(c.deviceAtOpen).toBeNull();
+    });
+
     it("linkOpen set", () => {
         const c = make();
         expect(c.linkOpen).toBe(false);

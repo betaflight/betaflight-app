@@ -102,6 +102,8 @@ export class ConnectionState {
     private readonly _intentionalDisconnect = ref(false);
     // A transport link is currently open.
     private readonly _linkOpen = ref(false);
+    // Keep the USB ids if the port leaves the list during a connection.
+    private _deviceAtOpen: DeviceDescriptor | null = null;
     // The reboot reconnect window: { startedAt, durationMs, target } while a reboot is in
     // progress, null otherwise. Single source of truth for how long the reconnect
     // may take — the retry loop and the reboot dialog read the same snapshot, taken
@@ -240,13 +242,24 @@ export class ConnectionState {
         return this._linkOpen.value;
     }
 
+    get deviceAtOpen(): DeviceDescriptor | null {
+        return this._deviceAtOpen;
+    }
+
+    recordDevice(device: DeviceDescriptor | null): void {
+        this._deviceAtOpen = device;
+    }
+
     setLinkOpen(open: boolean): void {
         this._linkOpen.value = Boolean(open);
+        if (!open) {
+            this._deviceAtOpen = null;
+        }
     }
 
     /** Hard shutdown for page unload (pagehide): collapse to IDLE, ungated. */
     shutdown(): void {
-        this._linkOpen.value = false;
+        this.setLinkOpen(false);
         this._rebootWindow.value = null;
         this.setPhase(State.IDLE);
     }

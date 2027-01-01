@@ -51,7 +51,7 @@ const DEVICE_FILTER = ["AT32", "CP210", "SPR", "STM"];
 
 // Transports mark a port without USB ids differently: undefined (Tauri), "unknown" (Bluetooth)
 // or 0 (TCP, WebSocket, Capacitor BLE).
-function hasUsbIds(device: SerialDevice): boolean {
+function hasUsbIds(device: Pick<SerialDevice, "vendorId">): boolean {
     return typeof device.vendorId === "number" && device.vendorId !== 0;
 }
 
@@ -210,7 +210,7 @@ class Discovery {
         ];
         const byPath = devices.find(([, device]) => device.path === target.path);
         const match =
-            byPath || target.vendorId === undefined || target.productId === undefined
+            byPath || !hasUsbIds(target) || target.productId === undefined
                 ? byPath
                 : devices.find(
                       ([, device]) => device.vendorId === target.vendorId && device.productId === target.productId,
