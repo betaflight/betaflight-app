@@ -133,7 +133,7 @@ describe("PreflightTab", () => {
             expect(mocks.refreshAll).not.toHaveBeenCalled();
         });
 
-        it(`skips the refresh when the tab closes as ${action} updates the location`, async () => {
+        it(`keeps airspace unchecked on reopening when the tab closes as ${action} updates the location`, async () => {
             const lookup = deferLocation(action);
             wrapper = mountTab();
             await flushPromises();
@@ -157,6 +157,18 @@ describe("PreflightTab", () => {
                 expect(preflight.notams.lastFetched).toBeNull();
                 expect(airspace()?.level).toBe("unknown");
                 expect(mocks.refreshAll).not.toHaveBeenCalled();
+
+                wrapper = mountTab();
+                await flushPromises();
+                expect(wrapper.get(".notam-empty").text()).toBe("preflightNotamNotChecked");
+                expect(wrapper.find(".notam-timestamp").exists()).toBe(false);
+                expect(airspace()?.level).toBe("unknown");
+
+                vi.spyOn(openAip, "fetchFromOpenAip").mockResolvedValueOnce([]);
+                await preflight.fetchNotams(51.5, -0.1);
+                await flushPromises();
+                expect(airspace()?.label).toBe("preflightAirspaceClear");
+                expect(wrapper.find(".notam-timestamp").exists()).toBe(true);
             } finally {
                 stop();
             }

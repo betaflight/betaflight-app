@@ -29,6 +29,7 @@ import {
     API_VERSION_1_47,
     API_VERSION_1_48,
     API_VERSION_1_49,
+    API_VERSION_1_50,
 } from "../../../js/data_storage";
 import semver from "semver";
 import { have_sensor } from "../../../js/sensor_helpers";
@@ -1057,6 +1058,20 @@ OSD.loadDisplayFields = function () {
                 );
             },
         },
+        DECIMAL_COMPASS_BAR: {
+            name: "DECIMAL_COMPASS_BAR",
+            text: "osdTextElementDecimalCompassBar",
+            desc: "osdDescElementDecimalCompassBar",
+            defaultPosition: -1,
+            draw_order: 315,
+            positionable: true,
+            /** @returns {string} North-facing nine-column bar, with edge labels shifted inward. */
+            preview() {
+                const line = FONT.symbol(SYM.HEADING_LINE);
+                const dividedLine = FONT.symbol(SYM.HEADING_DIVIDED_LINE);
+                return `270${line}0${line}${dividedLine}90`;
+            },
+        },
         WARNINGS: {
             name: "WARNINGS",
             text: "osdTextElementWarnings",
@@ -1704,6 +1719,28 @@ OSD.loadDisplayFields = function () {
             positionable: true,
             preview: "POSH RDY",
         },
+        RADAR_PEER: {
+            name: "RADAR_PEER",
+            text: "osdTextElementRadarPeer",
+            desc: "osdDescElementRadarPeer",
+            defaultPosition: -1,
+            draw_order: 672,
+            positionable: true,
+            preview(osdData) {
+                const unit = FONT.symbol(osdData.unit_mode === 0 ? SYM.FEET : SYM.METRE);
+                return `${FONT.symbol(SYM.ARROW_EAST)}B125${unit}${FONT.symbol(SYM.ARROW_SMALL_UP)}12${unit}`;
+            },
+        },
+        RADAR_HUD: {
+            name: "RADAR_HUD",
+            text: "osdTextElementRadarHud",
+            desc: "osdDescElementRadarHud",
+            defaultPosition: -1,
+            draw_order: 673,
+            // drawn where each peer is in the camera view; the stored position is unused
+            positionable: false,
+            preview: `A${FONT.symbol(SYM.ARROW_NORTH)}`,
+        },
         PITOT_AIRSPEED: {
             name: "PITOT_AIRSPEED",
             text: "osdPitotAirSpeed",
@@ -2008,6 +2045,8 @@ function buildGatedDisplayFields(fcStore: FcStore, F: typeof OSD.ALL_DISPLAY_FIE
     const hasNavMap =
         hasFlightPlanWaypoints && !reports("USE_WING") && (reports("USE_OSD_SD") || reports("USE_OSD_HD"));
     const hasPositionHold = reports("USE_POSITION_HOLD");
+    // firmware drops USE_RADAR without GPS or OSD, so the option alone decides the slot
+    const hasRadar = reports("USE_RADAR");
     const hasPitot = reports("USE_PITOT");
 
     if (hasFlightPlanWaypoints) {
@@ -2034,6 +2073,15 @@ function buildGatedDisplayFields(fcStore: FcStore, F: typeof OSD.ALL_DISPLAY_FIE
     if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_49)) {
         if (hasPitot) {
             fields = fields.concat([F.PITOT_AIRSPEED]);
+        }
+    }
+
+    if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_50)) {
+        fields = fields.concat([F.DECIMAL_COMPASS_BAR]);
+
+        // after the compass bar: the firmware enum has OSD_RADAR_PEER/HUD after OSD_DECIMAL_COMPASS_BAR
+        if (hasRadar) {
+            fields = fields.concat([F.RADAR_PEER, F.RADAR_HUD]);
         }
     }
 

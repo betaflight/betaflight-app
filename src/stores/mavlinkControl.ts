@@ -22,7 +22,13 @@
 import { defineStore } from "pinia";
 import { computed, ref, watch } from "vue";
 import type { MavlinkFrame } from "../js/protocols/mavlink/codec";
-import { MavlinkCommandClient, type CommandClientOptions, type CommandResult } from "../js/protocols/mavlink/commands";
+import {
+    MavlinkCommandClient,
+    UNANSWERED,
+    type CommandClientOptions,
+    type CommandResult,
+    type CommandSendOptions,
+} from "../js/protocols/mavlink/commands";
 import {
     MAVLINK_MESSAGES,
     MAV_CMD,
@@ -30,6 +36,7 @@ import {
     MAV_FRAME,
     MAV_MODE_FLAG,
     MAV_MODE_PROPERTY,
+    MAV_RESULT,
     MISSION_STATE,
     SPEED_TYPE,
 } from "../js/protocols/mavlink/definitions";
@@ -52,11 +59,17 @@ const MODES_RETRY_MS = 1000;
 const MODES_ATTEMPTS = 3;
 /** COMPONENT_ARM_DISARM param2: force, which bypasses the arming checks. Never sent. */
 const ARM_NO_FORCE = 0;
-/** Guided targets are given relative to home; the firmware converts them to AMSL and refuses without a home fix. */
-const GUIDED_FRAME = MAV_FRAME.GLOBAL_RELATIVE_ALT_INT;
+/**
+ * Guided targets are given relative to home; the firmware converts them to AMSL and refuses without a home fix.
+ * MAV_FRAME_GLOBAL_RELATIVE_ALT supersedes the _INT frame of the same meaning.
+ */
+const GUIDED_FRAME = MAV_FRAME.GLOBAL_RELATIVE_ALT;
 /** DO_REPOSITION and DO_CHANGE_SPEED: use the vehicle's default speed. */
 const DEFAULT_SPEED = -1;
 const RESET_SPEED = -2;
+/** MISSION_START param1. */
+const FIRST_ITEM = -1;
+const DEFAULT_ITEM = 0;
 
 /** A guided target. A null altitude keeps the vehicle's current one. */
 export interface GuidedTarget {
@@ -75,9 +88,13 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     const missionState = ref<number | null>(null);
     /** A mission is paused, so "continue" has something to resume. */
     const missionPaused = computed(() => missionState.value === MISSION_STATE.PAUSED);
+    /** The vehicle flies its mission now; it refuses an upload or a clear until the mission is paused. */
+    const missionActive = computed(() => missionState.value === MISSION_STATE.ACTIVE);
     /** The number of modes the vehicle reports; null before the first AVAILABLE_MODES. */
     const modeCount = ref<number | null>(null);
     const modesSeq = ref<number | null>(null);
+    /** The last request for the mode list went unanswered, or left gaps: nothing asks again by itself. */
+    const modesGaveUp = ref(false);
 
     let client: MavlinkCommandClient | null = null;
     let clientOptions: CommandClientOptions = {};
@@ -96,6 +113,11 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         modes.value.filter((m) => !(m.properties & MAV_MODE_PROPERTY.NOT_USER_SELECTABLE)),
     );
     const modesComplete = computed(() => modeCount.value !== null && modes.value.length === modeCount.value);
+    /**
+     * The vehicle did not send its mode list, or not all of it, and the reading has stopped. A vehicle
+     * without AVAILABLE_MODES (another autopilot) ends here; the list is then empty or has gaps.
+     */
+    const modesUnavailable = computed(() => modesGaveUp.value && !modesComplete.value);
 
     function clearModesTimer(): void {
         if (modesTimer) {
@@ -109,6 +131,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         modes.value = [];
         modeCount.value = null;
         modesSeq.value = null;
+        modesGaveUp.value = false;
     }
 
     function requestModes(modeIndex: number): void {
@@ -132,6 +155,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     /** Fetches the mode list, then asks again by index for any a lossy link dropped. */
     function fetchModes(attempt = 1): void {
         clearModesTimer();
+        modesGaveUp.value = false;
         if (modeCount.value === null) {
             requestModes(0);
         } else {
@@ -141,9 +165,17 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
                 }
             }
         }
-        if (attempt < MODES_ATTEMPTS) {
-            modesTimer = setTimeout(() => !modesComplete.value && fetchModes(attempt + 1), MODES_RETRY_MS);
-        }
+        modesTimer = setTimeout(() => {
+            modesTimer = null;
+            if (modesComplete.value) {
+                return;
+            }
+            if (attempt < MODES_ATTEMPTS) {
+                fetchModes(attempt + 1);
+            } else {
+                modesGaveUp.value = true;
+            }
+        }, MODES_RETRY_MS);
     }
 
     function onAvailableMode({ fields }: MavlinkFrame<"AVAILABLE_MODES">): void {
@@ -193,7 +225,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
     // vehicleId also changes when another aircraft reuses the old one's ids. Synchronous, so frames after
     // the new vehicle's heartbeat, in the same chunk, can't answer a command sent to the old one.
     watch(
-        () => (mavlink.vehicle ? mavlink.vehicleId : null),
+        () => mavlink.vehicleKey,
         () => {
             client?.dispose();
             client = null;
@@ -213,8 +245,18 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         { immediate: true, flush: "sync" },
     );
 
-    function command(id: number, params: Parameters<MavlinkCommandClient["send"]>[1] = []): Promise<CommandResult> {
-        return client ? client.send(id, params) : Promise.resolve({ result: null, resultParam2: 0 });
+    /**
+     * The commands that stop or end a flight: pause, land, return to launch and disarm. They go out at
+     * once and end every command still waiting, which would otherwise be sent again after them.
+     */
+    const URGENT: CommandSendOptions = { urgent: true };
+
+    function command(
+        id: number,
+        params: Parameters<MavlinkCommandClient["send"]>[1] = [],
+        options: CommandSendOptions = {},
+    ): Promise<CommandResult> {
+        return client ? client.send(id, params, options) : Promise.resolve(UNANSWERED);
     }
 
     /** Switches to a mode from the vehicle's list. */
@@ -229,22 +271,27 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     /** Disarms. In the air this stops the motors. */
     function disarm(): Promise<CommandResult> {
-        return command(MAV_CMD.COMPONENT_ARM_DISARM, [0, ARM_NO_FORCE]);
+        return command(MAV_CMD.COMPONENT_ARM_DISARM, [0, ARM_NO_FORCE], URGENT);
     }
 
     function returnToLaunch(): Promise<CommandResult> {
-        return command(MAV_CMD.NAV_RETURN_TO_LAUNCH);
+        return command(MAV_CMD.NAV_RETURN_TO_LAUNCH, [], URGENT);
     }
 
-    function guided(id: number, params: [number?, number?, number?, number?], target: Partial<GuidedTarget>) {
+    function guided(
+        id: number,
+        params: [number?, number?, number?, number?],
+        target: Partial<GuidedTarget>,
+        options: CommandSendOptions = {},
+    ) {
         return client
-            ? client.sendWithPosition(id, params, {
-                  frame: GUIDED_FRAME,
-                  lat: target.lat,
-                  lon: target.lon,
-                  alt: target.alt,
-              })
-            : Promise.resolve({ result: null, resultParam2: 0 });
+            ? client.sendWithPosition(
+                  id,
+                  params,
+                  { frame: GUIDED_FRAME, lat: target.lat, lon: target.lon, alt: target.alt },
+                  options,
+              )
+            : Promise.resolve(UNANSWERED);
     }
 
     /** Takes off and holds at an altitude above home. Betaflight needs remote arming built in for this. */
@@ -254,7 +301,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     /** Lands where the vehicle is. */
     function land(): Promise<CommandResult> {
-        return guided(MAV_CMD.NAV_LAND, [0, 0, 0, Number.NaN], {});
+        return guided(MAV_CMD.NAV_LAND, [0, 0, 0, Number.NaN], {}, URGENT);
     }
 
     /** Flies to a point and holds there, switching the vehicle to guided flight. */
@@ -274,7 +321,7 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     /** Stops and holds where the vehicle is. */
     function pause(): Promise<CommandResult> {
-        return command(MAV_CMD.DO_PAUSE_CONTINUE, [0]);
+        return command(MAV_CMD.DO_PAUSE_CONTINUE, [0], URGENT);
     }
 
     /** Continues the mission a pause or guided command interrupted. */
@@ -282,9 +329,18 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
         return command(MAV_CMD.DO_PAUSE_CONTINUE, [1]);
     }
 
-    /** Starts the mission stored on the vehicle, from its first item to `lastItem`. */
-    function startMission(lastItem: number): Promise<CommandResult> {
-        return command(MAV_CMD.MISSION_START, [0, lastItem]);
+    /**
+     * Starts the mission stored on the vehicle, from its first item to `lastItem`. This does not arm the
+     * vehicle, except on Betaflight before 2027.6. That firmware denies -1 and starts at the first item for 0.
+     */
+    async function startMission(lastItem: number): Promise<CommandResult> {
+        const target = client;
+        const result = await command(MAV_CMD.MISSION_START, [FIRST_ITEM, lastItem]);
+        // Another vehicle can take over in the chunk that has the answer.
+        if (result.result !== MAV_RESULT.DENIED || client !== target) {
+            return result;
+        }
+        return command(MAV_CMD.MISSION_START, [DEFAULT_ITEM, lastItem]);
     }
 
     /** Overrides the guided and mission ground speed; null returns to the vehicle's default. */
@@ -298,12 +354,12 @@ export const useMavlinkControlStore = defineStore("mavlinkControl", () => {
 
     return {
         modes,
-        modeCount,
         modesComplete,
+        modesUnavailable,
         selectableModes,
         currentMode,
         missionPaused,
-        fetchModes,
+        missionActive,
         setMode,
         arm,
         disarm,
