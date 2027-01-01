@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import type { Plugin, Connect } from "vite";
 import { normalizePath } from "vite";
 import { defineConfig } from "vitest/config";
@@ -11,6 +32,7 @@ import ui from "@nuxt/ui/vite";
 import settingsSearchIndexPlugin from "./scripts/vite-plugin-settings-search.mjs";
 import nuxtUiViteOptions from "./nuxt-ui.vite.ts";
 import { getCommitHash } from "./scripts/git-commit-hash.ts";
+import { thirdPartyNotices } from "./scripts/third-party-notices.ts";
 
 const commitHash = getCommitHash({ cwd: import.meta.dirname });
 
@@ -153,6 +175,8 @@ function isCycleBreakingImport(warning: { message?: string }) {
     return CYCLE_BREAKING_DYNAMIC_IMPORTS.some((id) => message.includes(`${id} is dynamically imported by`));
 }
 
+const notices = thirdPartyNotices();
+
 export default defineConfig({
     base: "./", // Important for production APK asset paths
     define: {
@@ -185,6 +209,7 @@ export default defineConfig({
         },
     },
     plugins: [
+        notices,
         settingsSearchIndexPlugin(),
         vue(),
         ui(nuxtUiViteOptions),
@@ -207,9 +232,10 @@ export default defineConfig({
             ],
         }).filter((plugin) => plugin.name === "vite-plugin-static-copy:build"),
         VitePWA({
+            integration: notices.api,
             registerType: "prompt",
             workbox: {
-                globPatterns: ["**/*.{js,css,html,ico,png,svg,json,mcm,gltf}"],
+                globPatterns: ["**/*.{js,css,html,ico,png,svg,json,mcm,gltf}", "THIRD-PARTY-NOTICES.txt"],
                 // 5MB
                 maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
             },
