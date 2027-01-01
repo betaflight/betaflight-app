@@ -885,6 +885,9 @@
                                     <em class="fas fa-exclamation-circle"></em>
                                     {{ $t("preflightNotamFetchError") }}: {{ preflight.notams.error }}
                                 </div>
+                                <div v-else-if="preflight.notams.lastFetched === null" class="notam-empty">
+                                    {{ $t("preflightNotamNotChecked") }}
+                                </div>
                                 <div v-else-if="preflight.notams.items.length === 0" class="notam-empty">
                                     {{ $t("preflightNotamEmpty") }}
                                 </div>
@@ -1461,6 +1464,7 @@ export default defineComponent({
             teardown: teardownMapViewport,
         } = useMapViewport(mapContainerRef, () => mapInstance.value?.map);
         const activeLayer = ref<MapLayer>("street");
+        const geolocationController = new AbortController();
         const detectingLocation = ref(false);
         const locationError = ref<string | null>(null);
         const manualLat = ref("");
@@ -1716,44 +1720,59 @@ export default defineComponent({
         const showIpConsent = ref(false);
 
         async function detectLocation() {
-            if (detectingLocation.value) {
+            if (geolocationController.signal.aborted || detectingLocation.value) {
                 return;
             }
             detectingLocation.value = true;
             locationError.value = null;
             showIpConsent.value = false;
             try {
-                await preflight.useGeolocation();
+                await preflight.useGeolocation(geolocationController.signal);
+                geolocationController.signal.throwIfAborted();
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
                 updateMapPosition();
             } catch (err) {
+                if (geolocationController.signal.aborted) {
+                    return;
+                }
                 if (err instanceof Error && err.message === preflight.IP_CONSENT_NEEDED) {
                     showIpConsent.value = true;
                 } else {
                     locationError.value = i18n.getMessage("preflightGeolocationFailed");
                 }
             } finally {
-                detectingLocation.value = false;
+                if (!geolocationController.signal.aborted) {
+                    detectingLocation.value = false;
+                }
             }
         }
 
         async function allowIpGeolocation() {
+            if (geolocationController.signal.aborted || detectingLocation.value) {
+                return;
+            }
             preflight.setIpGeolocationConsent(true);
             showIpConsent.value = false;
             detectingLocation.value = true;
             locationError.value = null;
             try {
-                await preflight.useIpGeolocationFallback();
+                await preflight.useIpGeolocationFallback(geolocationController.signal);
+                geolocationController.signal.throwIfAborted();
                 manualLat.value = String(preflight.location.latitude);
                 manualLon.value = String(preflight.location.longitude);
                 await preflight.refreshAll();
                 updateMapPosition();
             } catch {
+                if (geolocationController.signal.aborted) {
+                    return;
+                }
                 locationError.value = i18n.getMessage("preflightGeolocationFailed");
             } finally {
-                detectingLocation.value = false;
+                if (!geolocationController.signal.aborted) {
+                    detectingLocation.value = false;
+                }
             }
         }
 
@@ -2204,6 +2223,7 @@ export default defineComponent({
         });
 
         onUnmounted(() => {
+            geolocationController.abort();
             teardownMapViewport();
             if (mapInstance.value?.destroy) {
                 mapInstance.value.destroy();

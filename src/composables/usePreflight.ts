@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { reactive, computed, ref } from "vue";
+import { reactive, computed, ref, getCurrentScope, onScopeDispose } from "vue";
 import { hourMinuteFormatter } from "../js/utils/flightWindow";
 import geomagnetism from "geomagnetism";
 import { get as getConfig, set as setConfig } from "../js/ConfigStorage";
@@ -395,13 +395,14 @@ function geolocateWithOptions(options: PositionOptions): Promise<Coordinates> {
     });
 }
 
-async function browserGeolocation(): Promise<Coordinates> {
+async function browserGeolocation(signal?: AbortSignal): Promise<Coordinates> {
     if (!navigator.geolocation) {
         throw new Error("Geolocation not supported");
     }
     try {
         return await geolocateWithOptions({ enableHighAccuracy: true, timeout: 3000 });
     } catch {
+        signal?.throwIfAborted();
         return geolocateWithOptions({ enableHighAccuracy: false, timeout: 3000 });
     }
 }
@@ -597,6 +598,7 @@ let weatherRequestId = 0;
 let solarRequestId = 0;
 let elevationRequestId = 0;
 let notamRequestId = 0;
+let notamController: AbortController | null = null;
 let obstacleRequestId = 0;
 let terrainRequestId = 0;
 
@@ -989,12 +991,25 @@ function refreshIpGeolocationConsent(): boolean {
     return ipGeolocationConsent.value;
 }
 
-async function useGeolocation() {
+function setCoordinates(latitude: number, longitude: number): void {
+    // The tab can close before refreshAll runs. Never carry a clear result to a new location.
+    if (latitude !== location.latitude || longitude !== location.longitude) {
+        resetNotams();
+    }
+    location.latitude = latitude;
+    location.longitude = longitude;
+    location.elevation = null;
+    location.elevationAttribution = null;
+}
+
+async function useGeolocation(signal?: AbortSignal) {
+    signal?.throwIfAborted();
     let coords: Coordinates & { attribution?: string | null };
     let source: LocationSource = "geolocation";
     try {
-        coords = await browserGeolocation();
+        coords = await browserGeolocation(signal);
     } catch {
+        signal?.throwIfAborted();
         if (!ispConnected()) {
             throw new Error("Geolocation failed and internet access is disabled");
         }
@@ -1005,16 +1020,15 @@ async function useGeolocation() {
             throw new Error(IP_CONSENT_NEEDED);
         }
     }
-    location.latitude = coords.latitude;
-    location.longitude = coords.longitude;
-    location.elevation = null;
-    location.elevationAttribution = null;
+    signal?.throwIfAborted();
+    setCoordinates(coords.latitude, coords.longitude);
     location.source = source;
     location.attribution = coords.attribution ?? null;
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
 }
 
-async function useIpGeolocationFallback() {
+async function useIpGeolocationFallback(signal?: AbortSignal) {
+    signal?.throwIfAborted();
     if (!ispConnected()) {
         throw new Error("Internet access is disabled");
     }
@@ -1022,10 +1036,8 @@ async function useIpGeolocationFallback() {
         throw new Error(IP_CONSENT_NEEDED);
     }
     const coords = await ipGeolocation();
-    location.latitude = coords.latitude;
-    location.longitude = coords.longitude;
-    location.elevation = null;
-    location.elevationAttribution = null;
+    signal?.throwIfAborted();
+    setCoordinates(coords.latitude, coords.longitude);
     location.source = "ip";
     location.attribution = coords.attribution;
     location.name = `${coords.latitude.toFixed(4)}, ${coords.longitude.toFixed(4)}`;
@@ -1034,10 +1046,7 @@ async function useIpGeolocationFallback() {
 function setManualLocation(lat: number, lon: number): void {
     const parsedLat = Number.parseFloat(String(lat));
     const parsedLon = Number.parseFloat(String(lon));
-    location.latitude = parsedLat;
-    location.longitude = parsedLon;
-    location.elevation = null;
-    location.elevationAttribution = null;
+    setCoordinates(parsedLat, parsedLon);
     location.source = "manual";
     location.attribution = null;
     location.name = `${parsedLat.toFixed(4)}, ${parsedLon.toFixed(4)}`;
@@ -1087,36 +1096,39 @@ function getNotamRadiusNm() {
     return notamSettings.radius;
 }
 
+function cancelNotamFetch(): void {
+    notamRequestId++;
+    notamController?.abort();
+    notamController = null;
+    notams.loading = false;
+}
+
+function resetNotams(): void {
+    cancelNotamFetch();
+    notams.lastFetched = null;
+    notams.items = [];
+    notams.error = null;
+}
+
 async function fetchNotams(lat: number, lon: number): Promise<void> {
-    // Every call invalidates the request in flight, including the early returns below, so results
-    // for an earlier provider or key can never land after the settings changed.
-    const requestId = ++notamRequestId;
-    if (!notamSettings.provider) {
-        notams.items = [];
-        notams.error = null;
-        notams.loading = false;
-        notams.lastFetched = null;
-        return;
-    }
+    resetNotams();
     if (
+        !notamSettings.provider ||
         (notamSettings.provider === "faa" && !notamSettings.faaApiKey?.trim()) ||
         (notamSettings.provider === "openaip" && !notamSettings.openAipApiKey?.trim())
     ) {
-        notams.items = [];
-        notams.error = null;
-        notams.loading = false;
-        notams.lastFetched = null;
         return;
     }
+    const requestId = notamRequestId;
     notams.loading = true;
-    notams.error = null;
-    notams.items = [];
+    const controller = new AbortController();
+    notamController = controller;
     try {
         const radiusNm = getNotamRadiusNm();
         let items: NotamItem[] = [];
         switch (notamSettings.provider) {
             case "faa":
-                items = await fetchFromFaa(lat, lon, radiusNm, notamSettings.faaApiKey);
+                items = await fetchFromFaa(lat, lon, radiusNm, notamSettings.faaApiKey, controller.signal);
                 break;
             case "openaip":
                 items = await fetchFromOpenAip(
@@ -1125,6 +1137,7 @@ async function fetchNotams(lat: number, lon: number): Promise<void> {
                     radiusNm,
                     notamSettings.openAipApiKey,
                     parseCountryCodes(notamSettings.openAipCountries),
+                    controller.signal,
                 );
                 break;
             default:
@@ -1142,6 +1155,7 @@ async function fetchNotams(lat: number, lon: number): Promise<void> {
     } finally {
         if (requestId === notamRequestId) {
             notams.loading = false;
+            notamController = null;
         }
     }
 }
@@ -1226,6 +1240,8 @@ async function applyNotamSettings(): Promise<void> {
     persistNotamSettings();
     if (location.latitude !== null && location.longitude !== null) {
         await fetchNotams(location.latitude, location.longitude);
+    } else {
+        cancelNotamFetch();
     }
 }
 
@@ -1254,6 +1270,9 @@ loadNotamSettings();
 // ── Public API (singleton) ─────────────────────────────────────────────────────
 
 export function usePreflight() {
+    if (getCurrentScope()) {
+        onScopeDispose(cancelNotamFetch);
+    }
     return {
         location,
         weather,

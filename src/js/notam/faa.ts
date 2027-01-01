@@ -95,7 +95,13 @@ export function extractNotam(properties: FaaNotamProperties | null | undefined):
  * @param radiusNm  search radius in nautical miles
  * @param apiKey    in format "client_id:client_secret"
  */
-export async function fetchFromFaa(lat: number, lon: number, radiusNm: number, apiKey: unknown): Promise<NotamItem[]> {
+export async function fetchFromFaa(
+    lat: number,
+    lon: number,
+    radiusNm: number,
+    apiKey: unknown,
+    signal?: AbortSignal,
+): Promise<NotamItem[]> {
     if (typeof apiKey !== "string" || !apiKey.trim()) {
         throw new Error("FAA API key must be in format client_id:client_secret");
     }
@@ -117,18 +123,27 @@ export async function fetchFromFaa(lat: number, lon: number, radiusNm: number, a
         pageSize: "100",
     });
 
+    signal?.throwIfAborted();
     const controller = new AbortController();
+    const abort = () => controller.abort(signal?.reason);
+    signal?.addEventListener("abort", abort, { once: true });
     const timeoutId = setTimeout(() => controller.abort(), 15_000);
-    let response;
+    let data;
     try {
-        response = await fetch(`${BASE_URL}?${params}`, {
+        const response = await fetch(`${BASE_URL}?${params}`, {
             signal: controller.signal,
             headers: {
                 client_id: clientId,
                 client_secret: clientSecret,
             },
         });
+        if (!response.ok) {
+            throw new Error(`FAA NOTAM API error: ${response.status}`);
+        }
+        data = await response.json();
+        signal?.throwIfAborted();
     } catch (err) {
+        signal?.throwIfAborted();
         if (err instanceof Error && err.name === "AbortError") {
             throw new Error("FAA NOTAM API request timed out");
         }
@@ -140,11 +155,8 @@ export async function fetchFromFaa(lat: number, lon: number, radiusNm: number, a
         throw err;
     } finally {
         clearTimeout(timeoutId);
+        signal?.removeEventListener("abort", abort);
     }
-    if (!response.ok) {
-        throw new Error(`FAA NOTAM API error: ${response.status}`);
-    }
-    const data = await response.json();
     const items: ({ properties?: FaaNotamProperties } | null)[] = data?.items ?? [];
     return items.map((item) => extractNotam(item?.properties ?? {}));
 }
