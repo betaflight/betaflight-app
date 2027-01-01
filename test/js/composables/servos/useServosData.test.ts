@@ -25,11 +25,14 @@ import { mount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
 import MSP, { type MspResponse } from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
+import { mspHelper } from "../../../../src/js/msp/MSPHelper";
+import { MspCancelledError, MspError } from "../../../../src/js/msp/mspErrors";
 import * as timers from "../../../../src/js/timers";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
 import { useServosData } from "../../../../src/composables/servos/useServosData";
 
 vi.mock("../../../../src/js/msp", () => ({ default: { promise: vi.fn(), send_message: vi.fn() } }));
+vi.mock("../../../../src/js/msp/MSPHelper", () => ({ mspHelper: { loadModeCatalog: vi.fn() } }));
 vi.mock("../../../../src/js/timers", () => ({ addInterval: vi.fn(), removeInterval: vi.fn() }));
 
 type ServosData = ReturnType<typeof useServosData>;
@@ -40,7 +43,6 @@ const LOAD_ORDER = [
     MSPCodes.MSP_SERVO_CONFIGURATIONS,
     MSPCodes.MSP_SERVO_MIX_RULES,
     MSPCodes.MSP_RC,
-    MSPCodes.MSP_BOXNAMES,
 ];
 
 function mountData() {
@@ -63,10 +65,31 @@ describe("useServosData", () => {
         vi.mocked(MSP.promise).mockResolvedValue(undefined);
     });
 
-    it("loads mixer and features, servo configs, mix rules, RC and box names in that order", async () => {
+    it("loads mixer and features, servo configs, mix rules, RC and the mode catalog", async () => {
         await mountData().data.loadServoConfigs();
 
         expect(vi.mocked(MSP.promise).mock.calls.map(([code]) => code)).toEqual(LOAD_ORDER);
+        expect(mspHelper.loadModeCatalog).toHaveBeenCalledOnce();
+    });
+
+    it("finishes loading servo configs when the mode catalog is rejected", async () => {
+        const error = new MspError("MSP_BOXIDS was rejected", MSPCodes.MSP_BOXIDS);
+        const log = vi.spyOn(console, "error").mockImplementation(() => {});
+        vi.mocked(mspHelper.loadModeCatalog).mockRejectedValueOnce(error);
+
+        try {
+            await expect(mountData().data.loadServoConfigs()).resolves.toBeUndefined();
+            expect(log).toHaveBeenCalledWith("Failed to load servo mixer modes", error);
+        } finally {
+            log.mockRestore();
+        }
+    });
+
+    it("stops loading if the mode catalog request is cancelled", async () => {
+        const error = new MspCancelledError();
+        vi.mocked(mspHelper.loadModeCatalog).mockRejectedValueOnce(error);
+
+        await expect(mountData().data.loadServoConfigs()).rejects.toBe(error);
     });
 
     it("marks the mix rules unknown when the FC answers the request with an error", async () => {

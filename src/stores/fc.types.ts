@@ -182,6 +182,7 @@ export interface FcConfig {
     cpuTemp: number;
     activeSensors: number;
     mode: number;
+    modeFlagsExtra: number[];
     profile: number;
     uid: number[];
     // Hex string from MSP_UID; the virtual FC sets it to 0.

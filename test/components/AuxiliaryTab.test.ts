@@ -36,7 +36,7 @@ import { useFlightControllerStore } from "../../src/stores/fc";
 vi.mock("../../src/js/timers", () => ({ addInterval: vi.fn(), removeInterval: vi.fn() }));
 vi.mock("../../src/js/msp", () => ({ default: { promise: vi.fn(), send_message: vi.fn() } }));
 vi.mock("../../src/js/msp/MSPHelper", () => ({
-    mspHelper: { loadSerialConfig: (callback: () => void) => callback(), sendModeRanges: vi.fn() },
+    mspHelper: { loadModeCatalog: vi.fn(), sendModeRanges: vi.fn() },
 }));
 vi.mock("../../src/composables/useReboot", () => ({
     useReboot: () => ({ saveToEeprom: vi.fn() }),
@@ -84,25 +84,25 @@ describe("Modes empty-state announcement", () => {
     });
 
     it("waits for the controller before announcing an unmatched search", async () => {
-        expect(wrapper.find('[role="status"]').exists()).toBe(false);
+        expect(wrapper.find("output").exists()).toBe(false);
         wrapper.findComponent<ComponentPublicInstance>(UInput).vm.$emit("update:modelValue", "gps");
         await flushPromises();
-        expect(wrapper.find('[role="status"]').exists()).toBe(false);
+        expect(wrapper.find("output").exists()).toBe(false);
 
         resolveLoad();
         await flushPromises();
-        expect(wrapper.get('[role="status"]').text()).toBe("auxiliaryNoModesFound");
+        expect(wrapper.get("output").text()).toBe("auxiliaryNoModesFound");
 
         wrapper.findComponent<ComponentPublicInstance>(UInput).vm.$emit("update:modelValue", "ar");
         await flushPromises();
-        expect(wrapper.find('[role="status"]').exists()).toBe(false);
+        expect(wrapper.find("output").exists()).toBe(false);
         expect(wrapper.text()).toContain("ARM");
     });
 
     it("renders the loaded list without an empty-state announcement", async () => {
         resolveLoad();
         await flushPromises();
-        expect(wrapper.find('[role="status"]').exists()).toBe(false);
+        expect(wrapper.find("output").exists()).toBe(false);
         expect(wrapper.text()).toContain("ARM");
         expect(wrapper.text()).toContain("ANGLE");
     });
@@ -111,7 +111,7 @@ describe("Modes empty-state announcement", () => {
         Object.assign(fcStore, { auxConfig: [], auxConfigIds: [] });
         resolveLoad();
         await flushPromises();
-        expect(wrapper.get('[role="status"]').text()).toBe("auxiliaryNoModesFound");
+        expect(wrapper.get("output").text()).toBe("auxiliaryNoModesFound");
     });
 
     it.each([new Error("MSP timeout"), new MspCancelledError("Disconnected", undefined, "disconnected")])(
@@ -123,7 +123,10 @@ describe("Modes empty-state announcement", () => {
             // the load settled through its failure path: a real failure is logged, a cancel is not
             expect(consoleError).toHaveBeenCalledTimes(error instanceof MspCancelledError ? 0 : 1);
             expect(MSP.promise).toHaveBeenCalledOnce();
-            expect(wrapper.find('[role="status"]').exists()).toBe(false);
+            expect(wrapper.find("output").exists()).toBe(false);
+            expect(wrapper.find('[role="alert"]').exists()).toBe(!(error instanceof MspCancelledError));
+            expect(await wrapper.vm.saveModes()).toBe(false);
+            expect(mspHelper.sendModeRanges).not.toHaveBeenCalled();
         },
     );
 });
@@ -167,6 +170,7 @@ describe("Modes MSP wiring", () => {
             auxChannelIndex: 0,
             range: { start: 900, end: 900 },
         }));
+        fcStore.modeRangesExtra = Array.from({ length: 4 }, () => ({ id: 0, modeLogic: 0, linkedTo: 0 }));
         wrapper = mountTab();
         await flushPromises();
 

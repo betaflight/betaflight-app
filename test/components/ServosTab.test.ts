@@ -41,7 +41,7 @@ vi.mock("../../src/js/timers", () => ({
 }));
 vi.mock("../../src/js/msp", () => ({ default: { promise: vi.fn(), send_message: vi.fn() } }));
 vi.mock("../../src/js/msp/MSPHelper", () => ({
-    mspHelper: { sendServoConfigurations: vi.fn(), sendServoMixRules: vi.fn() },
+    mspHelper: { loadModeCatalog: vi.fn(), sendServoConfigurations: vi.fn(), sendServoMixRules: vi.fn() },
 }));
 vi.mock("../../src/composables/useReboot", () => ({ useReboot: () => ({ saveToEeprom: saveToEepromMock }) }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));

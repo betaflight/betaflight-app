@@ -25,22 +25,22 @@ import { AUTO_CHANNEL_INDEX, buildModeRangePayload, type Mode } from "../../js/u
 import { i18n } from "../../js/localization";
 import adjustBoxNameIfPeripheralWithModeID from "../../js/peripherals";
 import { useFlightControllerStore } from "@/stores/fc";
-import { useSaving } from "@/composables/useSaving";
+import { useConnectionStore } from "@/stores/connection";
+import { useSaving, withSaveFailureMessage } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { useDialog } from "@/composables/useDialog";
 import type { DirtyState } from "@/composables/useDirtyState";
 
 /**
- * Save path for the Modes (Auxiliary) tab: marshal the edited modes into the store, send them
- * to the FC and persist to EEPROM. Refused up front while any range is still on "Auto", since
+ * Send the edited modes to the FC and persist them to EEPROM. Refused up front while any range is still on "Auto", since
  * the FC rejects a range without a channel and the save would abort part way through.
  * @param modes the tab's editable modes
- * @param requiredModeRangeCount how many range slots the FC reported; the payload is padded to it
+ * @param requiredModeRangeCount the FC's slot count, undefined until loading succeeds
  * @param dirtyState the tab's dirty tracking; the baseline only moves after a successful persist
  */
 export function useAuxiliarySave(
     modes: Mode[],
-    requiredModeRangeCount: Ref<number>,
+    requiredModeRangeCount: Ref<number | undefined>,
     { takeSnapshot, markClean }: Pick<DirtyState, "takeSnapshot" | "markClean">,
 ) {
     const fcStore = useFlightControllerStore();
@@ -48,19 +48,24 @@ export function useAuxiliarySave(
     const { saveToEeprom } = useReboot();
     const { openInfo } = useDialog();
 
+    const modeName = (id: number) =>
+        adjustBoxNameIfPeripheralWithModeID(
+            id,
+            fcStore.auxConfig[fcStore.auxConfigIds.indexOf(id)] ?? i18n.getMessage("auxiliaryUnlistedMode", { id }),
+        );
+
     const modesWithoutChannel = () =>
         modes
             .filter((mode) =>
                 mode.entries.some((entry) => entry.kind === "range" && entry.auxChannelIndex === AUTO_CHANNEL_INDEX),
             )
-            .map((mode) =>
-                adjustBoxNameIfPeripheralWithModeID(
-                    mode.id,
-                    fcStore.auxConfig[fcStore.auxConfigIds.indexOf(mode.id)] ?? String(mode.id),
-                ),
-            );
+            .map(({ id }) => modeName(id));
 
     const saveModes = async () => {
+        const slotCount = requiredModeRangeCount.value;
+        if (slotCount === undefined) {
+            return false;
+        }
         const unassigned = modesWithoutChannel();
         if (unassigned.length) {
             openInfo(
@@ -71,14 +76,28 @@ export function useAuxiliarySave(
         }
 
         return runSave(async () => {
-            const { modeRanges, modeRangesExtra } = buildModeRangePayload(modes, requiredModeRangeCount.value || 0);
+            const { modeRanges, modeRangesExtra } = buildModeRangePayload(modes, slotCount, fcStore);
+            // The virtual FC reports zero activation slots.
+            if (!useConnectionStore().virtualMode && modeRanges.length > slotCount) {
+                const message = i18n.getMessage("auxiliarySlotLimit", { count: slotCount });
+                throw withSaveFailureMessage(new Error(message), message);
+            }
+
+            const links = modeRangesExtra.filter(({ linkedTo }) => linkedTo !== 0);
+            const linkedModeIds = new Set(links.map(({ id }) => id));
+            const chainedLink = links.find(({ linkedTo }) => linkedModeIds.has(linkedTo));
+            if (chainedLink) {
+                const message = i18n.getMessage("auxiliaryChainedLinks", {
+                    mode: modeName(chainedLink.id),
+                    target: modeName(chainedLink.linkedTo),
+                });
+                throw withSaveFailureMessage(new Error(message), message);
+            }
 
             const savedSnapshot = takeSnapshot();
 
-            fcStore.modeRanges = modeRanges;
-            fcStore.modeRangesExtra = modeRangesExtra;
-
-            await mspHelper.sendModeRanges();
+            await mspHelper.sendModeRanges({ modeRanges, modeRangesExtra });
+            fcStore.$patch({ modeRanges, modeRangesExtra });
             await saveToEeprom();
 
             // Only after a successful persist: refresh the dirty baseline.
