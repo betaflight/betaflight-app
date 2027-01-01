@@ -133,15 +133,20 @@ function parseInfo(text: string): SettingInfo {
 /**
  * Read one setting.
  * @param setting name as the firmware knows it
+ * @param options.rejectMalformed reject a successful reply that does not contain the requested setting
  * @returns its value, or null when this build has no such setting
  */
-export async function getSetting(setting: string): Promise<string | null> {
+export async function getSetting(setting: string, { rejectMalformed = false } = {}): Promise<string | null> {
     const response = (await MSP.promise(MSPCodes.MSP2_CLI_SETTING, encodeText(setting))) as MspResponse | undefined;
     if (!accepted(response)) {
         return null;
     }
 
-    return valueOf(decodeBody(response), setting);
+    const value = valueOf(decodeBody(response), setting);
+    if (rejectMalformed && value === null) {
+        throw new Error(`Invalid reply for ${setting}`);
+    }
+    return value;
 }
 
 /**

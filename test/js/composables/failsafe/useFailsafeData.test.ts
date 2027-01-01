@@ -22,6 +22,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createPinia, setActivePinia } from "pinia";
 import MSP from "../../../../src/js/msp";
+import { mspHelper } from "../../../../src/js/msp/MSPHelper";
+import { MspDataView } from "../../../../src/js/msp/mspBytes";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
 import { useNavigationStore } from "../../../../src/stores/navigation";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
@@ -77,6 +79,35 @@ describe("useFailsafeData", () => {
         await useFailsafeData().loadFailsafeData();
 
         expect(requested()).toEqual(LOAD_ORDER.filter((code) => code !== MSPCodes.MSP_GPS_RESCUE));
+    });
+
+    it.each(["1.44.0", "1.46.0"])("changes only the arming byte in a legacy %s Rescue packet", async (version) => {
+        const fc = useFlightControllerStore();
+        fc.config.apiVersion = version;
+        const packet = [35, 0, 75, 0, 100, 0, 220, 5, 76, 4, 8, 7, 120, 5, 2, 9, 244, 1, 125, 0, 0, 1, 20, 0];
+        if (version === "1.46.0") packet.push(5, 0);
+        let stored = packet;
+        vi.mocked(MSP.promise).mockImplementation(async (code, payload) => {
+            if (code === MSPCodes.MSP_SET_GPS_RESCUE && payload) {
+                stored = Array.from(payload).slice(0, packet.length);
+            }
+            if (code !== MSPCodes.MSP_GPS_RESCUE) return;
+            const data = new MspDataView(Uint8Array.from(stored).buffer);
+            mspHelper.process_data({ code, dataView: data, callbacks: [], unsupported: 0, crcError: false });
+            return { command: code, data, length: data.byteLength, unsupported: 0, crcError: false };
+        });
+
+        const tab = useFailsafeData();
+        await tab.loadFailsafeData();
+        expect(fc.gpsRescue.descendRate).toBe(125);
+        fc.gpsRescue.allowArmingWithoutFix = 1;
+        await tab.saveGpsRescue();
+        const expected = [...packet];
+        expected[20] = 1;
+        expect(stored).toEqual(expected);
+        fc.gpsRescue.allowArmingWithoutFix = 0;
+        await tab.loadFailsafeData();
+        expect(fc.gpsRescue.allowArmingWithoutFix).toBe(1);
     });
 
     it("stops at the first failed request", async () => {

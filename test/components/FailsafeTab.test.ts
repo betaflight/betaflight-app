@@ -27,6 +27,7 @@ import { MIXER_IDS } from "../../src/js/utils/servoMixerModel";
 import { nextTick } from "vue";
 import FailsafeTab from "../../src/components/tabs/FailsafeTab.vue";
 import MSP from "../../src/js/msp";
+import { MspDataView } from "../../src/js/msp/mspBytes";
 import MSPCodes from "../../src/js/msp/MSPCodes";
 import { useFlightControllerStore } from "../../src/stores/fc";
 
@@ -226,5 +227,299 @@ describe("Failsafe GPS Rescue return speed", () => {
         vm.gpsRescueGroundSpeed = 2;
 
         expect(useFlightControllerStore().gpsRescue.groundSpeed).toBe(200);
+    });
+});
+
+describe("Failsafe GPS Rescue settings", () => {
+    let wrapper: ReturnType<typeof mountTab>;
+    let settings: Map<string, string>;
+    let writes: string[];
+    let persisted: Map<string, string>;
+    let failure: "refusal" | "wrong readback" | "timeout" | "late reply" | undefined;
+
+    function reply(command: number, text?: string) {
+        const bytes = new TextEncoder().encode(text);
+        return {
+            command,
+            data: new MspDataView(bytes.buffer),
+            length: bytes.length,
+            unsupported: text === undefined ? 1 : 0,
+            crcError: false,
+        };
+    }
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        setActivePinia(createPinia());
+        const fc = useFlightControllerStore();
+        fc.config.apiVersion = "1.50.0";
+        fc.config.buildOptions = ["USE_WING"];
+        fc.failsafeConfig.failsafe_procedure = 1;
+        fc.auxConfig = ["GPS RESCUE"];
+        fc.auxConfigIds = [46];
+        fc.modeRanges = [{ id: 46, auxChannelIndex: 0, range: { start: 1700, end: 2100 } }];
+        settings = new Map(
+            Object.entries({
+                failsafe_delay: "15",
+                gps_rescue_alt_mode: "FIXED_ALT",
+                gps_rescue_return_alt: "75",
+                gps_rescue_initial_climb: "0",
+                gps_rescue_min_start_dist: "150",
+                gps_rescue_ascend_rate: "350",
+                gps_rescue_descend_rate: "125",
+                gps_rescue_min_sats: "8",
+                gps_rescue_allow_arming_without_fix: "OFF",
+                ap_max_angle: "35",
+                ap_hover_throttle: "0",
+                ap_throttle_min: "1150",
+                ap_throttle_max: "1850",
+            }),
+        );
+        failure = undefined;
+        writes = [];
+        persisted = new Map(settings);
+        saveAndReboot.mockImplementation(async () => {
+            persisted = new Map(settings);
+        });
+        vi.mocked(MSP.promise).mockImplementation(async (code, payload) => {
+            if (code === MSPCodes.MSP2_CLI_SETTING_INFO) {
+                const info = "type=uint16\nmin=5\nmax=1000\n";
+                return reply(code, String.fromCharCode(info.length, 0) + info);
+            }
+            if (code !== MSPCodes.MSP2_CLI_SETTING || !payload) return;
+            const request = new TextDecoder().decode(Uint8Array.from(payload));
+            const [name, value] = request.split(" = ");
+            if (failure === "timeout" && name === "gps_rescue_ascend_rate") throw new Error("timeout");
+            if (failure === "late reply" && name === "gps_rescue_return_alt") {
+                return reply(code, "gps_rescue_alt_mode = FIXED_ALT");
+            }
+            if (!settings.has(name)) return reply(code);
+            if (value !== undefined) {
+                if (failure === "refusal") return reply(code);
+                writes.push(request);
+                settings.set(name, value);
+            } else if (failure === "wrong readback") {
+                return reply(code, `${name} = OFF`);
+            }
+            return reply(code, `${name} = ${settings.get(name)}`);
+        });
+    });
+
+    afterEach(() => wrapper.unmount());
+
+    async function load() {
+        wrapper = mountTab();
+        await flushPromises();
+        return wrapper.vm as unknown as {
+            saveConfig: () => Promise<boolean>;
+            configHasChanged: boolean;
+            gpsRescueAllowArmingWithoutFix: boolean;
+            gpsRescueAscendRate: number;
+            gpsRescueDescendRate: number;
+            gpsRescueGroundSpeed: number;
+            limits: { minStartDist: { max: number } };
+        };
+    }
+
+    const row = (item: string) => wrapper.find(`[label="failsafeGpsRescueItem${item}"]`);
+
+    it("saves only the wing switch with DROP and manual Rescue, then reloads it from the FC", async () => {
+        const vm = await load();
+        expect(row("AllowArmingWithoutFix").exists()).toBe(true);
+        expect(row("GroundSpeed").exists()).toBe(false);
+        expect(row("DescentDistance").exists()).toBe(false);
+        expect(row("SanityChecks").exists()).toBe(false);
+        expect(row("ReturnAltitude").exists()).toBe(true);
+        expect(row("MinDth").attributes("help")).toBe("failsafeGpsRescueWingMinStartDistHelp");
+        expect(vm.limits.minStartDist.max).toBe(1000);
+        expect(vm.gpsRescueAscendRate).toBe(3.5);
+        expect(vm.gpsRescueDescendRate).toBe(1.25);
+        expect(useFlightControllerStore().gpsRescue).toMatchObject({
+            angle: 35,
+            throttleHover: 0,
+            throttleMin: 1150,
+            throttleMax: 1850,
+            returnAltitudeM: 75,
+            initialClimbM: 0,
+            minStartDistM: 150,
+            minSats: 8,
+        });
+        const toggle = wrapper.getComponent({ name: "Switch" });
+        expect(toggle.props("modelValue")).toBe(false);
+        toggle.vm.$emit("update:modelValue", true);
+        await nextTick();
+        expect(vm.configHasChanged).toBe(true);
+        const button = wrapper.getComponent({ name: "Button" });
+        expect(button.props("disabled")).toBeFalsy();
+        button.vm.$emit("click");
+        await flushPromises();
+        expect(writes).toEqual(["gps_rescue_allow_arming_without_fix = ON"]);
+        expect(saveAndReboot).toHaveBeenCalledOnce();
+        wrapper.unmount();
+        settings = new Map(persisted);
+        useFlightControllerStore().gpsRescue.allowArmingWithoutFix = 0;
+        expect((await load()).gpsRescueAllowArmingWithoutFix).toBe(true);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_GPS_RESCUE);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_SET_GPS_RESCUE, expect.anything());
+    });
+
+    it("shows shared Rescue controls without multirotor autopilot settings on a stock wing", async () => {
+        for (const name of ["ap_max_angle", "ap_hover_throttle", "ap_throttle_min", "ap_throttle_max"]) {
+            settings.delete(name);
+        }
+        await load();
+        expect(row("AllowArmingWithoutFix").exists()).toBe(true);
+        for (const item of ["Angle", "ThrottleMin", "ThrottleMax", "ThrottleHover"]) {
+            expect(row(item).exists()).toBe(false);
+        }
+    });
+
+    it("keeps the Rescue settings hidden when DROP has no manual mode", async () => {
+        useFlightControllerStore().modeRanges = [];
+        await load();
+        expect(row("AllowArmingWithoutFix").exists()).toBe(false);
+    });
+
+    it("does not present autopilot settings alone as Rescue or fall back to legacy", async () => {
+        useFlightControllerStore().config.buildOptions = [];
+        settings = new Map([
+            ["failsafe_delay", "15"],
+            ["ap_max_angle", "30"],
+        ]);
+        const vm = await load();
+        expect(row("Angle").exists()).toBe(false);
+        await vm.saveConfig();
+        expect(writes).toEqual([]);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_GPS_RESCUE);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_SET_GPS_RESCUE, expect.anything());
+    });
+
+    it("skips both legacy commands on a wing without named settings", async () => {
+        settings.clear();
+        const vm = await load();
+        expect(row("AllowArmingWithoutFix").exists()).toBe(false);
+        useFlightControllerStore().failsafeConfig.failsafe_delay++;
+        await vm.saveConfig();
+        expect(saveAndReboot).toHaveBeenCalledOnce();
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_GPS_RESCUE);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_SET_GPS_RESCUE, expect.anything());
+    });
+
+    it.each(["timeout", "late reply"] as const)(
+        "blocks a partial load after a %s and recovers on reopen",
+        async (fault) => {
+            vi.spyOn(console, "error").mockImplementation(() => {});
+            useFlightControllerStore().config.buildOptions = [];
+            failure = fault;
+            await load();
+            expect(wrapper.text()).toContain("failsafeLoadFailed");
+            expect(wrapper.getComponent({ name: "Button" }).props("disabled")).toBe(true);
+            expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_GPS_RESCUE);
+            wrapper.unmount();
+            failure = undefined;
+            await load();
+            expect(row("ReturnAltitude").exists()).toBe(true);
+            expect(row("AllowArmingWithoutFix").exists()).toBe(true);
+        },
+    );
+
+    it.each(["refusal", "wrong readback"] as const)(
+        "keeps the edit pending on %s and retries before saving",
+        async (fault) => {
+            vi.spyOn(console, "error").mockImplementation(() => {});
+            const vm = await load();
+            vm.gpsRescueAllowArmingWithoutFix = true;
+            const name = "gps_rescue_allow_arming_without_fix";
+            failure = fault;
+            await expect(vm.saveConfig()).resolves.toBe(false);
+            expect(vm.configHasChanged).toBe(true);
+            expect(saveAndReboot).not.toHaveBeenCalled();
+            failure = undefined;
+            await expect(vm.saveConfig()).resolves.toBe(true);
+            expect(persisted.get(name)).toBe("ON");
+            expect(vm.configHasChanged).toBe(false);
+        },
+    );
+
+    it("can restore OFF after ON reached RAM but the EEPROM write failed", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        const vm = await load();
+        vm.gpsRescueAllowArmingWithoutFix = true;
+        saveAndReboot.mockRejectedValueOnce(new Error("EEPROM timeout"));
+        await expect(vm.saveConfig()).resolves.toBe(false);
+        const name = "gps_rescue_allow_arming_without_fix";
+        expect(settings.get(name)).toBe("ON");
+        expect(persisted.get(name)).toBe("OFF");
+        vm.gpsRescueAllowArmingWithoutFix = false;
+        await nextTick();
+        expect(vm.configHasChanged).toBe(true);
+        await expect(vm.saveConfig()).resolves.toBe(true);
+        expect(settings.get(name)).toBe("OFF");
+        expect(persisted.get(name)).toBe("OFF");
+        expect(vm.configHasChanged).toBe(false);
+    });
+
+    it("never writes a refused legacy section back from stale store values", async () => {
+        const fc = useFlightControllerStore();
+        fc.config.apiVersion = "1.47.0";
+        fc.config.buildOptions = [];
+        fc.gpsRescue.allowArmingWithoutFix = 1;
+        vi.mocked(MSP.promise).mockImplementation(async (code) => {
+            if (code === MSPCodes.MSP_GPS_RESCUE) return reply(code);
+        });
+        const vm = await load();
+        expect(row("AllowArmingWithoutFix").exists()).toBe(false);
+        fc.failsafeConfig.failsafe_delay++;
+        await vm.saveConfig();
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_SET_GPS_RESCUE, expect.anything());
+    });
+
+    it("uses the legacy packet only after a successful multirotor read and reports a refused write", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        settings.clear();
+        useFlightControllerStore().config.buildOptions = [];
+        vi.mocked(MSP.promise).mockImplementation(async (code) => {
+            if (code === MSPCodes.MSP_GPS_RESCUE) return reply(code, " ".repeat(26));
+            if (code === MSPCodes.MSP_SET_GPS_RESCUE || code === MSPCodes.MSP2_CLI_SETTING) return reply(code);
+        });
+        const vm = await load();
+        expect(row("AllowArmingWithoutFix").exists()).toBe(true);
+        vm.gpsRescueAllowArmingWithoutFix = true;
+        await expect(vm.saveConfig()).resolves.toBe(false);
+        expect(MSP.promise).toHaveBeenCalledWith(MSPCodes.MSP_SET_GPS_RESCUE, []);
+        expect(saveAndReboot).not.toHaveBeenCalled();
+    });
+
+    it("round trips multirotor lookups and rates and hides just the missing field", async () => {
+        const fc = useFlightControllerStore();
+        fc.config.buildOptions = [];
+        fc.failsafeConfig.failsafe_procedure = 2;
+        fc.modeRanges = [];
+        settings.delete("gps_rescue_min_sats");
+        settings.set("gps_rescue_ground_speed", "1350");
+        settings.set("gps_rescue_descent_dist", "80");
+        settings.set("gps_rescue_sanity_checks", "RESCUE_SANITY_FS_ONLY");
+        const vm = await load();
+        expect(row("MinSats").exists()).toBe(false);
+        expect(row("GroundSpeed").exists()).toBe(true);
+        expect(vm.gpsRescueGroundSpeed).toBe(13.5);
+        expect(fc.gpsRescue.sanityChecks).toBe(2);
+        expect(fc.gpsRescue.descentDistanceM).toBe(80);
+        fc.gpsRescue.altitudeMode = 2;
+        fc.gpsRescue.sanityChecks = 1;
+        vm.gpsRescueAscendRate = 2.3;
+        vm.gpsRescueDescendRate = 0.25;
+        vm.gpsRescueGroundSpeed = 2;
+        await nextTick();
+        expect(row("ReturnAltitude").exists()).toBe(false);
+        await vm.saveConfig();
+        expect(writes.sort()).toEqual([
+            "gps_rescue_alt_mode = CURRENT_ALT",
+            "gps_rescue_ascend_rate = 230",
+            "gps_rescue_descend_rate = 25",
+            "gps_rescue_ground_speed = 200",
+            "gps_rescue_sanity_checks = RESCUE_SANITY_ON",
+        ]);
+        expect(MSP.promise).not.toHaveBeenCalledWith(MSPCodes.MSP_GPS_RESCUE);
     });
 });
