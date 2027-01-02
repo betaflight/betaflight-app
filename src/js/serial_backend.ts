@@ -34,7 +34,13 @@ import { type CONFIGURATION_PROBLEM_FLAGS, useFlightControllerStore } from "../s
 import MSP from "./msp";
 import MSPCodes, { MSP2TextType } from "./msp/MSPCodes";
 import PortUsage from "./port_usage";
-import { API_VERSION_1_45, API_VERSION_1_46, API_VERSION_1_47, API_VERSION_ACCEPTED } from "./data_storage";
+import {
+    API_VERSION_1_45,
+    API_VERSION_1_46,
+    API_VERSION_1_47,
+    API_VERSION_ACCEPTED,
+    API_VERSION_MAX_SUPPORTED,
+} from "./data_storage";
 import { bit_check } from "./bit";
 import { have_sensor } from "./sensor_helpers";
 import { gui_log } from "./gui_log";
@@ -55,15 +61,17 @@ import { selectDefaultTabWhenConnected, switchTab } from "./tab_switch";
 import { useConnectionStore } from "../stores/connection";
 import { useDevicesStore } from "../stores/devices";
 import { useDialogStore } from "../stores/dialog";
+import { useAppInfoStore } from "../stores/appInfo";
+import { readArmed } from "./msp/armedState";
 import { isMspCancelled } from "./msp/mspErrors";
 import { TABS } from "./tab_adapters";
 import { addTimeout } from "./timers";
 import { showCliPanel } from "./cli_panel";
+import { isNativeShell } from "./utils/checkCompatibility";
 import {
+    allowedTabsForBuildOptions,
     DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED,
-    DEFAULT_ALLOWED_TABS,
     DEFAULT_ALLOWED_TABS_WHEN_DISCONNECTED,
-    DEFAULT_CLOUD_BUILD_TAB_OPTIONS,
     useNavigationStore,
 } from "../stores/navigation";
 import { getConnectionState } from "../stores/connectionInstances";
@@ -82,6 +90,8 @@ let liveDataRefreshTimerId: ReturnType<typeof setInterval> | false = false;
 // Changes on each open and each reset. A cancelled MSP request stops the handshake, but a step
 // that waits for something else (an HTTP request) compares this value after the wait.
 let handshakeAttempt = 0;
+// The question that the handshake waits for. It closes with the handshake.
+let handshakeQuestionId: number | null = null;
 
 /** What the handshake asks of the session. */
 export interface SessionHooks {
@@ -240,7 +250,16 @@ export function resetApplication() {
     connectionStore.connectionValid = false;
     connectionStore.cliValid = false;
     connectionStore.cliActive = false;
+    endHandshakeAttempt();
+}
+
+/** The handshake takes no more steps: a step that waits sees a stale attempt, and the question closes. */
+export function endHandshakeAttempt() {
     handshakeAttempt++;
+    if (handshakeQuestionId !== null) {
+        useDialogStore().close(handshakeQuestionId);
+        handshakeQuestionId = null;
+    }
 }
 
 // The delay lets the Vue app mount before the copy to the global CONNECTION object.
@@ -257,8 +276,7 @@ export function clearConnectionTimestamp() {
     setConnectionTimestamp(null);
 }
 
-// Centralized helper: show version mismatch warning and switch to CLI
-function showVersionMismatchAndCli(message: string) {
+function openWarningDialog(message: string) {
     const dialogStore = useDialogStore();
     dialogStore.open(
         "InformationDialog",
@@ -271,7 +289,11 @@ function showVersionMismatchAndCli(message: string) {
             confirm: () => dialogStore.close(),
         },
     );
+}
 
+// Centralized helper: show version mismatch warning and switch to CLI
+function showVersionMismatchAndCli(message: string) {
+    openWarningDialog(message);
     connectCli();
 }
 
@@ -392,7 +414,7 @@ function processCustomDefaults() {
         fcStore.config.configurationState === fcStore.CONFIGURATION_STATES.DEFAULTS_BARE
     ) {
         const dialogStore = useDialogStore();
-        dialogStore.open(
+        const questionId = dialogStore.open(
             "YesNoDialog",
             {
                 title: i18n.getMessage("noticeTitle"),
@@ -402,7 +424,7 @@ function processCustomDefaults() {
             },
             {
                 yes: () => {
-                    dialogStore.close();
+                    dialogStore.close(questionId);
 
                     const buffer = [];
                     buffer.push(mspHelper.RESET_TYPES.CUSTOM_DEFAULTS);
@@ -417,13 +439,14 @@ function processCustomDefaults() {
                     );
                 },
                 no: () => {
-                    dialogStore.close();
+                    dialogStore.close(questionId);
 
                     hooks().startHandshakeTimeout();
                     void checkReportProblems();
                 },
             },
         );
+        handshakeQuestionId = questionId;
 
         hooks().stopHandshakeTimeout();
     } else {
@@ -468,6 +491,7 @@ async function checkReportProblems() {
 
     let needsProblemReportingDialog = false;
     const problems: ReportedProblem[] = [];
+    const apiVersionTooNew = semver.gt(fcStore.config.apiVersion, API_VERSION_MAX_SUPPORTED);
 
     // only check for more problems if we are not already aborting
     needsProblemReportingDialog =
@@ -481,6 +505,14 @@ async function checkReportProblems() {
     if (needsProblemReportingDialog) {
         const dialogStore = useDialogStore();
         dialogStore.open("ReportProblemsDialog", { problems }, { close: () => dialogStore.close() });
+    }
+
+    if (apiVersionTooNew) {
+        const message = i18n.getMessage(
+            isNativeShell() ? "firmwareApiVersionUnsupportedInstalled" : "firmwareApiVersionUnsupportedWeb",
+            [useAppInfoStore().displayVersion, fcStore.config.flightControllerVersion],
+        );
+        openWarningDialog(message);
     }
 
     void processUid();
@@ -601,7 +633,76 @@ async function processCraftName() {
         }
     }
 
-    mspHelper.disableArming(setRtc);
+    await disableArmingUnlessArmed();
+}
+
+/**
+ * Disables arming for the MSP session, which makes the firmware disarm an armed craft. When the FC
+ * is armed, or does not report its state, the user decides first.
+ */
+async function disableArmingUnlessArmed() {
+    if (useConnectionStore().virtualMode) {
+        mspHelper.disableArming(setRtc);
+        return;
+    }
+
+    // A full timeout for the status read, so that a silent FC gives the question.
+    hooks().stopHandshakeTimeout();
+    hooks().startHandshakeTimeout();
+
+    let questionKey: string | null = null;
+    try {
+        // The mode in the store dates from the start of the handshake, so read it again.
+        if (await readArmed()) {
+            questionKey = "connectArmedText";
+        }
+    } catch (error) {
+        if (isMspCancelled(error)) {
+            return;
+        }
+        console.error("Failed to read the armed state:", error);
+        questionKey = "connectArmedStateUnknownText";
+    }
+
+    if (questionKey) {
+        askToDisarm(questionKey);
+    } else {
+        mspHelper.disableArming(setRtc);
+    }
+}
+
+function askToDisarm(textKey: string) {
+    const attempt = handshakeAttempt;
+    const dialogStore = useDialogStore();
+    hooks().stopHandshakeTimeout();
+    const questionId = dialogStore.open(
+        "YesNoDialog",
+        {
+            title: i18n.getMessage("connectArmedTitle"),
+            text: i18n.getMessage(textKey),
+            yesText: i18n.getMessage("connectArmedConfirm"),
+            noText: i18n.getMessage("disconnect"),
+            destructive: true,
+        },
+        {
+            yes: () => {
+                dialogStore.close(questionId);
+                // The link closed while the question was open: this handshake is stale.
+                if (attempt !== handshakeAttempt) {
+                    return;
+                }
+                hooks().startHandshakeTimeout();
+                mspHelper.disableArming(setRtc);
+            },
+            no: () => {
+                dialogStore.close(questionId);
+                if (attempt === handshakeAttempt) {
+                    hooks().disconnect();
+                }
+            },
+        },
+    );
+    handshakeQuestionId = questionId;
 }
 
 function setRtc() {
@@ -621,20 +722,7 @@ function finishOpen() {
     }
 
     if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_45) && fcStore.config.buildOptions.length) {
-        const allowedTabs = [...DEFAULT_ALLOWED_TABS];
-
-        for (const tab of DEFAULT_CLOUD_BUILD_TAB_OPTIONS) {
-            if (fcStore.config.buildOptions.some((opt) => opt.toLowerCase().includes(tab))) {
-                allowedTabs.push(tab);
-            }
-        }
-
-        // Special case: USE_WING includes servo functionality but doesn't expose USE_SERVOS in build options
-        if (fcStore.config.buildOptions.some((opt) => opt.includes("USE_WING")) && !allowedTabs.includes("servos")) {
-            allowedTabs.push("servos");
-        }
-
-        useNavigationStore().allowedTabs = allowedTabs;
+        useNavigationStore().allowedTabs = allowedTabsForBuildOptions(fcStore.config.buildOptions);
     } else {
         useNavigationStore().allowedTabs = [...DEFAULT_ALLOWED_FC_TABS_WHEN_CONNECTED];
     }

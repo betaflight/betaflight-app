@@ -27,7 +27,7 @@ import semver from "semver";
 import vtxDeviceStatusFactory from "../utils/VtxDeviceStatus/VtxDeviceStatusFactory";
 import MSP from "../msp";
 import MSPCodes, { MSP2TextType } from "./MSPCodes";
-import { MspCrcError } from "./mspErrors";
+import { MspCrcError, MspError } from "./mspErrors";
 import { MspBuffer, MspDataView } from "./mspBytes";
 import {
     API_VERSION_1_45,
@@ -42,6 +42,7 @@ import { defaultHuffmanTree, defaultHuffmanLenIndex } from "../default_huffman_t
 import { updateTabList } from "../utils/updateTabList";
 import { showErrorDialog } from "../utils/showErrorDialog";
 import { OSD } from "../../components/tabs/osd/osd";
+import { MAX_SERVO_RULES, padServoMixRulesToMax } from "../utils/servoMixerModel";
 import type { MspCallback, MspFrame, MspResponse } from "../msp";
 import type { CurrentMeterConfig, LedStripEntry } from "../../stores/fc.types";
 import type Features from "../Features";
@@ -204,13 +205,15 @@ function deliverResponse(callback: MspCallback, errorAware: boolean, frame: MspF
         unsupported: frame.unsupported,
     };
     // Legacy callbacks receive the original DataView with the crcError flag so they can choose
-    // how to handle CRC errors; errorAware callbacks reject on crcError and otherwise receive the
-    // response as the first argument.
+    // how to handle CRC errors; errorAware callbacks reject on crcError or a truncated reply, and
+    // otherwise receive the response as the first argument.
     try {
         if (!errorAware) {
             callback(response);
         } else if (crcError) {
             callback(null, new MspCrcError(`CRC error for MSP code ${code}`, code));
+        } else if (frame.truncated) {
+            callback(null, new MspError(`Truncated reply for MSP code ${code}`, code));
         } else {
             callback(response, undefined);
         }
@@ -405,6 +408,8 @@ class MspHelper {
     // Returns false when the frame's requests must stay pending (see KEEP_PENDING).
     private decodeFrame(dataHandler: MspFrame): boolean {
         const code = dataHandler.code;
+        // The transport uses one frame object for all replies.
+        dataHandler.truncated = false;
 
         if (dataHandler.crcError) {
             console.warn(`code: ${code} (${getMSPCodeName(code)}) - crc failed`);
@@ -421,6 +426,12 @@ class MspHelper {
             if (code === MSPCodes.MSP_REBOOT) {
                 (TABS.onboard_logging as { mscRebootFailedCallback: () => void }).mscRebootFailedCallback();
             }
+            return true;
+        }
+
+        if (dataHandler.dataView.byteLength < (MIN_REPLY_LENGTH[code] ?? 0)) {
+            console.warn(`code: ${code} (${getMSPCodeName(code)}) - truncated reply`);
+            dataHandler.truncated = true;
             return true;
         }
 
@@ -570,7 +581,41 @@ class MspHelper {
             out ??= 255; // Cleanflight defines "CHANNEL_FORWARDING_DISABLED" as "(uint8_t)0xFF"
             buffer.push8(out).push32(servoConfiguration.reversedInputSources);
 
-            await MSP.promise(MSPCodes.MSP_SET_SERVO_CONFIGURATION, buffer);
+            const response = await MSP.promise(MSPCodes.MSP_SET_SERVO_CONFIGURATION, buffer);
+            if (response?.unsupported === 1) {
+                const applied = servoIndex > 0 ? ` after applying servos 1-${servoIndex} in RAM` : "";
+                throw new MspError(
+                    `FC rejected servo ${servoIndex + 1} configuration${applied}`,
+                    MSPCodes.MSP_SET_SERVO_CONFIGURATION,
+                );
+            }
+        }
+    }
+
+    // Sends one MSP_SET_SERVO_MIX_RULE per slot for all MAX_SERVO_RULES slots.
+    // Slots past the end of the store's servoRules get an empty rule so rules left
+    // over from a longer list are cleared.
+    async sendServoMixRules() {
+        const rules = padServoMixRulesToMax(useFlightControllerStore().servoRules);
+        for (let ruleIndex = 0; ruleIndex < rules.length; ruleIndex++) {
+            const rule = rules[ruleIndex];
+            const buffer = new MspBuffer();
+
+            buffer
+                .push8(ruleIndex)
+                .push8(rule.target)
+                .push8(rule.input)
+                .push8(rule.rate & 0xff)
+                .push8(rule.speed)
+                .push8(rule.min)
+                .push8(rule.max)
+                .push8(rule.box);
+
+            const response = await MSP.promise(MSPCodes.MSP_SET_SERVO_MIX_RULE, buffer); // NOSONAR: one rule at a time, in slot order
+            // An error reply still resolves; stop here so the caller doesn't write a partial list to EEPROM.
+            if (response?.unsupported) {
+                throw new Error(`Flight controller rejected servo mixer rule ${ruleIndex + 1}`);
+            }
         }
     }
 
@@ -835,6 +880,15 @@ type Encoder = (this: MspHelper, buffer: MspBuffer, modifierCode: number | undef
 // For codes whose reply or request carries nothing to decode or encode.
 const NOTHING_TO_DO = () => {
     // intentionally empty: the code is known, there is just no payload to handle
+};
+
+// The bytes that each firmware sends. A read past the end gives null, which is correct for a field
+// that older firmware does not send. In the flight mode it reads as disarmed, so a shorter reply is
+// an error and is not decoded.
+const STATUS_BASE_LENGTH = 11; // cycle time, I2C errors, sensors, mode, profile
+const MIN_REPLY_LENGTH: Partial<Record<number, number>> = {
+    [MSPCodes.MSP_STATUS]: STATUS_BASE_LENGTH,
+    [MSPCodes.MSP_STATUS_EX]: STATUS_BASE_LENGTH,
 };
 
 // One decoder per MSP reply code; process_data dispatches here and logs codes with no entry.
@@ -1325,7 +1379,32 @@ const DECODERS: Partial<Record<number, Decoder>> = {
         }
     },
 
-    [MSPCodes.MSP_SERVO_MIX_RULES]: NOTHING_TO_DO,
+    [MSPCodes.MSP_SERVO_MIX_RULES](data) {
+        // MAX_SERVO_RULES rules of 7 bytes: target, input, rate (int8), speed,
+        // min, max, box -- the same layout as MSP_SET_SERVO_MIX_RULE.
+        // A payload that isn't a whole number of rules, or has more rules than
+        // a save can send, leaves servoRules empty and clears servoRulesParseOk,
+        // so the Servos tab won't overwrite the FC's rules with a list it
+        // couldn't read.
+        const fcStore = useFlightControllerStore();
+        fcStore.servoRules = [];
+        fcStore.servoRulesParseOk = data.byteLength % 7 === 0 && data.byteLength <= MAX_SERVO_RULES * 7;
+        if (!fcStore.servoRulesParseOk) {
+            console.warn(`MSP_SERVO_MIX_RULES: unexpected data length ${data.byteLength}`);
+            return;
+        }
+        for (let i = 0; i < data.byteLength; i += 7) {
+            fcStore.servoRules.push({
+                target: data.readU8(),
+                input: data.readU8(),
+                rate: data.read8(),
+                speed: data.readU8(),
+                min: data.readU8(),
+                max: data.readU8(),
+                box: data.readU8(),
+            });
+        }
+    },
 
     [MSPCodes.MSP_SERVO_CONFIGURATIONS](data) {
         const fcStore = useFlightControllerStore();
@@ -1430,6 +1509,10 @@ const DECODERS: Partial<Record<number, Decoder>> = {
 
     [MSPCodes.MSP_SET_SERVO_CONFIGURATION]() {
         console.log("Servo Configuration saved");
+    },
+
+    [MSPCodes.MSP_SET_SERVO_MIX_RULE]() {
+        console.log("Servo mix rule saved");
     },
 
     [MSPCodes.MSP_EEPROM_WRITE]() {
