@@ -9826,20 +9826,38 @@
     "preflightWindForecast": {
         "message": "Wind at Altitude Forecast"
     },
+    "preflightHourlyTable": {
+        "message": "Hourly forecast table"
+    },
+    "preflightPastHour": {
+        "message": "Past hour"
+    },
+    "preflightNoRainExpected": {
+        "message": "No rain expected"
+    },
+    "preflightRainLabel": {
+        "message": "{{probability}}% rain"
+    },
+    "preflightWindChartHint": {
+        "message": "Click, drag or use ←/→ to pick an hour"
+    },
+    "preflightWindChartView": {
+        "message": "Chart"
+    },
+    "preflightWindLegend": {
+        "message": "Rating: wind or gusts, whichever is higher"
+    },
+    "preflightWindChartHour": {
+        "message": "Forecast hour"
+    },
+    "preflightWindViewLabel": {
+        "message": "Wind forecast view"
+    },
     "preflightWindForecastHelp": {
         "message": "Wind speeds at different altitudes are critical for long-range and high-altitude FPV flights. Higher altitudes typically have stronger winds."
     },
     "preflightTime": {
         "message": "Time"
-    },
-    "preflightWind10m": {
-        "message": "10m"
-    },
-    "preflightWind80m": {
-        "message": "80m"
-    },
-    "preflightWind120m": {
-        "message": "120m"
     },
     "preflightGustsShort": {
         "message": "Gusts"
@@ -10788,7 +10806,7 @@
         "message": "Return to launch is available while the vehicle is armed."
     },
     "mavlinkArmConfirm": {
-        "message": "Arm the vehicle from here? Remove the propellers on the bench. The motors can spin once it is armed."
+        "message": "Arm the vehicle from here? Remove the propellers on the bench. The motors can spin once it is armed. If you started a mission before this, the vehicle takes off."
     },
     "mavlinkDisarmConfirm": {
         "message": "Disarm now? The motors stop at once. In the air, the vehicle falls."
@@ -11006,6 +11024,15 @@
     },
     "mavlinkGuidedStartMissionConfirm": {
         "message": "Start the mission stored on the flight controller from the beginning?"
+    },
+    "mavlinkGuidedStartDisarmed": {
+        "message": "The vehicle is disarmed. It waits until you arm it, or, with older firmware, it arms itself and takes off now."
+    },
+    "mavlinkGuidedStartActive": {
+        "message": "The vehicle reports that its mission is running. Pause the mission first if you want to start it from the beginning."
+    },
+    "mavlinkGuidedStartAcceptedDisarmed": {
+        "message": "Accepted. If the vehicle stays disarmed, arm it now to start the mission."
     },
     "mavlinkTakeoffUnsupported": {
         "message": "This firmware was built without remote arming, so it cannot take off on command."

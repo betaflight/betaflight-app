@@ -487,6 +487,26 @@ describe("usePreflight obstacles", () => {
         }
     });
 
+    it("doesn't read a reply with only unusable obstacles as clear", async () => {
+        preflight.solar.kpIndex = 1;
+        stubObstacles([
+            { id: "node/1", kind: "somethingNew", distance: 40 },
+            { id: "node/2", kind: "mast" },
+        ]);
+        await preflight.fetchObstacles(14, 24);
+        expect(preflight.obstacles.error).not.toBeNull();
+        expect(preflight.launchStatus.value.level).toBe("unknown");
+
+        stubObstacles([{ id: "node/1", kind: "somethingNew", distance: 40 }, obstacle(80)]);
+        await preflight.fetchObstacles(14, 24);
+        expect(preflight.obstacles.error).toBeNull();
+        expect(preflight.launchStatus.value.level).toBe("warning");
+
+        stubObstacles([]);
+        await preflight.fetchObstacles(14, 24);
+        expect(preflight.launchStatus.value.level).toBe("good");
+    });
+
     it("asks for the launch point and bypasses the cache when forced", async () => {
         const fetchMock = stubObstacles([
             { id: "way/7", kind: "powerLine", distance: 120, voltage: 132000, name: "Feeder" },
@@ -670,7 +690,14 @@ describe("usePreflight NOTAM provider change", () => {
 describe("usePreflight status helpers", () => {
     it("classifies wind by the stronger of speed and gusts", () => {
         expect(preflight.getWindStatus(3, 13).level).toBe("warning");
-        expect(preflight.getWindStatus(null, undefined).level).toBe("good");
+        expect(preflight.getWindStatus(null, 13).level).toBe("warning");
+        expect(preflight.getWindStatus(3, null).level).toBe("good");
+    });
+
+    it("tells calm wind from a missing reading", () => {
+        expect(preflight.getWindStatus(0, 0)).toMatchObject({ level: "good", label: "preflightWindCalm" });
+        expect(preflight.getWindStatus(0, null)).toMatchObject({ level: "good", label: "preflightWindCalm" });
+        expect(preflight.getWindStatus(null, undefined)).toMatchObject({ level: "unknown" });
     });
 
     it("computes density altitude only when every input is present", () => {
@@ -843,12 +870,13 @@ describe("usePreflight weather", () => {
         await preflight.fetchWeather(-33.86, 151.2);
 
         expect(preflight.weather.hourly?.[0]).toMatchObject({
-            time: "2026-04-04T19:00",
+            time: Date.parse("2026-04-04T08:00:00Z"),
             windSpeed10m: 4,
             windGusts: null,
         });
-        expect(preflight.weather.daily?.sunrise).toBe("2026-04-04T07:10");
-        expect(preflight.weather.forecast?.[1].sunrise).toBe("2026-04-05T06:11");
+        expect(preflight.formatTime(preflight.weather.hourly?.[0].time)).toBe("19:00");
+        expect(preflight.formatTime(preflight.weather.daily?.sunrise)).toBe("07:10");
+        expect(preflight.formatTime(preflight.weather.forecast?.[1].sunrise)).toBe("06:11");
         expect(preflight.weather.current).toMatchObject({
             condition: "partlyCloudy",
             weatherDescription: "preflightWmoPartlyCloudy",
@@ -874,7 +902,8 @@ describe("usePreflight weather", () => {
 
         await preflight.fetchWeather(0, 0);
 
-        expect(preflight.weather.hourly?.[0].time).toBe("2026-12-11T23:30");
+        expect(preflight.weather.hourly?.[0].time).toBe(Date.parse("2026-12-12T00:30:00Z"));
+        expect(preflight.formatTime(preflight.weather.hourly?.[0].time)).toBe("23:30");
         expect(preflight.weather.current).toBeNull();
     });
 
@@ -922,6 +951,34 @@ describe("usePreflight space weather", () => {
         expect(preflight.solar.kpTimestamp).toBeNull();
         expect(preflight.solar.stormLevel).toBeNull();
         expect(preflight.solar.error).toBeNull();
+    });
+});
+
+describe("usePreflight hourly weather", () => {
+    afterEach(() => {
+        vi.restoreAllMocks();
+    });
+
+    it("keeps hours as instants and shows them in the location's zone", async () => {
+        // Berlin repeats the 2 am hour when summer time ends on 25 October 2026
+        const firstHour = Date.UTC(2026, 9, 24, 23);
+        vi.spyOn(globalThis, "fetch").mockResolvedValue(
+            serviceReply({
+                location: { lat: 52.5, lon: 13.4, timezone: "Europe/Berlin", utcOffsetSeconds: 7200 },
+                hourly: [0, 1, 2, 3].map((i) => ({ time: new Date(firstHour + i * 3_600_000).toISOString() })),
+                daily: [],
+                attribution: "Weather",
+            }),
+        );
+
+        await preflight.fetchWeather(52.5, 13.4);
+
+        expect(preflight.weather.hourly?.map((row) => preflight.formatTime(row.time))).toEqual([
+            "01:00",
+            "02:00",
+            "02:00",
+            "03:00",
+        ]);
     });
 });
 
