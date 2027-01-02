@@ -43,9 +43,19 @@ const WAYPOINT_FIELDS = [
     "WP_ETA",
 ];
 
+const RADAR_FIELDS = [
+    "RADAR_PEER",
+    "RADAR_HUD",
+    "RADAR_PEER_1",
+    "RADAR_PEER_2",
+    "RADAR_PEER_3",
+    "RADAR_PEER_4",
+    "RADAR_HUD_HOME",
+];
+
 // The tail of the firmware's osd_items_e after OSD_BATTERY_PROFILE_NAME, per set of compile flags
 // (betaflight/betaflight#15123). OSD_DECIMAL_COMPASS_BAR is unconditional, and only the radar elements
-// (betaflight/betaflight#15780) come after it.
+// (betaflight/betaflight#15780, #15793) come after it.
 const FIRMWARE_LAYOUTS: { buildOptions: string[]; gatedFields: string[]; laterFields?: string[] }[] = [
     { buildOptions: ["USE_GPS"], gatedFields: [] },
     { buildOptions: ["USE_PITOT"], gatedFields: ["PITOT_AIRSPEED"] },
@@ -55,11 +65,12 @@ const FIRMWARE_LAYOUTS: { buildOptions: string[]; gatedFields: string[]; laterFi
         buildOptions: ["USE_GPS", "USE_FLIGHT_PLAN", "USE_OSD_HD", "USE_POSITION_HOLD", "USE_PITOT"],
         gatedFields: [...WAYPOINT_FIELDS, "NAV_MAP", "POS_HOLD_READY", "PITOT_AIRSPEED"],
     },
-    { buildOptions: ["USE_RADAR"], gatedFields: [], laterFields: ["RADAR_PEER", "RADAR_HUD"] },
+    { buildOptions: ["USE_RADAR"], gatedFields: [], laterFields: RADAR_FIELDS },
+    { buildOptions: ["USE_PITOT", "USE_RADAR"], gatedFields: ["PITOT_AIRSPEED"], laterFields: RADAR_FIELDS },
     {
-        buildOptions: ["USE_PITOT", "USE_RADAR"],
-        gatedFields: ["PITOT_AIRSPEED"],
-        laterFields: ["RADAR_PEER", "RADAR_HUD"],
+        buildOptions: ["USE_GPS", "USE_FLIGHT_PLAN", "USE_RADAR"],
+        gatedFields: WAYPOINT_FIELDS,
+        laterFields: [...RADAR_FIELDS, "RADAR_HUD_WAYPOINT"],
     },
 ];
 
