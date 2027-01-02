@@ -180,9 +180,13 @@
             </div>
             <!-- The chart is one image to a screen reader: the selected waypoint's figures, in text. -->
             <p v-if="selectedText" class="sr-only" data-testid="elevation-selected-text">{{ selectedText }}</p>
+            <p v-if="groundKnown && groundAttribution" class="ground-note" data-testid="elevation-ground-credit">
+                {{ $t("preflightObstaclesSource") }} {{ groundAttribution }}
+            </p>
         </template>
 
         <p v-else class="text-sm text-muted">{{ $t("flightPlanNoWaypointsForProfile") }}</p>
+        <p class="ground-note" data-testid="elevation-privacy-note">{{ $t("flightPlanGroundPrivacyNote") }}</p>
     </UiBox>
 </template>
 
@@ -194,6 +198,7 @@ import UiBox from "@/components/elements/UiBox.vue";
 import { useFlightPlan, type Waypoint } from "@/composables/useFlightPlan";
 import { useFlightPlanUnits } from "@/composables/useFlightPlanUnits";
 import { METERS_TO_FEET } from "@/js/utils/common";
+import { MAX_ELEVATION_POINTS, preflightApi } from "@/js/PreflightApi";
 import { getDistance } from "ol/sphere";
 import { HOURS_UNIT, METERS_TO_NAUTICAL_MILES, MINUTES_UNIT } from "@/js/flight_plan_limits";
 
@@ -278,6 +283,8 @@ const terrainSamples = ref<TerrainSample[]>([]); // Terrain samples with {distan
 const isFetchingElevation = ref(false);
 /** The last lookup of the ground gave no usable answer: said under the figures, which show no ground then. */
 const groundLookupFailed = ref(false);
+/** Credit for the ground elevation data. */
+const groundAttribution = ref<string | null>(null);
 const elevationFetchSeq = ref(0); // Monotonic sequence to prevent race conditions
 
 // Segment-level caching for terrain data
@@ -704,40 +711,29 @@ const generateSegmentSamples = (segmentsToFetch: SegmentToFetch[]) => {
     return { samplesToFetch, segmentSampleRanges };
 };
 
-// Fetch elevations from API in batches
-const fetchElevationBatches = async (samplesToFetch: SampleToFetch[]) => {
+// Fetch elevations in batches, in feet; null when a newer lookup replaced this one before its last batch
+const fetchElevationBatches = async (samplesToFetch: SampleToFetch[], isCurrent: () => boolean) => {
     const allElevations: number[] = [];
-    const batchSize = 100;
+    let attribution: string | null = null;
 
-    for (let i = 0; i < samplesToFetch.length; i += batchSize) {
-        const batch = samplesToFetch.slice(i, i + batchSize);
-        const locations = batch.map((s) => ({ latitude: s.latitude, longitude: s.longitude }));
-
-        const response = await fetch("https://api.open-elevation.com/api/v1/lookup", {
-            method: "POST",
-            headers: { Accept: "application/json", "Content-Type": "application/json" },
-            body: JSON.stringify({ locations }),
-        });
-
-        if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+    for (let i = 0; i < samplesToFetch.length; i += MAX_ELEVATION_POINTS) {
+        if (!isCurrent()) {
+            return null;
         }
+        const batch = samplesToFetch.slice(i, i + MAX_ELEVATION_POINTS);
+        const report = await preflightApi.elevations(batch.map((s) => ({ lat: s.latitude, lon: s.longitude })));
 
         // One elevation for each point asked for, or the lookup has failed: a missing one is not sea
         // level, and a short answer would put every later elevation on the wrong point.
-        const data: { results?: { elevation: number }[] } = await response.json();
-        const elevations = (data.results ?? []).map((result) => result?.elevation);
+        const elevations = report.elevations ?? [];
         if (elevations.length !== batch.length || !elevations.every((elevation) => Number.isFinite(elevation))) {
             throw new Error("Elevation lookup answered without an elevation for every point");
         }
         allElevations.push(...elevations.map((elevation) => Math.round(elevation * METERS_TO_FEET)));
-
-        if (i + batchSize < samplesToFetch.length) {
-            await new Promise((resolve) => setTimeout(resolve, 100));
-        }
+        attribution = report.attribution ?? null;
     }
 
-    return allElevations;
+    return { allElevations, attribution };
 };
 
 // Cache fetched segments and produce absolute-distance samples
@@ -783,6 +779,7 @@ const cacheAndMergeSamples = (
 const fetchGroundElevation = async () => {
     elevationFetchSeq.value++;
     const currentSeq = elevationFetchSeq.value;
+    const isCurrent = () => currentSeq === elevationFetchSeq.value;
 
     if (waypoints.value.length === 0) {
         groundElevation.value = 0;
@@ -797,16 +794,24 @@ const fetchGroundElevation = async () => {
     try {
         const { segmentsToFetch, cachedSamples } = partitionSegments();
         const allSegmentSamples = [...cachedSamples];
+        let attribution = groundAttribution.value;
 
         if (segmentsToFetch.length > 0) {
             const { samplesToFetch, segmentSampleRanges } = generateSegmentSamples(segmentsToFetch);
-            const allElevations = await fetchElevationBatches(samplesToFetch);
-            allSegmentSamples.push(...cacheAndMergeSamples(segmentSampleRanges, samplesToFetch, allElevations));
+            const lookup = await fetchElevationBatches(samplesToFetch, isCurrent);
+            if (!lookup) {
+                return;
+            }
+            attribution = lookup.attribution;
+            // The samples go into the cache even if a newer lookup runs, so keep their credit too.
+            groundAttribution.value ??= lookup.attribution;
+            allSegmentSamples.push(...cacheAndMergeSamples(segmentSampleRanges, samplesToFetch, lookup.allElevations));
         }
 
-        if (currentSeq === elevationFetchSeq.value) {
+        if (isCurrent()) {
             allSegmentSamples.sort((a, b) => a.distance - b.distance);
             terrainSamples.value = allSegmentSamples;
+            groundAttribution.value = attribution;
             groundLookupFailed.value = false;
 
             if (allSegmentSamples.length > 0) {
@@ -816,13 +821,13 @@ const fetchGroundElevation = async () => {
         }
     } catch (error) {
         console.error("Failed to fetch ground elevation:", error);
-        if (currentSeq === elevationFetchSeq.value) {
+        if (isCurrent()) {
             groundElevation.value = 0;
             terrainSamples.value = [];
             groundLookupFailed.value = true;
         }
     } finally {
-        if (currentSeq === elevationFetchSeq.value) {
+        if (isCurrent()) {
             isFetchingElevation.value = false;
         }
     }
@@ -874,6 +879,12 @@ watch(
         min-width: 50rem;
         height: auto;
         display: block;
+    }
+
+    .ground-note {
+        margin-top: 0.5rem;
+        font-size: 11px;
+        color: var(--surface-800);
     }
 
     /* SVG styles */
