@@ -65,21 +65,28 @@ export function useGpsRescue() {
 
         // An unknown name and an unsupported command give the same error. Probe a
         // setting that exists even on builds without GPS Rescue.
-        if (
-            semver.lt(apiVersion, API_VERSION_1_48) ||
-            (await getSetting("failsafe_delay", { rejectMalformed: true })) === null
-        ) {
-            if (buildOptions.includes("USE_WING")) return;
-            const reply = await MSP.promise(MSPCodes.MSP_GPS_RESCUE);
-            if (reply?.unsupported) return;
-            if (reply && reply.length < (semver.gte(apiVersion, API_VERSION_1_46) ? 26 : 24)) {
-                throw new Error("Incomplete GPS Rescue configuration");
-            }
-            legacy = true;
-            loaded.value = { ...fc.gpsRescue };
-            return;
+        const hasNamedSettings =
+            semver.gte(apiVersion, API_VERSION_1_48) &&
+            (await getSetting("failsafe_delay", { rejectMalformed: true })) !== null;
+        if (hasNamedSettings) {
+            await loadNamedSettings();
+        } else if (!buildOptions.includes("USE_WING")) {
+            await loadLegacyRescue(apiVersion);
         }
+    }
 
+    async function loadLegacyRescue(apiVersion: string) {
+        const reply = await MSP.promise(MSPCodes.MSP_GPS_RESCUE);
+        if (reply?.unsupported) return;
+        const expectedLength = semver.gte(apiVersion, API_VERSION_1_46) ? 26 : 24;
+        if (reply && reply.length < expectedLength) {
+            throw new Error("Incomplete GPS Rescue configuration");
+        }
+        legacy = true;
+        loaded.value = { ...fc.gpsRescue };
+    }
+
+    async function loadNamedSettings() {
         const values: Partial<GpsRescueConfig> = {};
         for (const [key, name, lookup] of settings) {
             // A late reply to a retry can carry the previous name. Stop the batch
