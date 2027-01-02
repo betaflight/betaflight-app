@@ -57,6 +57,8 @@ import {
     API_VERSION_1_48,
     API_VERSION_1_49,
 } from "../js/data_storage";
+import { getInflightAdjustmentFunctions } from "./flightlog_inflight_adjustment";
+import type { InflightAdjustmentFunction } from "./flightlog_inflight_adjustment";
 
 /** A frame type's field layout, from the header's `Field X ...` lines. */
 export interface FrameDef {
@@ -653,102 +655,11 @@ export class FlightLogParser {
             FLIGHT_LOG_FIELD_ENCODING_TAG2_3SVARIABLE = 10,
             // What readChar() returns once the stream is exhausted
             EOF = "",
-            NEWLINE = "\n".codePointAt(0),
-            INFLIGHT_ADJUSTMENT_FUNCTIONS = [
-                {
-                    name: "None",
-                },
-                {
-                    name: "RC Rate",
-                    scale: 0.01,
-                },
-                {
-                    name: "RC Expo",
-                    scale: 0.01,
-                },
-                {
-                    name: "Throttle Expo",
-                    scale: 0.01,
-                },
-                {
-                    name: "Pitch & Roll Rate",
-                    scale: 0.01,
-                },
-                {
-                    name: "Yaw rate",
-                    scale: 0.01,
-                },
-                {
-                    name: "Pitch & Roll P",
-                    scale: 0.1,
-                    scalef: 1,
-                },
-                {
-                    name: "Pitch & Roll I",
-                    scale: 0.001,
-                    scalef: 0.1,
-                },
-                {
-                    name: "Pitch & Roll D",
-                    scalef: 1000,
-                },
-                {
-                    name: "Yaw P",
-                    scale: 0.1,
-                    scalef: 1,
-                },
-                {
-                    name: "Yaw I",
-                    scale: 0.001,
-                    scalef: 0.1,
-                },
-                {
-                    name: "Yaw D",
-                    scalef: 1000,
-                },
-                {
-                    name: "Rate Profile",
-                },
-                {
-                    name: "Pitch Rate",
-                    scale: 0.01,
-                },
-                {
-                    name: "Roll Rate",
-                    scale: 0.01,
-                },
-                {
-                    name: "Pitch P",
-                    scale: 0.1,
-                    scalef: 1,
-                },
-                {
-                    name: "Pitch I",
-                    scale: 0.001,
-                    scalef: 0.1,
-                },
-                {
-                    name: "Pitch D",
-                    scalef: 1000,
-                },
-                {
-                    name: "Roll P",
-                    scale: 0.1,
-                    scalef: 1,
-                },
-                {
-                    name: "Roll I",
-                    scale: 0.001,
-                    scalef: 0.1,
-                },
-                {
-                    name: "Roll D",
-                    scalef: 1000,
-                },
-            ];
+            NEWLINE = "\n".codePointAt(0);
 
         //Private variables:
         let dataVersion: number;
+        let inflightAdjustmentFunctions: readonly InflightAdjustmentFunction[] = [];
         const defaultSysConfig: Partial<SysConfig> = {
             frameIntervalI: 32,
             frameIntervalPNum: 1,
@@ -1955,7 +1866,7 @@ export class FlightLogParser {
             data.name = "Unknown";
             data.func = tmp & 127;
             data.value = tmp < 128 ? stream.readSignedVB() : uint32ToFloat(stream.readU32());
-            const descr = INFLIGHT_ADJUSTMENT_FUNCTIONS[data.func];
+            const descr = inflightAdjustmentFunctions[data.func];
             if (descr !== undefined) {
                 data.name = descr.name;
                 let scale = descr.scale ?? 1;
@@ -2159,6 +2070,11 @@ export class FlightLogParser {
 
             adjustFieldDefsList(this.sysConfig.firmwareType, this.sysConfig.firmwareVersion);
             this.sysConfig.apiVersion = firmwareToApiVersion(
+                this.sysConfig.firmwareType,
+                this.sysConfig.firmwareVersion,
+            );
+
+            inflightAdjustmentFunctions = getInflightAdjustmentFunctions(
                 this.sysConfig.firmwareType,
                 this.sysConfig.firmwareVersion,
             );

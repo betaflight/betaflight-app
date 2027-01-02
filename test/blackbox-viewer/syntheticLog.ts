@@ -117,6 +117,15 @@ export function flightModeEvent(newFlags: number, lastFlags: number): number[] {
     return ["E".codePointAt(0)!, 30, ...unsignedVB(newFlags), ...unsignedVB(lastFlags)];
 }
 
+/**
+ * An inflight adjustment event. `func` is the low 7 bits of the first byte;
+ * bit 7 clear means the value is a signedVB (the common case), set means a
+ * uint32 float. The parser reads both from parseInflightAdjustment().
+ */
+export function inflightAdjustmentEvent(func: number, value: number): number[] {
+    return ["E".codePointAt(0)!, FlightLogEvent.INFLIGHT_ADJUSTMENT, func, ...signedVB(value)];
+}
+
 /** `afterGroup` inserts bytes (an event, say) after the given run. Every 4th run starts a chunk. */
 export function mixedLog(
     groups: number,
@@ -143,3 +152,5 @@ export function mixedLog(
     }
     return { bytes, frames };
 }
+
+import { FlightLogEvent } from "../../src/blackbox-viewer/flightlog_fielddefs";
