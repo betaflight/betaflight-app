@@ -188,7 +188,6 @@ const usageClass = computed(() => {
 
     &.data-flash--compact .dataflash-free-label {
         flex-shrink: 0;
-        font-variant-numeric: tabular-nums;
     }
 
     &.data-flash--compact .noflash_global {

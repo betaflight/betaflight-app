@@ -34,7 +34,7 @@
                     <UTooltip :text="$t('statusbar_packet_error')">
                         <span class="stat-group">
                             <UIcon name="i-lucide-triangle-alert" class="stat-icon" />
-                            <span class="value">{{ packetError }}</span>
+                            <span class="value value--packet-error">{{ packetError }}</span>
                         </span>
                     </UTooltip>
 
@@ -43,7 +43,7 @@
                     <UTooltip :text="$t('statusbar_cycle_time')">
                         <span class="stat-group">
                             <UIcon name="i-lucide-timer" class="stat-icon" />
-                            <span class="value">{{ displayedCycleTime }}</span>
+                            <span class="value value--cycle-time">{{ displayedCycleTime }}</span>
                         </span>
                     </UTooltip>
 
@@ -63,7 +63,7 @@
                     v-if="cpuTemperatureSupported"
                     :text="`${$t('initialSetupCpuTemp')} ${displayedCpuTemperature}`"
                 >
-                    <span class="value">{{ displayedCpuTemperature }}</span>
+                    <span class="value value--cpu-temperature">{{ displayedCpuTemperature }}</span>
                 </UTooltip>
 
                 <template v-if="liveDataPolled">
@@ -528,6 +528,10 @@ export default defineComponent({
                 justify-content: flex-start;
             }
 
+            .status-bar__items .value {
+                text-align: start;
+            }
+
             /* Vertical rules between stacked rows read as stray marks. */
             .status-bar__items > .u-separator,
             .status-bar__items [role="separator"] {
@@ -556,9 +560,23 @@ export default defineComponent({
         opacity: 0.75;
     }
 
-    /* PortUtilization's readouts match this too; it gives them the same rule. */
-    .value {
-        font-variant-numeric: tabular-nums;
+    .value--packet-error,
+    .value--cycle-time,
+    .value--cpu-temperature {
+        display: inline-block;
+        text-align: end;
+    }
+
+    .value--packet-error {
+        min-width: 3ch;
+    }
+
+    .value--cycle-time {
+        min-width: 4ch;
+    }
+
+    .value--cpu-temperature {
+        min-width: 6.5ch;
     }
 
     .cpu-load {

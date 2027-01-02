@@ -430,7 +430,7 @@
                         <div class="font-bold text-white text-center py-0.5 px-1 rounded text-xs" :class="row.class">
                             {{ row.axis }}
                         </div>
-                        <div v-for="(value, index) in row.values" :key="index" class="text-center text-sm tabular-nums">
+                        <div v-for="(value, index) in row.values" :key="index" class="text-center text-sm">
                             {{ value }}
                         </div>
                     </template>

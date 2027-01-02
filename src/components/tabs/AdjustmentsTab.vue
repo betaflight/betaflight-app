@@ -280,7 +280,6 @@ onMounted(async () => {
     .range-value {
         font-size: 10px;
         color: var(--text-secondary);
-        font-variant-numeric: tabular-nums;
         min-width: 2rem;
         text-align: center;
     }

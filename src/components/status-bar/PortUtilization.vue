@@ -31,9 +31,5 @@ export default defineComponent({
     display: inline-flex;
     align-items: center;
     gap: 0.25rem;
-
-    .value {
-        font-variant-numeric: tabular-nums;
-    }
 }
 </style>

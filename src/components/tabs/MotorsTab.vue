@@ -342,7 +342,7 @@
                                     >
                                         <span>{{ axis.toUpperCase() }}:</span>
                                         <span
-                                            class="min-w-24 text-right px-[3px] py-[2px] text-black rounded-[3px] whitespace-nowrap tabular-nums"
+                                            class="min-w-24 text-right px-[3px] py-[2px] text-black rounded-[3px] whitespace-nowrap"
                                             :class="{
                                                 'bg-axis-roll': axis === 'x',
                                                 'bg-axis-pitch': axis === 'y',
@@ -354,7 +354,7 @@
                                     <div class="flex justify-between py-0.5">
                                         <span>RMS:</span>
                                         <span
-                                            class="min-w-24 text-right px-[3px] py-[2px] text-black rounded-[3px] bg-axis-throttle whitespace-nowrap tabular-nums"
+                                            class="min-w-24 text-right px-[3px] py-[2px] text-black rounded-[3px] bg-axis-throttle whitespace-nowrap"
                                             >{{ rawDataDisplay.rms }}</span
                                         >
                                     </div>

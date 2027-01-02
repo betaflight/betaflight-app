@@ -79,7 +79,7 @@
             </div>
             <template v-else>
                 <div
-                    class="absolute top-1 left-1 flex items-center gap-1 rounded bg-(--surface-100)/80 px-1.5 py-0.5 text-[10px] tabular-nums"
+                    class="absolute top-1 left-1 flex items-center gap-1 rounded bg-(--surface-100)/80 px-1.5 py-0.5 text-[10px]"
                     data-testid="flight3d-legend"
                 >
                     <span>{{ coloring === "speed" ? "Speed" : "Altitude" }} 0</span>
@@ -91,7 +91,7 @@
                     <span>{{ legendMax }}</span>
                 </div>
                 <div
-                    class="absolute bottom-1 left-1 rounded bg-(--surface-100)/80 px-1.5 py-0.5 text-xs tabular-nums"
+                    class="absolute bottom-1 left-1 rounded bg-(--surface-100)/80 px-1.5 py-0.5 text-xs"
                     :title="hudTitle"
                 >
                     {{ hud }}
