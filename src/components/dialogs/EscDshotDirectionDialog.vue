@@ -127,16 +127,6 @@
                 </div>
             </div>
 
-            <!-- Close Button -->
-            <div v-if="showMainContent" class="componentContent" id="escDshotDirectionDialog-CloseButton">
-                <button
-                    id="escDshotDirectionDialog-closebtn"
-                    class="regular-button"
-                    @click.prevent="close"
-                    v-html="i18nMessage('close')"
-                ></button>
-            </div>
-
             <!-- Warning/Start Screen -->
             <div
                 v-if="!hasConfigErrors && !showMainContent"
@@ -169,13 +159,11 @@
                         id="escDshotDirectionDialog-StartWizardBlock"
                         class="escDshotDirectionDialog-StartBlock"
                     >
-                        <div class="escDshotDirectionDialog-Buttons">
-                            <button
-                                class="regular-button escDshotDirectionDialog-StartButton"
-                                @click.prevent="startWizardMode"
-                                v-html="i18nMessage('escDshotDirectionDialog-StartWizard')"
-                            ></button>
-                        </div>
+                        <button
+                            class="regular-button escDshotDirectionDialog-StartButton"
+                            @click.prevent="startWizardMode"
+                            v-html="i18nMessage('escDshotDirectionDialog-StartWizard')"
+                        ></button>
                         <div
                             class="escDshotDirectionDialog-Description"
                             v-html="i18nMessage('escDshotDirectionDialog-WizardInformationNotice')"
@@ -187,19 +175,27 @@
                         id="escDshotDirectionDialog-StartNormalBlock"
                         class="escDshotDirectionDialog-StartBlock"
                     >
-                        <div class="escDshotDirectionDialog-Buttons">
-                            <button
-                                class="regular-button escDshotDirectionDialog-StartButton"
-                                @click.prevent="startNormalMode"
-                                v-html="i18nMessage('escDshotDirectionDialog-Start')"
-                            ></button>
-                        </div>
+                        <button
+                            class="regular-button escDshotDirectionDialog-StartButton"
+                            @click.prevent="startNormalMode"
+                            v-html="i18nMessage('escDshotDirectionDialog-Start')"
+                        ></button>
                         <div
                             class="escDshotDirectionDialog-Description"
                             v-html="i18nMessage('escDshotDirectionDialog-NormalInformationNotice')"
                         ></div>
                     </div>
                 </div>
+            </div>
+
+            <div class="componentContent" id="escDshotDirectionDialog-CloseButton">
+                <button
+                    id="escDshotDirectionDialog-closebtn"
+                    class="regular-button"
+                    type="button"
+                    @click="close"
+                    v-html="i18nMessage('close')"
+                ></button>
             </div>
         </div>
     </dialog>
@@ -530,8 +526,9 @@ defineExpose({
     border-radius: 3px;
     background-color: var(--surface-100);
     color: var(--text);
-    padding: 20px;
+    padding: 20px 20px 0;
     overflow-y: auto;
+    scroll-padding-block-end: 60px;
     box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.45);
 
     &::backdrop {

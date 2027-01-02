@@ -170,21 +170,44 @@
     border-bottom: 1px solid var(--superSubtleAccent);
 }
 
-.escDshotDirectionDialog-StartButton {
-    width: 80px;
-    text-align: center;
-    margin-inline-start: 0px;
-    margin-inline-end: 16px;
-    margin-top: 0px;
-    margin-bottom: 0px;
-}
-
-.escDshotDirectionDialog-Buttons {
-    float: inline-start;
-    margin: 0px;
-}
-
 .escDshotDirectionDialog-StartBlock {
     display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
     margin-top: 16px;
+}
+
+.escDshotDirection-dialog .escDshotDirectionDialog-StartBlock .regular-button {
+    flex: 0 0 clamp(170px, 25%, 190px);
+    margin: 0;
+    padding: 6px 12px;
+    line-height: 1.4;
+    text-align: center;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+.escDshotDirectionDialog-Description {
+    flex: 1 1 10rem;
+    overflow-wrap: anywhere;
+}
+
+@media (max-width: 480px) {
+    .escDshotDirectionDialog-StartBlock {
+        display: grid;
+        gap: 6px;
+    }
+}
+
+#escDshotDirectionDialog-CloseButton {
+    position: sticky;
+    inset-block-end: 0;
+    padding-block-end: 20px;
+    background-color: var(--surface-100);
+}
+
+#escDshotDirectionDialog-closebtn:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
 }

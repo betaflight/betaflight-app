@@ -9,28 +9,22 @@
                 <div id="motorOutputReorderActionPanel">
                     <h4 id="motorOutputReorderActionHint">{{ actionHintText }}</h4>
                 </div>
-                <div v-if="showSaveButtons" id="motorOutputReorderSaveStartOverButtonsPanel">
+                <div
+                    v-if="showSaveButtons"
+                    class="motorOutputReorderActions"
+                    id="motorOutputReorderSaveStartOverButtonsPanel"
+                >
                     <button
-                        class="regular-button left"
+                        class="regular-button"
                         @click.prevent="save"
                         v-html="i18nMessage('motorsRemapDialogSave')"
                     ></button>
                     <button
-                        class="regular-button left"
+                        class="regular-button"
                         @click.prevent="startOver"
                         v-html="i18nMessage('motorsRemapDialogStartOver')"
                     ></button>
                 </div>
-            </div>
-
-            <!-- Close Button -->
-            <div v-if="showMainContent" class="componentContent" id="dialogMotorOutputReorderCloseButton">
-                <button
-                    id="dialogMotorOutputReorder-closebtn"
-                    class="regular-button"
-                    @click.prevent="close"
-                    v-html="i18nMessage('close')"
-                ></button>
             </div>
 
             <!-- Warning/Start Screen -->
@@ -53,15 +47,24 @@
                         v-html="i18nMessage('motorsRemapDialogExplanations')"
                     ></div>
                 </div>
-                <div class="buttons">
+                <div v-if="safetyAgreed" class="motorOutputReorderActions">
                     <button
-                        v-if="safetyAgreed"
                         class="regular-button"
-                        @click.prevent="onStartButtonClicked"
+                        type="button"
+                        @click="onStartButtonClicked"
                         v-html="i18nMessage('motorOutputReorderDialogAgree')"
                     ></button>
-                    <button class="regular-button" @click.prevent="close" v-html="i18nMessage('cancel')"></button>
                 </div>
+            </div>
+
+            <div class="componentContent motorOutputReorderActions" id="dialogMotorOutputReorderCloseButton">
+                <button
+                    id="dialogMotorOutputReorder-closebtn"
+                    class="regular-button"
+                    type="button"
+                    @click="close"
+                    v-html="i18nMessage(showMainContent ? 'close' : 'cancel')"
+                ></button>
             </div>
         </div>
     </dialog>
@@ -354,8 +357,9 @@ defineExpose({
     border-radius: 3px;
     background-color: var(--surface-100);
     color: var(--text);
-    padding: 20px;
+    padding: 20px 20px 0;
     overflow-y: auto;
+    scroll-padding-block-end: 56px;
 
     &::backdrop {
         background-color: rgba(0, 0, 0, 0.9); /* More opaque backdrop */
@@ -365,18 +369,14 @@ defineExpose({
         margin-top: 15px;
     }
 
-    .buttons {
-        margin-top: 20px;
-        text-align: center;
-    }
-
     .regular-button {
-        margin: 5px;
-        cursor: pointer;
-    }
-
-    .regular-button.left {
-        margin-inline-end: 10px;
+        min-inline-size: 110px;
+        max-inline-size: 100%;
+        margin: 0;
+        padding: 6px 12px;
+        line-height: 1.4;
+        white-space: normal;
+        overflow-wrap: anywhere;
     }
 }
 </style>

@@ -26,11 +26,7 @@
 }
 
 #motorOutputReorderActionPanel {
-    height: 46px;
-}
-
-#dialogMotorOutputReorderSave {
-    margin-inline-end: 0px;
+    min-height: 46px;
 }
 
 .motorsRemapToggleParentContainer {
@@ -64,13 +60,16 @@
     margin-top: 1.5em;
 }
 
-/* In normal flow: absolutely positioned across the dialog it covered the Close button below. */
-#motorOutputReorderSaveStartOverButtonsPanel {
+.motorOutputReorderActions {
     display: flex;
+    flex-wrap: wrap;
     justify-content: center;
+    gap: 12px;
 }
 
 #dialogMotorOutputReorderCloseButton {
-    margin-top: 50px;
-    text-align: center;
+    position: sticky;
+    inset-block-end: 0;
+    padding-block: 5px 20px;
+    background-color: var(--surface-100);
 }

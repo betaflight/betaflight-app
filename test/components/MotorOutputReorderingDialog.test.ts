@@ -82,6 +82,26 @@ describe("MotorOutputReorderingDialog", () => {
         document.body.innerHTML = "";
     });
 
+    it.each([false, true])("can cancel before starting with safety acknowledged: %s", async (acknowledged) => {
+        const wrapper = mountDialog();
+        (wrapper.vm as unknown as { show: () => void }).show();
+        try {
+            if (acknowledged) {
+                await wrapper.get('button[role="switch"]').trigger("click");
+            }
+            expect(wrapper.find("#dialogMotorOutputReorderWarning .regular-button").exists()).toBe(acknowledged);
+
+            const cancel = wrapper.get("#dialogMotorOutputReorder-closebtn");
+            expect(cancel.text()).toBe("cancel");
+            await cancel.trigger("click");
+            expect(wrapper.emitted("close")).toHaveLength(1);
+            expect(wrapper.get("dialog").element.open).toBe(false);
+            expect(canvasMock.instances).toHaveLength(0);
+        } finally {
+            wrapper.unmount();
+        }
+    });
+
     it("binds a new canvas after an emergency stop re-renders the main content", async () => {
         const wrapper = mountDialog();
         (wrapper.vm as unknown as { show: () => void }).show();
