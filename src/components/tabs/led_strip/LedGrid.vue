@@ -7,6 +7,10 @@
         @mousemove="onMouseMove"
         @mouseup="onMouseUp"
         @mouseleave="onMouseLeave"
+        @touchstart.passive="onTouchStart"
+        @touchmove.passive="onTouchMove"
+        @touchend="onTouchEnd"
+        @touchcancel="touchStart = null"
     >
         <LedGridPoint
             v-for="(led, index) in gridLeds"
@@ -74,6 +78,52 @@ const selectionStart = ref<{ x: number; y: number } | null>(null);
 const selectionBox = ref<SelectionBox | null>(null);
 const isShiftPressed = ref(false);
 const initialSelection = ref(new Set<number>());
+const touchStart = ref<{ x: number; y: number; index: number | null } | null>(null);
+
+// Finger travel beyond this turns a tap into a scroll swipe
+const TAP_MOVE_TOLERANCE_PX = 10;
+
+const isTap = (touch: Touch, start: { x: number; y: number }) =>
+    Math.hypot(touch.clientX - start.x, touch.clientY - start.y) <= TAP_MOVE_TOLERANCE_PX;
+
+const onTouchStart = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    const target = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-index]") : null;
+    const index = Number.parseInt(target?.dataset.index ?? "", 10);
+    touchStart.value =
+        event.touches.length === 1 && touch
+            ? { x: touch.clientX, y: touch.clientY, index: Number.isNaN(index) ? null : index }
+            : null;
+};
+
+const onTouchMove = (event: TouchEvent) => {
+    const touch = event.touches[0];
+    if (!touch || event.touches.length !== 1 || (touchStart.value && !isTap(touch, touchStart.value))) {
+        touchStart.value = null;
+    }
+};
+
+const onTouchEnd = (event: TouchEvent) => {
+    const start = touchStart.value;
+    touchStart.value = null;
+    const touch = event.changedTouches[0];
+    if (!start || !touch || event.touches.length || !isTap(touch, start)) {
+        return;
+    }
+    // Stop the compatibility mouse events, so that a tap between LEDs does not clear the selection
+    event.preventDefault();
+    if (start.index === null) {
+        return;
+    }
+    const selection = new Set(props.selectedIndices);
+    if (selection.has(start.index)) {
+        selection.delete(start.index);
+    } else {
+        selection.add(start.index);
+    }
+    emit("selection-change", selection);
+    emit("selection-end");
+};
 
 // Handle keyboard events for shift key
 const handleKeyDown = (e: KeyboardEvent) => {
