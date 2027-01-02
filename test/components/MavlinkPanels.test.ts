@@ -464,12 +464,12 @@ describe("MavlinkParamsPanel", () => {
 
         field().vm.$emit("update:model-value", 2);
         await flushPromises();
-        expect((field().props() as { modelValue: number }).modelValue).toBe(2);
+        expect(field().attributes("model-value")).toBe("2");
         // The vehicle kept another value: the field shows what is stored.
         store.params[0].value = 5;
         answer({ ok: true });
         await flushPromises();
-        expect((field().props() as { modelValue: number }).modelValue).toBe(5);
+        expect(field().attributes("model-value")).toBe("5");
     });
 
     it("drops a row's error and the save outcome with the list they were about", async () => {

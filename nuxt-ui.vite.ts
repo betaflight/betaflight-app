@@ -2,10 +2,13 @@
  * Options for `@nuxt/ui/vite` (see vite.config.ts plugins).
  * light/dark mode is handled elsewhere in the app itself; Nuxt UI would otherwise override it.
  */
+import { resolve } from "node:path";
 import type { NuxtUIOptions } from "@nuxt/ui/vite";
 
 export default {
     colorMode: false,
+    // A component found here replaces the Nuxt UI component of the same name.
+    components: { globs: [resolve(import.meta.dirname, "src/components/elements/UInputNumber.vue")] },
     ui: {
         button: {
             slots: {
