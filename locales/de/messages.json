@@ -126,7 +126,7 @@
         "message": "Öffne die letzte Registerkarte beim Verbinden"
     },
     "meteredConnection": {
-        "message": "Internetzugang deaktiviere (für gebührenpflichtige oder langsame Verbindungen)",
+        "message": "Internetzugang deaktivieren (für gebührenpflichtige oder langsame Verbindungen)",
         "description": "Text for the option to disable internet access for metered connection or to disable data over slow connections"
     },
     "analyticsOptOut": {
