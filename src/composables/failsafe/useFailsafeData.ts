@@ -19,11 +19,9 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import semver from "semver";
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
-import { API_VERSION_1_41 } from "../../js/data_storage";
-import { useFlightControllerStore } from "@/stores/fc";
+import { useGpsRescue } from "./useGpsRescue";
 import { useNavigationStore } from "@/stores/navigation";
 
 /**
@@ -31,7 +29,7 @@ import { useNavigationStore } from "@/stores/navigation";
  * store, which the tab reads from.
  */
 export function useFailsafeData() {
-    const fcStore = useFlightControllerStore();
+    const { loadGpsRescue, ...rescue } = useGpsRescue();
     const navigationStore = useNavigationStore();
 
     /** Fetch everything the tab renders from, in order. GPS Rescue only exists from API 1.41. */
@@ -39,9 +37,7 @@ export function useFailsafeData() {
         await MSP.promise(MSPCodes.MSP_RX_CONFIG);
         await MSP.promise(MSPCodes.MSP_FAILSAFE_CONFIG);
 
-        if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_41)) {
-            await MSP.promise(MSPCodes.MSP_GPS_RESCUE);
-        }
+        await loadGpsRescue();
 
         await MSP.promise(MSPCodes.MSP_RXFAIL_CONFIG);
         await MSP.promise(MSPCodes.MSP_FEATURE_CONFIG);
@@ -59,5 +55,5 @@ export function useFailsafeData() {
         await MSP.promise(MSPCodes.MSP_MODE_RANGES);
     };
 
-    return { loadFailsafeData };
+    return { loadFailsafeData, ...rescue };
 }

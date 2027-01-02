@@ -8,7 +8,8 @@
                 <p class="text-sm" v-html="$t('failsafeFeaturesHelpNew')"></p>
             </UiBox>
 
-            <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <UiBox v-if="loadFailed" type="warning" highlight>{{ $t("failsafeLoadFailed") }}</UiBox>
+            <div v-if="loaded" :inert="isSaving" class="grid grid-cols-1 lg:grid-cols-2 gap-4">
                 <!-- Left Column -->
                 <div class="flex flex-col gap-4">
                     <!-- Pulse Range Settings -->
@@ -164,17 +165,23 @@
 
                             <!-- GPS Rescue settings -->
                             <div v-if="showGpsRescue" class="flex flex-col gap-2">
-                                <SettingRow :label="$t('failsafeGpsRescueItemAltitudeMode')">
+                                <SettingRow
+                                    v-if="hasRescueField('altitudeMode')"
+                                    :label="$t('failsafeGpsRescueItemAltitudeMode')"
+                                >
                                     <USelect
                                         v-model="gpsRescue.altitudeMode"
                                         :items="altitudeModeItems"
-                                        :disabled="isGpsSettingsDisabled"
                                         class="min-w-32"
                                         size="xs"
                                     />
                                 </SettingRow>
                                 <SettingRow
-                                    v-if="gpsRescue.altitudeMode === 1"
+                                    v-if="
+                                        hasRescueField('returnAltitudeM') &&
+                                        hasRescueField('altitudeMode') &&
+                                        gpsRescue.altitudeMode === 1
+                                    "
                                     :label="$t('failsafeGpsRescueItemReturnAltitude')"
                                 >
                                     <UInputNumber
@@ -182,7 +189,6 @@
                                         :min="limits.returnAltitude.min"
                                         :max="limits.returnAltitude.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
@@ -190,7 +196,7 @@
                                     />
                                 </SettingRow>
                                 <SettingRow
-                                    v-if="showInitialClimb"
+                                    v-if="showInitialClimb && hasRescueField('initialClimbM')"
                                     :label="$t('failsafeGpsRescueInitialClimb')"
                                     :help="$t('failsafeGpsRescueInitialClimbHelp')"
                                 >
@@ -199,33 +205,6 @@
                                         :min="limits.initialClimb.min"
                                         :max="limits.initialClimb.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-16"
-                                    />
-                                </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemAscendRate')">
-                                    <UInputNumber
-                                        v-model="gpsRescueAscendRate"
-                                        :min="limits.ascendRate.min"
-                                        :max="limits.ascendRate.max"
-                                        :step="0.1"
-                                        :disabled="isGpsSettingsDisabled"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-16"
-                                    />
-                                </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemGroundSpeed')">
-                                    <UInputNumber
-                                        v-model="gpsRescueGroundSpeed"
-                                        :min="limits.groundSpeed.min"
-                                        :max="limits.groundSpeed.max"
-                                        :step="0.1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
@@ -233,28 +212,45 @@
                                     />
                                 </SettingRow>
                                 <SettingRow
+                                    v-if="hasRescueField('ascendRate')"
+                                    :label="$t('failsafeGpsRescueItemAscendRate')"
+                                >
+                                    <UInputNumber
+                                        v-model="gpsRescueAscendRate"
+                                        :min="limits.ascendRate.min"
+                                        :max="limits.ascendRate.max"
+                                        :step="0.1"
+                                        size="xs"
+                                        orientation="vertical"
+                                        :format-options="{ useGrouping: false }"
+                                        class="w-16"
+                                    />
+                                </SettingRow>
+                                <SettingRow
+                                    v-if="hasRescueField('groundSpeed')"
+                                    :label="$t('failsafeGpsRescueItemGroundSpeed')"
+                                >
+                                    <UInputNumber
+                                        v-model="gpsRescueGroundSpeed"
+                                        :min="limits.groundSpeed.min"
+                                        :max="limits.groundSpeed.max"
+                                        :step="0.1"
+                                        size="xs"
+                                        orientation="vertical"
+                                        :format-options="{ useGrouping: false }"
+                                        class="w-16"
+                                    />
+                                </SettingRow>
+                                <SettingRow
+                                    v-if="hasRescueField('angle')"
                                     :label="$t('failsafeGpsRescueItemAngle')"
-                                    :help="$t('failsafeGpsRescueAngleHelp')"
+                                    :help="isWing ? undefined : $t('failsafeGpsRescueAngleHelp')"
                                 >
                                     <UInputNumber
                                         v-model="gpsRescue.angle"
                                         :min="limits.angle.min"
                                         :max="limits.angle.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
-                                        size="xs"
-                                        orientation="vertical"
-                                        :format-options="{ useGrouping: false }"
-                                        class="w-16"
-                                    />
-                                </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemDescentDistance')">
-                                    <UInputNumber
-                                        v-model="gpsRescue.descentDistanceM"
-                                        :min="limits.descentDistance.min"
-                                        :max="limits.descentDistance.max"
-                                        :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
@@ -262,28 +258,45 @@
                                     />
                                 </SettingRow>
                                 <SettingRow
+                                    v-if="hasRescueField('descentDistanceM')"
+                                    :label="$t('failsafeGpsRescueItemDescentDistance')"
+                                >
+                                    <UInputNumber
+                                        v-model="gpsRescue.descentDistanceM"
+                                        :min="limits.descentDistance.min"
+                                        :max="limits.descentDistance.max"
+                                        :step="1"
+                                        size="xs"
+                                        orientation="vertical"
+                                        :format-options="{ useGrouping: false }"
+                                        class="w-16"
+                                    />
+                                </SettingRow>
+                                <SettingRow
+                                    v-if="hasRescueField('descendRate')"
                                     :label="$t('failsafeGpsRescueItemDescendRate')"
-                                    :help="$t('failsafeGpsRescueDescendRateHelp')"
+                                    :help="isWing ? undefined : $t('failsafeGpsRescueDescendRateHelp')"
                                 >
                                     <UInputNumber
                                         v-model="gpsRescueDescendRate"
                                         :min="limits.descendRate.min"
                                         :max="limits.descendRate.max"
                                         :step="0.05"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
                                         class="w-16"
                                     />
                                 </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemThrottleMin')">
+                                <SettingRow
+                                    v-if="hasRescueField('throttleMin')"
+                                    :label="$t('failsafeGpsRescueItemThrottleMin')"
+                                >
                                     <UInputNumber
                                         v-model="gpsRescue.throttleMin"
                                         :min="limits.throttleMin.min"
                                         :max="limits.throttleMin.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
@@ -291,15 +304,15 @@
                                     />
                                 </SettingRow>
                                 <SettingRow
+                                    v-if="hasRescueField('throttleMax')"
                                     :label="$t('failsafeGpsRescueItemThrottleMax')"
-                                    :help="$t('failsafeGpsRescueThrottleMaxHelp')"
+                                    :help="isWing ? undefined : $t('failsafeGpsRescueThrottleMaxHelp')"
                                 >
                                     <UInputNumber
                                         v-model="gpsRescue.throttleMax"
                                         :min="limits.throttleMax.min"
                                         :max="limits.throttleMax.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
@@ -307,41 +320,46 @@
                                     />
                                 </SettingRow>
                                 <SettingRow
+                                    v-if="hasRescueField('throttleHover')"
                                     :label="$t('failsafeGpsRescueItemThrottleHover')"
-                                    :help="$t('failsafeGpsRescueThrottleHoverHelp')"
+                                    :help="isWing ? undefined : $t('failsafeGpsRescueThrottleHoverHelp')"
                                 >
                                     <UInputNumber
                                         v-model="gpsRescue.throttleHover"
                                         :min="limits.throttleHover.min"
                                         :max="limits.throttleHover.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
                                         class="w-20"
                                     />
                                 </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemMinDth')" :help="minStartDistHelp">
+                                <SettingRow
+                                    v-if="hasRescueField('minStartDistM')"
+                                    :label="$t('failsafeGpsRescueItemMinDth')"
+                                    :help="minStartDistHelp"
+                                >
                                     <UInputNumber
                                         v-model="gpsRescue.minStartDistM"
                                         :min="limits.minStartDist.min"
                                         :max="limits.minStartDist.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
                                         class="w-20"
                                     />
                                 </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemMinSats')">
+                                <SettingRow
+                                    v-if="hasRescueField('minSats')"
+                                    :label="$t('failsafeGpsRescueItemMinSats')"
+                                >
                                     <UInputNumber
                                         v-model="gpsRescue.minSats"
                                         :min="limits.minSats.min"
                                         :max="limits.minSats.max"
                                         :step="1"
-                                        :disabled="isGpsSettingsDisabled"
                                         size="xs"
                                         orientation="vertical"
                                         :format-options="{ useGrouping: false }"
@@ -349,20 +367,25 @@
                                     />
                                 </SettingRow>
                                 <SettingRow
+                                    v-if="hasRescueField('allowArmingWithoutFix')"
                                     :label="$t('failsafeGpsRescueItemAllowArmingWithoutFix')"
-                                    :help="$t('failsafeGpsRescueArmWithoutFixHelp')"
+                                    :help="
+                                        $t(
+                                            isWing
+                                                ? 'failsafeGpsRescueWingArmWithoutFixHelp'
+                                                : 'failsafeGpsRescueArmWithoutFixHelp',
+                                        )
+                                    "
                                 >
-                                    <USwitch
-                                        v-model="gpsRescueAllowArmingWithoutFix"
-                                        :disabled="isGpsSettingsDisabled"
-                                        size="xs"
-                                    />
+                                    <USwitch v-model="gpsRescueAllowArmingWithoutFix" size="xs" />
                                 </SettingRow>
-                                <SettingRow :label="$t('failsafeGpsRescueItemSanityChecks')">
+                                <SettingRow
+                                    v-if="hasRescueField('sanityChecks')"
+                                    :label="$t('failsafeGpsRescueItemSanityChecks')"
+                                >
                                     <USelect
                                         v-model="gpsRescue.sanityChecks"
                                         :items="sanityCheckItems"
-                                        :disabled="isGpsSettingsDisabled"
                                         class="min-w-28"
                                         size="xs"
                                     />
@@ -377,7 +400,7 @@
         <div class="content_toolbar toolbar_fixed_bottom">
             <UButton
                 :label="$t('saveAndReboot')"
-                :disabled="!configHasChanged"
+                :disabled="!loaded || !configHasChanged"
                 :loading="isSaving"
                 @click="saveConfig"
             />
@@ -417,18 +440,13 @@ const procedureGpsImageDark = new URL("../../images/icons/cf_failsafe_procedure4
 
 const t = (key: string) => i18n.getMessage(key);
 const fcStore = useFlightControllerStore();
-const { loadFailsafeData } = useFailsafeData();
+const { loadFailsafeData, saveGpsRescue, hasRescueField, minStartDist, rescueChanged, markRescueSaved } =
+    useFailsafeData();
 
 // --- Data loading ---
 
-const loadConfig = async () => {
-    await runTabLoad(
-        async () => {
-            await loadFailsafeData();
-        },
-        (e) => console.error("Failed to load Failsafe configuration", e),
-    );
-};
+const loaded = ref(false);
+const loadFailed = ref(false);
 
 // --- Store data refs ---
 
@@ -448,15 +466,15 @@ const rssiConfig = computed(() => fcStore.rssiConfig);
 // JSON snapshots per config section, keyed by section name
 const configDefaults = ref<Record<string, string | null>>({});
 const configChanges = ref<Record<string, string | null>>({});
-const configHasChanged = computed(() => Object.keys(configChanges.value).length > 0);
+const configHasChanged = computed(() => rescueChanged.value || Object.keys(configChanges.value).length > 0);
 
 const initializeDefaults = () => {
     configDefaults.value = {
         rxConfig: JSON.stringify({ rx_min_usec: rxConfig.value.rx_min_usec, rx_max_usec: rxConfig.value.rx_max_usec }),
         failsafeConfig: JSON.stringify(failsafeConfig.value),
-        gpsRescue: gpsRescue.value ? JSON.stringify(gpsRescue.value) : null,
         rxFailConfig: JSON.stringify(rxFailConfig.value),
     };
+    markRescueSaved();
     configChanges.value = {};
 };
 
@@ -475,10 +493,6 @@ watch(
 watch(
     () => JSON.stringify(failsafeConfig.value),
     (val) => trackChange("failsafeConfig", val),
-);
-watch(
-    () => (gpsRescue.value ? JSON.stringify(gpsRescue.value) : null),
-    (val) => trackChange("gpsRescue", val),
 );
 watch(
     () => JSON.stringify(rxFailConfig.value),
@@ -617,11 +631,7 @@ const hasGpsRescueAsMode = computed(() => {
 });
 
 const showGpsRescue = computed(() => {
-    return gpsRescue.value && (failsafeConfig.value.failsafe_procedure === 2 || hasGpsRescueAsMode.value);
-});
-
-const isGpsSettingsDisabled = computed(() => {
-    return failsafeConfig.value.failsafe_procedure !== 2 && !hasGpsRescueAsMode.value;
+    return failsafeConfig.value.failsafe_procedure === 2 || hasGpsRescueAsMode.value;
 });
 
 // --- API version dependent input limits ---
@@ -713,15 +723,18 @@ const limits = computed(() => {
         });
     }
 
+    if (minStartDist.value) l.minStartDist = minStartDist.value;
     return l;
 });
 
 // Initial climb was introduced in 1.46, and the minimum start distance changed
 // meaning in the same release, so it needs the updated explanation.
 const showInitialClimb = isApiVersion1_46;
-const minStartDistHelp = computed(() =>
-    isApiVersion1_46.value ? t("failsafeGpsRescueItemMinStartDistHelp") : t("failsafeGpsRescueItemMinDthHelp"),
-);
+const isWing = computed(() => fcStore.config.buildOptions.includes("USE_WING"));
+const minStartDistHelp = computed(() => {
+    if (isWing.value) return t("failsafeGpsRescueWingMinStartDistHelp");
+    return isApiVersion1_46.value ? t("failsafeGpsRescueItemMinStartDistHelp") : t("failsafeGpsRescueItemMinDthHelp");
+});
 
 // --- Value conversions (stored as x10 or x100) ---
 
@@ -767,11 +780,20 @@ const gpsRescueAllowArmingWithoutFix = computed({
 
 // --- Save ---
 
-const { saveConfig, isSaving } = useFailsafeSave(initializeDefaults);
+const { saveConfig, isSaving } = useFailsafeSave(initializeDefaults, saveGpsRescue);
 
 onMounted(async () => {
-    await loadConfig();
-    initializeDefaults();
-    await nextTick();
+    await runTabLoad(
+        async () => {
+            await loadFailsafeData();
+            await nextTick();
+            initializeDefaults();
+            loaded.value = true;
+        },
+        (error) => {
+            loadFailed.value = true;
+            console.error("Failed to load Failsafe configuration", error);
+        },
+    );
 });
 </script>

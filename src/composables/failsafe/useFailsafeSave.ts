@@ -19,23 +19,19 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import semver from "semver";
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
 import { mspHelper } from "../../js/msp/MSPHelper";
-import { API_VERSION_1_41 } from "../../js/data_storage";
-import { useFlightControllerStore } from "@/stores/fc";
 import { useSaving } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 
 /**
  * Save path for the Failsafe tab: send the edited store sections to the FC, then save to
  * EEPROM and reboot.
- * @param initializeDefaults resets the tab's dirty baseline; runs once every write has been
- *   acknowledged, before the save-and-reboot
+ * @param initializeDefaults resets the tab's dirty baseline after the EEPROM write
+ * @param saveGpsRescue writes the Rescue settings loaded by this tab
  */
-export function useFailsafeSave(initializeDefaults: () => void) {
-    const fcStore = useFlightControllerStore();
+export function useFailsafeSave(initializeDefaults: () => void, saveGpsRescue: () => Promise<void>) {
     const { isSaving, runSave } = useSaving();
     const { saveAndReboot } = useReboot();
 
@@ -50,13 +46,9 @@ export function useFailsafeSave(initializeDefaults: () => void) {
 
             await MSP.promise(MSPCodes.MSP_SET_FEATURE_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_FEATURE_CONFIG));
 
-            if (semver.gte(fcStore.config.apiVersion, API_VERSION_1_41)) {
-                await MSP.promise(MSPCodes.MSP_SET_GPS_RESCUE, mspHelper.crunch(MSPCodes.MSP_SET_GPS_RESCUE));
-            }
-
-            initializeDefaults();
-
+            await saveGpsRescue();
             await saveAndReboot();
+            initializeDefaults();
         });
 
     return { saveConfig, isSaving };

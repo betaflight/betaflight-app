@@ -5,6 +5,7 @@ import MSP from "../../../../src/js/msp";
 import MSPCodes from "../../../../src/js/msp/MSPCodes";
 import { mspHelper } from "../../../../src/js/msp/MSPHelper";
 import { useFlightControllerStore } from "../../../../src/stores/fc";
+import { useGpsRescue } from "../../../../src/composables/failsafe/useGpsRescue";
 import { useFailsafeSave } from "../../../../src/composables/failsafe/useFailsafeSave";
 
 const saveAndReboot = vi.fn();
@@ -27,11 +28,16 @@ describe("useFailsafeSave", () => {
     let steps: Array<string | number>;
     let initializeDefaults: ReturnType<typeof vi.fn<() => void>>;
 
-    beforeEach(() => {
+    let rescue: ReturnType<typeof useGpsRescue>;
+
+    beforeEach(async () => {
         // reset, not clear: a failure stubbed in one test must not leak into the next
         vi.resetAllMocks();
         setActivePinia(createPinia());
         useFlightControllerStore().config.apiVersion = "1.41.0";
+        rescue = useGpsRescue();
+        await rescue.loadGpsRescue();
+        useFlightControllerStore().gpsRescue.allowArmingWithoutFix = 1;
         steps = [];
         vi.mocked(mspHelper.crunch).mockImplementation((code) => [code, 0xaa]);
         vi.mocked(MSP.promise).mockImplementation(async (code) => {
@@ -49,12 +55,12 @@ describe("useFailsafeSave", () => {
         });
     });
 
-    const save = () => useFailsafeSave(initializeDefaults).saveConfig();
+    const save = () => useFailsafeSave(initializeDefaults, rescue.saveGpsRescue).saveConfig();
 
-    it("sends every section with its crunched payload, then resets the baseline, then reboots", async () => {
+    it("sends every section with its crunched payload, then resets the baseline after the save", async () => {
         await save();
 
-        expect(steps).toEqual([...SEND_ORDER, "defaults", "reboot"]);
+        expect(steps).toEqual([...SEND_ORDER, "reboot", "defaults"]);
         for (const code of SEND_ORDER.filter((step) => step !== "rxfail")) {
             expect(MSP.promise).toHaveBeenCalledWith(code, [code, 0xaa]);
         }
@@ -63,12 +69,13 @@ describe("useFailsafeSave", () => {
     it("skips GPS Rescue before API 1.41", async () => {
         useFlightControllerStore().config.apiVersion = "1.40.0";
 
+        await rescue.loadGpsRescue();
         await save();
 
         expect(steps).toEqual([
             ...SEND_ORDER.filter((step) => step !== MSPCodes.MSP_SET_GPS_RESCUE),
-            "defaults",
             "reboot",
+            "defaults",
         ]);
     });
 
@@ -97,28 +104,36 @@ describe("useFailsafeSave", () => {
 
             release();
             await saving;
-            expect(steps).toEqual([...SEND_ORDER, "defaults", "reboot"]);
+            expect(steps).toEqual([...SEND_ORDER, "reboot", "defaults"]);
         },
     );
 
     it("stays saving until the save-and-reboot settles", async () => {
         let rebooted!: () => void;
         saveAndReboot.mockImplementation(() => new Promise<void>((resolve) => (rebooted = resolve)));
-        const { saveConfig, isSaving } = useFailsafeSave(initializeDefaults);
+        const { saveConfig, isSaving } = useFailsafeSave(initializeDefaults, rescue.saveGpsRescue);
 
         const saving = saveConfig();
         await flushPromises();
         expect(isSaving.value).toBe(true);
+        expect(initializeDefaults).not.toHaveBeenCalled();
 
         rebooted();
         await saving;
         expect(isSaving.value).toBe(false);
     });
 
+    it("keeps the changes pending if EEPROM fails", async () => {
+        vi.spyOn(console, "error").mockImplementation(() => {});
+        saveAndReboot.mockRejectedValueOnce(new Error("EEPROM timeout"));
+        await expect(save()).resolves.toBe(false);
+        expect(initializeDefaults).not.toHaveBeenCalled();
+    });
+
     it("leaves the baseline alone and does not reboot when a write fails", async () => {
         vi.mocked(MSP.promise).mockRejectedValueOnce(new Error("MSP timeout"));
         vi.spyOn(console, "error").mockImplementation(() => {});
-        const { saveConfig, isSaving } = useFailsafeSave(initializeDefaults);
+        const { saveConfig, isSaving } = useFailsafeSave(initializeDefaults, rescue.saveGpsRescue);
 
         await saveConfig();
 
