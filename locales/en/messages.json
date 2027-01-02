@@ -3701,6 +3701,9 @@
     "flightPlanGroundLoading": {
         "message": "Looking up the ground elevation…"
     },
+    "flightPlanGroundPrivacyNote": {
+        "message": "To get the ground elevation, the app sends points along the route to Betaflight's preflight service (preflight.betaflight.com). If you are signed in, the requests also identify your Betaflight account. Requests are logged with your IP address and, if you are signed in, your account, for 90 days to monitor for abuse. The route is not logged."
+    },
     "flightPlanNoValue": {
         "message": "—",
         "description": "Shown in place of a figure that is not known"

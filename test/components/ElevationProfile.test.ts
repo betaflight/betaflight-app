@@ -77,7 +77,7 @@ async function mountProfile(altitudes: number[], fields: Record<string, unknown>
     return wrapper;
 }
 
-/** Lets the lookup, which pauses between its batches, run to its end. */
+/** Lets the lookup run to its end. */
 async function settle(ms = 5000) {
     await vi.advanceTimersByTimeAsync(ms);
     await flushPromises();
@@ -206,6 +206,11 @@ describe("ElevationProfile", () => {
         expect(ys[0]! - ys.at(-1)!).toBeGreaterThan(10);
     });
 
+    it.each([[[]], [[100, 200]]])("says what a lookup sends, for a plan with altitudes %j", async (altitudes) => {
+        const wrapper = await mountProfile(altitudes);
+        expect(wrapper.find('[data-testid="elevation-privacy-note"]').text()).toBe("flightPlanGroundPrivacyNote");
+    });
+
     it("shows no credit without ground", async () => {
         const wrapper = await mountProfile([100, 200]);
         expect(wrapper.find('[data-testid="elevation-ground-credit"]').exists()).toBe(false);
@@ -303,6 +308,38 @@ describe("ElevationProfile", () => {
         answerFirst();
         await settle();
         expect(wrapper.find('[data-testid="elevation-ground-credit"]').text()).toContain("Test DEM");
+    });
+
+    it("credits the ground that an overtaken lookup brought", async () => {
+        const answerFirst = holdNextLookup(100);
+        const wrapper = await mountProfile([100, 200]);
+        holdNextLookup(100);
+        moveSecondWaypoint({ altitude: 250 });
+        await flushPromises();
+        answerFirst();
+        await flushPromises();
+        moveSecondWaypoint({ altitude: 260 });
+        await flushPromises();
+        expect(fetch).toHaveBeenCalledTimes(2);
+        expect(wrapper.find(".terrain-line").exists()).toBe(true);
+        expect(wrapper.find('[data-testid="elevation-ground-credit"]').text()).toContain("Test DEM");
+    });
+
+    it("asks for no more batches once a newer lookup replaced it", async () => {
+        const answerFirst = holdNextLookup(100);
+        // Three legs of 11 km take two batches.
+        const wrapper = await mountProfile(
+            [100, 100, 100, 100],
+            [31.5, 31.6, 31.7, 31.8].map((latitude) => ({ latitude })),
+        );
+        groundMeters = 100;
+        moveSecondWaypoint({ altitude: 250 });
+        await settle();
+        expect(fetch).toHaveBeenCalledTimes(3);
+        answerFirst();
+        await settle();
+        expect(fetch).toHaveBeenCalledTimes(3);
+        expect(wrapper.find(".terrain-line").exists()).toBe(true);
     });
 
     // Told by sight only: every edit that changes a leg starts a lookup, which would be read out each time.

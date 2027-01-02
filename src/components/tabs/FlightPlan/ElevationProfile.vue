@@ -180,12 +180,13 @@
             </div>
             <!-- The chart is one image to a screen reader: the selected waypoint's figures, in text. -->
             <p v-if="selectedText" class="sr-only" data-testid="elevation-selected-text">{{ selectedText }}</p>
-            <p v-if="groundKnown && groundAttribution" class="ground-credit" data-testid="elevation-ground-credit">
+            <p v-if="groundKnown && groundAttribution" class="ground-note" data-testid="elevation-ground-credit">
                 {{ $t("preflightObstaclesSource") }} {{ groundAttribution }}
             </p>
         </template>
 
         <p v-else class="text-sm text-muted">{{ $t("flightPlanNoWaypointsForProfile") }}</p>
+        <p class="ground-note" data-testid="elevation-privacy-note">{{ $t("flightPlanGroundPrivacyNote") }}</p>
     </UiBox>
 </template>
 
@@ -710,12 +711,15 @@ const generateSegmentSamples = (segmentsToFetch: SegmentToFetch[]) => {
     return { samplesToFetch, segmentSampleRanges };
 };
 
-// Fetch elevations in batches, in feet
-const fetchElevationBatches = async (samplesToFetch: SampleToFetch[]) => {
+// Fetch elevations in batches, in feet; null when a newer lookup replaced this one before its last batch
+const fetchElevationBatches = async (samplesToFetch: SampleToFetch[], isCurrent: () => boolean) => {
     const allElevations: number[] = [];
     let attribution: string | null = null;
 
     for (let i = 0; i < samplesToFetch.length; i += MAX_ELEVATION_POINTS) {
+        if (!isCurrent()) {
+            return null;
+        }
         const batch = samplesToFetch.slice(i, i + MAX_ELEVATION_POINTS);
         const report = await preflightApi.elevations(batch.map((s) => ({ lat: s.latitude, lon: s.longitude })));
 
@@ -775,6 +779,7 @@ const cacheAndMergeSamples = (
 const fetchGroundElevation = async () => {
     elevationFetchSeq.value++;
     const currentSeq = elevationFetchSeq.value;
+    const isCurrent = () => currentSeq === elevationFetchSeq.value;
 
     if (waypoints.value.length === 0) {
         groundElevation.value = 0;
@@ -793,12 +798,17 @@ const fetchGroundElevation = async () => {
 
         if (segmentsToFetch.length > 0) {
             const { samplesToFetch, segmentSampleRanges } = generateSegmentSamples(segmentsToFetch);
-            const lookup = await fetchElevationBatches(samplesToFetch);
+            const lookup = await fetchElevationBatches(samplesToFetch, isCurrent);
+            if (!lookup) {
+                return;
+            }
             attribution = lookup.attribution;
+            // The samples go into the cache even if a newer lookup runs, so keep their credit too.
+            groundAttribution.value ??= lookup.attribution;
             allSegmentSamples.push(...cacheAndMergeSamples(segmentSampleRanges, samplesToFetch, lookup.allElevations));
         }
 
-        if (currentSeq === elevationFetchSeq.value) {
+        if (isCurrent()) {
             allSegmentSamples.sort((a, b) => a.distance - b.distance);
             terrainSamples.value = allSegmentSamples;
             groundAttribution.value = attribution;
@@ -811,13 +821,13 @@ const fetchGroundElevation = async () => {
         }
     } catch (error) {
         console.error("Failed to fetch ground elevation:", error);
-        if (currentSeq === elevationFetchSeq.value) {
+        if (isCurrent()) {
             groundElevation.value = 0;
             terrainSamples.value = [];
             groundLookupFailed.value = true;
         }
     } finally {
-        if (currentSeq === elevationFetchSeq.value) {
+        if (isCurrent()) {
             isFetchingElevation.value = false;
         }
     }
@@ -871,7 +881,7 @@ watch(
         display: block;
     }
 
-    .ground-credit {
+    .ground-note {
         margin-top: 0.5rem;
         font-size: 11px;
         color: var(--surface-800);
