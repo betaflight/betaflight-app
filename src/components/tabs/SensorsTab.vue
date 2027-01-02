@@ -486,7 +486,7 @@
                                     <p class="text-xs text-[var(--surface-500)] text-center mb-1">
                                         {{ $t("magCalibrationFullInstruction") }}
                                     </p>
-                                    <p v-if="cal.coverage" class="text-lg font-bold text-center tabular-nums">
+                                    <p v-if="cal.coverage" class="text-lg font-bold text-center">
                                         {{
                                             $t("magCalibrationFullZones", {
                                                 covered: cal.coverage.covered ?? 0,
@@ -508,7 +508,7 @@
                                     </p>
                                     <p
                                         v-if="cal.firmwareSecondsRemaining >= 0 && !cal.firmwareDone"
-                                        class="text-lg font-bold text-center tabular-nums"
+                                        class="text-lg font-bold text-center"
                                     >
                                         {{ cal.firmwareSecondsRemaining }}s
                                     </p>
@@ -2745,7 +2745,6 @@ onMounted(() => {
         display: flex;
         gap: 0.75rem;
         font-size: 0.75rem;
-        font-variant-numeric: tabular-nums;
         color: var(--surface-900);
         padding: 4px 8px;
         background: var(--surface-200);

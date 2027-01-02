@@ -1265,7 +1265,6 @@ defineExpose({ show, close });
         dd {
             white-space: pre;
             margin: 0;
-            font-variant-numeric: tabular-nums;
         }
     }
 

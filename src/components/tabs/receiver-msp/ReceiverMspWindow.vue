@@ -32,7 +32,7 @@
                     :aria-label="t(`controlAxisAux${i}`)"
                     class="flex-1"
                 />
-                <span class="w-9 shrink-0 tabular-nums">{{ stickValues[auxChannel(i)] }}</span>
+                <span class="w-9 shrink-0">{{ stickValues[auxChannel(i)] }}</span>
             </div>
         </div>
 
@@ -179,8 +179,9 @@ onUnmounted(() => {
 
 <style>
 body {
-    font-family: "Segoe UI", Tahoma, sans-serif;
+    font-family: "Open Sans", "Segoe UI", Tahoma, sans-serif;
     font-size: 12px;
+    font-variant-numeric: tabular-nums;
     background-color: var(--surface-100);
     color: var(--text);
     /* The safety warning makes the initial state nearly fill the popup, so scroll rather than

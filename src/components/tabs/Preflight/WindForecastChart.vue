@@ -330,7 +330,6 @@ function inspect(event: PointerEvent) {
     margin: 0;
     border: 0;
     padding: 8px 0 0;
-    font-variant-numeric: tabular-nums;
 
     .wf-plot {
         display: grid;

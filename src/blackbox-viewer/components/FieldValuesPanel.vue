@@ -38,10 +38,10 @@
                             <span class="text-dimmed whitespace-nowrap">{{ row.original.name }}</span>
                         </template>
                         <template #raw-cell="{ row }">
-                            <span class="font-medium tabular-nums text-right block">{{ row.original.raw }}</span>
+                            <span class="font-medium text-right block">{{ row.original.raw }}</span>
                         </template>
                         <template #decoded-cell="{ row }">
-                            <span class="tabular-nums text-right block">{{ row.original.decoded }}</span>
+                            <span class="text-right block">{{ row.original.decoded }}</span>
                         </template>
                     </UTable>
                 </UiBox>
@@ -64,13 +64,13 @@
                         <span class="text-dimmed whitespace-nowrap">{{ row.original.name }}</span>
                     </template>
                     <template #min-cell="{ row }">
-                        <span class="font-medium tabular-nums">{{ row.original.min }}</span>
+                        <span class="font-medium">{{ row.original.min }}</span>
                     </template>
                     <template #max-cell="{ row }">
-                        <span class="font-medium tabular-nums">{{ row.original.max }}</span>
+                        <span class="font-medium">{{ row.original.max }}</span>
                     </template>
                     <template #mean-cell="{ row }">
-                        <span class="font-medium tabular-nums">{{ row.original.mean }}</span>
+                        <span class="font-medium">{{ row.original.mean }}</span>
                     </template>
                 </UTable>
             </UiBox>

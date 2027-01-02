@@ -2650,7 +2650,6 @@ export default defineComponent({
         margin: 0;
         border: 0;
         padding: 8px 0 0;
-        font-variant-numeric: tabular-nums;
     }
 
     .fw-detail {
@@ -3382,7 +3381,6 @@ export default defineComponent({
         .obstacle-distance {
             min-width: 48px;
             text-align: end;
-            font-variant-numeric: tabular-nums;
         }
 
         .obstacle-detail {

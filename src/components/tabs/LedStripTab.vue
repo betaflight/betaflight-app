@@ -1394,7 +1394,6 @@ watch(auxChannelValue, (newVal) => {
     .slider-value {
         min-width: 2.5rem;
         text-align: end;
-        font-variant-numeric: tabular-nums;
         font-size: 12px;
         color: var(--text);
     }

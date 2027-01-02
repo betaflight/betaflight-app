@@ -572,7 +572,7 @@
                         <div class="flex flex-col gap-2">
                             <div class="flex justify-between" v-for="(label, index) in plotLabels" :key="index">
                                 <span class="font-bold">{{ label.name }}</span>
-                                <span :class="`ch${index + 1} value min-w-24`">
+                                <span :class="`ch${index + 1} value min-w-24 text-end`">
                                     {{ label.value }}
                                 </span>
                             </div>

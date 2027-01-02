@@ -483,8 +483,6 @@ onUnmounted(() => {
 }
 
 .tab-user_profile {
-    font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
-
     .profile {
         margin-top: 20px;
     }
