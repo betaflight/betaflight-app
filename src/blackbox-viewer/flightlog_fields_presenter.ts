@@ -299,6 +299,26 @@ function fieldTable<F>(entries: [names: string[], handler: F][]): Map<string, F>
     return table;
 }
 
+/** Speed fields logged in cm/s and shown in the current speed unit. */
+function decodeSpeed(value: number, { speedUnits }: PresentContext): string {
+    switch (speedUnits) {
+        case 1:
+            return `${(value / 100).toFixed(2)} m/s`;
+        case 2:
+            return `${((value / 100) * speedFactor(2)).toFixed(2)} km/h`;
+        case 3:
+            return `${((value / 100) * speedFactor(3)).toFixed(2)} mph`;
+        default:
+            return `${(value / 100).toFixed(2)} m/s`;
+    }
+}
+
+/** Speed fields logged in cm/s, converted to and from the current speed unit. */
+const SPEED_CONVERTER: FieldConverter = {
+    toFriendly: (value, { speedUnits }) => (value / 100) * speedFactor(speedUnits),
+    fromFriendly: (value, { speedUnits }) => (value * 100) / speedFactor(speedUnits),
+};
+
 /** decodeFieldToFriendly() for each field it knows; any other field is shown as a whole number. */
 const FIELD_DECODERS = fieldTable<FieldDecoder>([
     [
@@ -512,21 +532,7 @@ const FIELD_DECODERS = fieldTable<FieldDecoder>([
             return FlightLogFieldPresenter.decodeCorrectAltitude(value / 10, altitudeUnits);
         },
     ],
-    [
-        ["GPS_speed"],
-        (value, { speedUnits }) => {
-            switch (speedUnits) {
-                case 1:
-                    return `${(value / 100).toFixed(2)} m/s`;
-                case 2:
-                    return `${((value / 100) * speedFactor(2)).toFixed(2)} km/h`;
-                case 3:
-                    return `${((value / 100) * speedFactor(3)).toFixed(2)} mph`;
-                default:
-                    return `${(value / 100).toFixed(2)} m/s`;
-            }
-        },
-    ],
+    [["GPS_speed", "pitot[0]"], decodeSpeed],
     [
         ["GPS_ground_course"],
         (value) => {
@@ -558,12 +564,6 @@ const FIELD_DECODERS = fieldTable<FieldDecoder>([
         ["magADC[0]", "magADC[1]", "magADC[2]"],
         (value) => {
             return `${(value / 10).toFixed(1)} °`;
-        },
-    ],
-    [
-        ["pitot[0]"],
-        (value) => {
-            return `${(value / 100).toFixed(1)} m/s`;
         },
     ],
     [
@@ -753,13 +753,7 @@ const FIELD_CONVERTERS = fieldTable<FieldConverter>([
                 (value * 10) / Number(FlightLogFieldPresenter.decodeAltitudeLogToChart(1, altitudeUnits)),
         },
     ],
-    [
-        ["GPS_speed"],
-        {
-            toFriendly: (value, { speedUnits }) => (value / 100) * speedFactor(speedUnits),
-            fromFriendly: (value, { speedUnits }) => (value * 100) / speedFactor(speedUnits),
-        },
-    ],
+    [["GPS_speed", "pitot[0]"], SPEED_CONVERTER],
     [
         ["gpsCartesianCoords[0]", "gpsCartesianCoords[1]", "gpsCartesianCoords[2]", "gpsDistance"],
         {
@@ -786,13 +780,6 @@ const FIELD_CONVERTERS = fieldTable<FieldConverter>([
         {
             toFriendly: (value) => value / 10,
             fromFriendly: (value) => value * 10,
-        },
-    ],
-    [
-        ["pitot[0]"],
-        {
-            toFriendly: (value) => value / 100,
-            fromFriendly: (value) => value * 100,
         },
     ],
     [

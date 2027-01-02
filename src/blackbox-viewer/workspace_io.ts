@@ -23,9 +23,16 @@ import FileSystem from "../js/FileSystem";
 import { loadHeaderLayout, saveHeaderLayout, type HeaderLayout } from "./header_layout";
 import type { GraphPanelConfig } from "./stores/graph";
 import type { WorkspaceList } from "./stores/workspace";
-import { LEGACY_CHART_UNITS, parseChartUnits, rescaleGraphBounds, type ChartUnits } from "./display_units";
+import {
+    LEGACY_CHART_UNITS,
+    migrateLegacyPitotBounds,
+    parseChartUnits,
+    rescaleGraphBounds,
+    type ChartUnits,
+} from "./display_units";
 
-// Version 2 files may carry `chartUnits`: optional, so older viewers, which ignore it, still import them.
+// Files with `pitotInChartUnits: true` keep pitot[0] bounds in chartUnits, as all other unit fields do.
+// Files without the marker keep pitot[0] bounds in m/s, for all values of speedUnits.
 const WORKSPACE_EXPORT_VERSION = 2;
 
 /** The pre-title format: one graph config per slot. */
@@ -143,12 +150,18 @@ export async function saveWorkspaces(
 
     // Built before the first await: while the dialog is open the units can change, which rescales the
     // bounds in place, and the file must record the units its bounds are in.
+    // `pitotBoundsMigrated` is internal bookkeeping, not part of the file format.
+    const workspaces = (workspaceGraphConfigs as WorkspaceList).map((workspace) =>
+        workspace ? { title: workspace.title, graphConfig: workspace.graphConfig } : workspace,
+    );
     const data = JSON.stringify(
         {
             version: WORKSPACE_EXPORT_VERSION,
-            workspaces: workspaceGraphConfigs,
+            workspaces,
             headerLayout: loadHeaderLayout(),
             ...(chartUnits && { chartUnits }),
+            // New exports keep pitot[0] bounds in chartUnits like every other unit-sensitive field.
+            pitotInChartUnits: true,
         },
         undefined,
         4,
@@ -206,7 +219,13 @@ export async function loadWorkspaces(
 
     const isVersioned = isPlainObject(tmp) && (Object.hasOwn(tmp, "version") || Object.hasOwn(tmp, "workspaces"));
     const isLegacy = isPlainObject(tmp) && Array.isArray(tmp.graphConfig);
-    if (isVersioned && (tmp.version !== WORKSPACE_EXPORT_VERSION || !isWorkspaceList(tmp.workspaces))) {
+    if (
+        isVersioned &&
+        (typeof tmp.version !== "number" ||
+            tmp.version < 1 ||
+            tmp.version > WORKSPACE_EXPORT_VERSION ||
+            !isWorkspaceList(tmp.workspaces))
+    ) {
         reportInvalidWorkspace(new Error("Invalid workspace file structure"));
         return;
     }
@@ -246,11 +265,23 @@ export async function loadWorkspaces(
             workspaces = upgradeWorkspaceFormat(workspaces);
         }
         if (chartUnits) {
-            rescaleGraphBounds(
-                (workspaces as WorkspaceList).map((workspace) => workspace?.graphConfig),
-                fileUnits,
-                chartUnits(),
-            );
+            const configs = (workspaces as WorkspaceList).map((workspace) => workspace?.graphConfig);
+
+            // Files without `pitotInChartUnits: true` keep pitot[0] bounds in m/s. Convert them to the
+            // recorded units first; the rescale below then keeps the raw range of these bounds.
+            const pitotInChartUnits = isPlainObject(tmp) && tmp.pitotInChartUnits === true;
+            if (!pitotInChartUnits) {
+                migrateLegacyPitotBounds(configs, fileUnits);
+            }
+
+            rescaleGraphBounds(configs, fileUnits, chartUnits());
+            // After the rescale, every non-null workspace's bounds are in the viewer's units,
+            // so mark them so no later startup migrates them again.
+            for (const workspace of workspaces as WorkspaceList) {
+                if (workspace) {
+                    workspace.pitotBoundsMigrated = true;
+                }
+            }
         }
     } catch (error) {
         reportInvalidWorkspace(error);

@@ -68,6 +68,16 @@ export interface GraphPanelConfig {
     fields: GraphFieldConfig[];
 }
 
+/**
+ * The persisted graphConfig in preferences. The wrapper carries the pitot[0] migration
+ * flag alongside the config, written in the same JSON record, so a failed write leaves
+ * the flag unset and the next startup retries only that part.
+ */
+export interface StoredGraphConfig {
+    graphConfig: GraphPanelConfig[] | null;
+    pitotBoundsMigrated?: boolean;
+}
+
 /** The part of FlightLogGrapher the min/max helpers read; grapher.js is not typed yet. */
 export interface GraphWindowSource {
     getWindowCenterTime: () => number;
@@ -731,22 +741,23 @@ export class GraphConfig {
         { color: "#ffed6f", name: "Dark Yellow" },
     ];
 
-    static load(config: GraphPanelConfig[] | null | undefined): GraphPanelConfig[] | false {
-        // Upgrade legacy configs to suit the newer standard by translating field names
-        if (config) {
-            for (const graph of config) {
-                for (const field of graph.fields) {
-                    const matches = /^gyroData(.+)$/.exec(field.name);
-                    if (matches) {
-                        field.name = `gyroADC${matches[1]}`;
-                    }
-                }
-            }
-        } else {
+    static load(config: GraphPanelConfig[] | StoredGraphConfig | null | undefined): GraphPanelConfig[] | false {
+        const graphConfig = Array.isArray(config) ? config : config?.graphConfig;
+        if (!Array.isArray(graphConfig)) {
             return false;
         }
 
-        return config;
+        // Upgrade legacy configs to suit the newer standard by translating field names
+        for (const graph of graphConfig) {
+            for (const field of graph.fields) {
+                const matches = /^gyroData(.+)$/.exec(field.name);
+                if (matches) {
+                    field.name = `gyroADC${matches[1]}`;
+                }
+            }
+        }
+
+        return graphConfig;
     }
 
     // The flight log is part of the signature its callers use, though no default depends on it.

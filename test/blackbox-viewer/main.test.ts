@@ -1,3 +1,24 @@
+/*
+ * This file is part of Betaflight.
+ *
+ * Betaflight is free software. You can redistribute this software
+ * and/or modify this software under the terms of the GNU General
+ * Public License as published by the Free Software Foundation,
+ * either version 3 of the License, or (at your option) any later
+ * version.
+ *
+ * Betaflight is distributed in the hope that it will be useful,
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+ *
+ * See the GNU General Public License for more details.
+ *
+ * You should have received a copy of the GNU General Public
+ * License along with this software.
+ *
+ * If not, see <http://www.gnu.org/licenses/>.
+ */
+
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { mixedLog } from "./syntheticLog";
 import ctzsnoozeWorkspace from "../../src/blackbox-viewer/ws_ctzsnooze.json";
@@ -90,6 +111,7 @@ const lifecycle = await import("../../src/blackbox-viewer/log_lifecycle");
 const videoHandler = await import("../../src/blackbox-viewer/video_handler");
 const { cancelActiveVideoExport } = await import("../../src/blackbox-viewer/video_export");
 const { bootstrapViewer } = await import("../../src/blackbox-viewer/main");
+const { PrefStorage } = await import("../../src/blackbox-viewer/pref_storage");
 const { useSettingsStore } = await import("../../src/blackbox-viewer/stores/settings");
 const { useDisplayUnits } = await import("../../src/composables/useDisplayUnits");
 
@@ -286,7 +308,10 @@ describe("graph bounds across a change of units", () => {
         expect(savedSpeedMax()).toBeCloseTo(36, 9);
         // The config last on screen is saved apart from the workspaces and loaded later at startup.
         expect(useGraphStore(pinia).graphConfig?.[0].fields[0].curve?.MinMax?.max).toBeCloseTo(72, 9);
-        expect(JSON.parse(localStorage.getItem("graphConfig")!)[0].fields[0].curve.MinMax.max).toBeCloseTo(72, 9);
+        expect(JSON.parse(localStorage.getItem("graphConfig")!).graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(
+            72,
+            9,
+        );
         expect(JSON.parse(localStorage.getItem("workspaceChartUnits")!)).toEqual({
             speedUnits: 2,
             altitudeUnits: 1,
@@ -307,5 +332,99 @@ describe("graph bounds across a change of units", () => {
             altitudeUnits: 2,
             distanceUnits: 2,
         });
+    });
+});
+
+describe("legacy pitot bounds migration", () => {
+    const KMH_M = { speedUnits: 2, altitudeUnits: 1, distanceUnits: 1 } as const;
+    const MPS_M = { speedUnits: 1, altitudeUnits: 1, distanceUnits: 1 } as const;
+    let teardown: (() => void) | null = null;
+
+    const pitotGraphConfig = (max: number) => [
+        { label: "Pitot", fields: [{ name: "pitot[0]", curve: { MinMax: { min: 0, max } } }] },
+    ];
+
+    const savedWorkspaces = () => JSON.parse(localStorage.getItem("workspaceGraphConfigs")!);
+    const savedGraphConfig = () => JSON.parse(localStorage.getItem("graphConfig")!);
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        vi.useFakeTimers();
+        localStorage.clear();
+        mountTemplate();
+        vi.stubGlobal("alert", vi.fn());
+        // Legacy preferences: pitot in m/s, chartUnits km/h.
+        localStorage.setItem("workspaceChartUnits", JSON.stringify(KMH_M));
+        localStorage.setItem(
+            "workspaceGraphConfigs",
+            JSON.stringify([null, { title: "Pitot", graphConfig: pitotGraphConfig(100) }]),
+        );
+        localStorage.setItem("graphConfig", JSON.stringify(pitotGraphConfig(200)));
+        useSettingsStore(pinia).userSettings.speedInMetersPerSecond = true;
+        useDisplayUnits().setUnitSystem("metric");
+    });
+
+    afterEach(() => {
+        teardown?.();
+        teardown = null;
+        vi.restoreAllMocks();
+        vi.useRealTimers();
+        vi.unstubAllGlobals();
+    });
+
+    it("migrates legacy pitot bounds once and marks every workspace", () => {
+        teardown = bootstrapViewer();
+
+        const ws = savedWorkspaces();
+        expect(ws[1].pitotBoundsMigrated).toBe(true);
+        expect(ws[1].graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(100, 9);
+        const gc = savedGraphConfig();
+        expect(gc.pitotBoundsMigrated).toBe(true);
+        expect(gc.graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(200, 9);
+    });
+
+    it("does not remigrate on the next startup", () => {
+        teardown = bootstrapViewer();
+        teardown!();
+        teardown = null;
+
+        teardown = bootstrapViewer();
+        const ws = savedWorkspaces();
+        expect(ws[1].graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(100, 9);
+        const gc = savedGraphConfig();
+        expect(gc.graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(200, 9);
+    });
+
+    it("migrates a workspace again on the next startup when its write fails", () => {
+        // Keep km/h as the current unit, so a second conversion changes the values.
+        useSettingsStore(pinia).userSettings.speedInMetersPerSecond = false;
+
+        // Simulate a quota failure: ignore each write of workspaceGraphConfigs.
+        const originalSet = PrefStorage.prototype.set;
+        vi.spyOn(PrefStorage.prototype, "set").mockImplementation(function (
+            this: InstanceType<typeof PrefStorage>,
+            key: string,
+            value: unknown,
+        ) {
+            if (key === "workspaceGraphConfigs") {
+                return;
+            }
+            return originalSet.call(this, key, value);
+        });
+        teardown = bootstrapViewer();
+        teardown!();
+        vi.restoreAllMocks();
+
+        // Second startup: the write succeeds. 100 m/s is 360 km/h, and 200 m/s is 720 km/h.
+        teardown = bootstrapViewer();
+        teardown!();
+        expect(savedWorkspaces()[1].pitotBoundsMigrated).toBe(true);
+        expect(savedWorkspaces()[1].graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(360, 9);
+        expect(savedGraphConfig().graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(720, 9);
+
+        // Third startup: all records have the flag, so no value changes.
+        teardown = bootstrapViewer();
+        expect(savedWorkspaces()[1].graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(360, 9);
+        expect(savedGraphConfig().graphConfig[0].fields[0].curve.MinMax.max).toBeCloseTo(720, 9);
     });
 });
