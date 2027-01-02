@@ -543,6 +543,7 @@ export const useOsdStore = defineStore("osd", () => {
         await beforePersist?.();
 
         await MSP.promise(MSPCodes.MSP_EEPROM_WRITE);
+        useFlightControllerStore().serialConfig.pinsUnsaved = false;
         captureSnapshot(savedSnapshot);
     };
 

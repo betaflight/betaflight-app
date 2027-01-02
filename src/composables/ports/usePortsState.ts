@@ -19,13 +19,14 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { reactive, ref, computed, onMounted } from "vue";
+import { reactive, ref, computed, onMounted, onScopeDispose } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
 import { mspHelper } from "../../js/msp/MSPHelper";
 import { useDirtyState } from "../useDirtyState";
-import { getPortDisplayName as getPortName } from "./portNames";
+import { getPortCliName, getPortDisplayName as getPortName } from "./portNames";
+import { dropPendingPinSwaps, isPinSwapPending, loadPortPins, usePinSwap } from "./useFeaturePort";
 import type { SerialPort } from "@/stores/fc.types";
 import type { PortFunctionGroup, PortFunctionRule } from "./usePortsRules";
 
@@ -53,7 +54,18 @@ export function usePortsState(getRules: (group: PortFunctionGroup) => PortFuncti
     const analyticsChanges = reactive<PortAnalyticsChanges>({});
     const isLoading = ref(true);
 
-    const { dirty, markClean } = useDirtyState(() => JSON.stringify(ports));
+    const { dirty, markClean } = useDirtyState(() =>
+        JSON.stringify([
+            ports,
+            Object.values(fcStore.serialConfig.pins ?? {}).map((pins) => [pins.wantSwapped, isPinSwapPending(pins)]),
+        ]),
+    );
+    onScopeDispose(dropPendingPinSwaps);
+
+    // One switch for each row, in the order of the rows.
+    const pinSwaps = computed(() =>
+        ports.map(({ identifier }) => usePinSwap(() => fcStore.serialConfig.pins?.[getPortCliName(identifier) ?? ""])),
+    );
 
     const transformPortData = (fcPort: SerialPort): PortRow => {
         return {
@@ -70,7 +82,8 @@ export function usePortsState(getRules: (group: PortFunctionGroup) => PortFuncti
         };
     };
 
-    const handleSerialConfigLoaded = () => {
+    const handleSerialConfigLoaded = async () => {
+        await loadPortPins();
         ports.length = 0;
         fcStore.serialConfig.ports.forEach((p) => {
             ports.push(transformPortData(p));
@@ -110,5 +123,6 @@ export function usePortsState(getRules: (group: PortFunctionGroup) => PortFuncti
         vtxTableNotConfigured,
         dirty,
         isLoading,
+        pinSwaps,
     };
 }

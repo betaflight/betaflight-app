@@ -163,18 +163,20 @@
                             />
                         </SettingRow>
 
-                        <SettingRow
-                            :label="$t('vtxSerialPort')"
-                            :help="vtxPortFollowsOsd ? $t('vtxSerialPortMspHelp') : $t('vtxSerialPortHelp')"
-                        >
-                            <USelect
-                                :model-value="vtxPortShown"
-                                @update:model-value="(v: number) => (vtxPortIdentifier = v)"
-                                :items="vtxPortOptions"
-                                :disabled="!vtxPortWritable || vtxPortFollowsOsd"
-                                class="min-w-40"
-                            />
-                        </SettingRow>
+                        <PortPinSwap v-model="vtxPinSwap.value" :pin-swap="vtxPinSwap">
+                            <SettingRow
+                                :label="$t('vtxSerialPort')"
+                                :help="vtxPortFollowsOsd ? $t('vtxSerialPortMspHelp') : $t('vtxSerialPortHelp')"
+                            >
+                                <USelect
+                                    :model-value="vtxPortShown"
+                                    @update:model-value="(v: number) => (vtxPortIdentifier = v)"
+                                    :items="vtxPortOptions"
+                                    :disabled="!vtxPortWritable || vtxPortFollowsOsd"
+                                    class="min-w-40"
+                                />
+                            </SettingRow>
+                        </PortPinSwap>
                     </div>
                 </UiBox>
 
@@ -412,28 +414,35 @@
                     />
                 </UDropdownMenu>
             </UFieldGroup>
-            <UButton :label="$t('save')" :disabled="saveButtonDisabled" :loading="isSaving" @click="handleSave" />
+            <UButton
+                :label="vtxPinSwap.changed || rebootPending ? $t('saveAndReboot') : $t('save')"
+                :disabled="saveButtonDisabled"
+                :loading="isSaving"
+                @click="handleSave"
+            />
         </div>
     </BaseTab>
 </template>
 
 <script lang="ts">
-import { defineComponent, onMounted, computed } from "vue";
+import { defineComponent, onMounted, computed, ref } from "vue";
 import BaseTab from "./BaseTab.vue";
 import WikiButton from "../elements/WikiButton.vue";
 import UiBox from "../elements/UiBox.vue";
 import HelpIcon from "../elements/HelpIcon.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import PortPinSwap from "../elements/PortPinSwap.vue";
 import { i18n } from "../../js/localization";
 import { useVtx } from "../../composables/useVtx";
 import { useInterval } from "../../composables/useInterval";
 import { useSaving } from "../../composables/useSaving";
+import { useReboot } from "../../composables/useReboot";
 import { useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
 import { usePortsReadOnly } from "@/composables/ports/usePortsReadOnly";
 import { PORT_NONE } from "@/composables/ports/portNames";
 import { useTranslation } from "i18next-vue";
-import { registerTabSave } from "@/js/unsaved_changes";
+import { registerTabSave, registerUnsavedChangesForComponent } from "@/js/unsaved_changes";
 
 export default defineComponent({
     name: "VtxTab",
@@ -443,6 +452,7 @@ export default defineComponent({
         UiBox,
         HelpIcon,
         SettingRow,
+        PortPinSwap,
     },
     setup() {
         const { t } = useTranslation();
@@ -483,6 +493,7 @@ export default defineComponent({
 
         const { addInterval } = useInterval();
         const { isSaving, runSave } = useSaving();
+        const { reboot } = useReboot();
 
         // The mask bit a VTX claims is chosen by its protocol, so all three are its own.
         const {
@@ -494,6 +505,7 @@ export default defineComponent({
             conflict: vtxPortConflict,
             load: loadVtxPort,
             write: writeVtxPort,
+            pinSwap: vtxPinSwap,
             selectedProtocol: vtxProtocol,
             protocolOptions: vtxProtocolValues,
         } = useFeaturePort({
@@ -535,8 +547,13 @@ export default defineComponent({
         // vtxDevType_e keeps index 2 open, so the firmware lookup names it RESERVED.
         const vtxProtocolOptions = computed(() => vtxProtocolValues.value.filter(({ value }) => value !== "RESERVED"));
 
+        // The FC has new pins and no reboot yet. A failed save must not lose this.
+        const rebootPending = ref(false);
+
         // A port-only change still has to enable Save; the VTX config's own dirty state cannot see it.
-        const saveButtonDisabled = computed(() => vtxConfigSaveDisabled.value && !vtxPortChanged.value);
+        const saveButtonDisabled = computed(
+            () => vtxConfigSaveDisabled.value && !vtxPortChanged.value && !rebootPending.value,
+        );
 
         const lowPowerDisarmOptions = computed(() => [
             { value: 0, label: t("vtxLowPowerDisarmOption_0") },
@@ -616,13 +633,24 @@ export default defineComponent({
             }
 
             return runSave(async () => {
-                await saveVtx(writeVtxPort);
+                await saveVtx(async () => {
+                    // write() clears the pending swap, so read it first.
+                    const swapping = vtxPinSwap.changed;
+                    await writeVtxPort();
+                    rebootPending.value ||= swapping;
+                });
+                // New pins only take effect at serial init.
+                if (rebootPending.value) {
+                    reboot();
+                    return;
+                }
                 await loadVtxConfig();
                 await loadVtxPort();
                 await loadOsdPort();
             });
         };
         registerTabSave(() => handleSave());
+        registerUnsavedChangesForComponent(() => vtxPortChanged.value || rebootPending.value);
 
         // --- VTX Table count setters (with change tracking) ---
 
@@ -764,6 +792,8 @@ export default defineComponent({
             vtxProtocolOptions,
             vtxPortFollowsOsd,
             vtxPortShown,
+            vtxPinSwap,
+            rebootPending,
             notSupportedMessageKey,
             savePending,
             factoryBandsSupported,

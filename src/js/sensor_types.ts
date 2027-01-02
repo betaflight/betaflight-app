@@ -63,9 +63,7 @@ export async function fetchSensorNames() {
 
     try {
         const output = await new Promise<string[]>((resolve) => {
-            MSP.send_cli_command("sensor_hardware", (response) => {
-                resolve([...response]);
-            });
+            MSP.send_cli_command("sensor_hardware", (response) => resolve([...response]), { timeoutMs: 2000 });
         });
 
         const text = output.join("\n");

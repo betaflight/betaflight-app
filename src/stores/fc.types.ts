@@ -23,6 +23,7 @@ import type Beepers from "../js/Beepers";
 import type Features from "../js/Features";
 import type VtxDeviceStatus from "../js/utils/VtxDeviceStatus/VtxDeviceStatus";
 import type { PortClaims } from "../composables/ports/usePortClaims";
+import type { PortPins } from "../composables/ports/usePortPins";
 
 export interface AdjustmentRange {
     slotIndex: number;
@@ -679,6 +680,10 @@ export interface SerialConfig {
     cliBaudRate: number;
     // Cached by loadPortClaims(): absent until read, null when the build lacks the command.
     claims?: PortClaims | null;
+    // Cached by loadPortPins(), by port CLI name: absent until read, null when a failed swap left unknown pins in the FC.
+    pins?: Record<string, PortPins> | null;
+    // The FC has swapped pins that are not in the EEPROM yet.
+    pinsUnsaved?: boolean;
 }
 
 export interface ServoConfig {

@@ -41,19 +41,24 @@
                                     class="min-w-40"
                                 />
                             </SettingRow>
-                            <SettingRow
+                            <PortPinSwap
                                 v-if="blackboxPortAvailable"
-                                :label="$t('onboardLoggingSerialPort')"
-                                :help="$t('onboardLoggingSerialPortHelp')"
+                                v-model="blackboxPinSwap.value"
+                                :pin-swap="blackboxPinSwap"
                             >
-                                <USelect
-                                    v-model="blackboxPortIdentifier"
-                                    :items="blackboxPortOptions"
-                                    :disabled="!blackboxPortWritable"
-                                    size="xs"
-                                    class="min-w-40"
-                                />
-                            </SettingRow>
+                                <SettingRow
+                                    :label="$t('onboardLoggingSerialPort')"
+                                    :help="$t('onboardLoggingSerialPortHelp')"
+                                >
+                                    <USelect
+                                        v-model="blackboxPortIdentifier"
+                                        :items="blackboxPortOptions"
+                                        :disabled="!blackboxPortWritable"
+                                        size="xs"
+                                        class="min-w-40"
+                                    />
+                                </SettingRow>
+                            </PortPinSwap>
                             <SettingRow
                                 v-if="blackboxPortAvailable"
                                 :label="$t('onboardLoggingSerialBaud')"
@@ -324,6 +329,7 @@ import BaseTab from "./BaseTab.vue";
 import WikiButton from "../elements/WikiButton.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import PortPinSwap from "../elements/PortPinSwap.vue";
 import HelpIcon from "../elements/HelpIcon.vue";
 import { API_VERSION_1_45, API_VERSION_1_47 } from "../../js/data_storage";
 import { i18n } from "../../js/localization";
@@ -403,6 +409,7 @@ export default defineComponent({
         WikiButton,
         UiBox,
         SettingRow,
+        PortPinSwap,
         HelpIcon,
     },
     setup() {
@@ -469,6 +476,7 @@ export default defineComponent({
             conflict: blackboxPortConflict,
             load: loadBlackboxPort,
             write: writeBlackboxPort,
+            pinSwap: blackboxPinSwap,
         } = useFeaturePort({
             setting: "blackbox_uart",
             baud: { setting: "blackbox_baud" },
@@ -629,6 +637,7 @@ export default defineComponent({
                 debugFieldsEnabled: [...debugFieldsEnabled.value],
                 blackboxPortIdentifier: blackboxPortIdentifier.value,
                 blackboxBaud: blackboxBaud.value,
+                blackboxPinSwap: blackboxPinSwap.value,
             });
 
         const { dirty, markClean, takeSnapshot } = useDirtyState(serializeOnboardLoggingState);
@@ -1041,6 +1050,7 @@ export default defineComponent({
             dataflashPresent,
             sdcardSupported,
             blackboxConfigSupported,
+            blackboxPinSwap,
             isExpertMode,
             virtualGyro,
             blackboxDeviceOptions,

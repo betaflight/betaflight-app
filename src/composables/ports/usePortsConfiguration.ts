@@ -26,7 +26,8 @@ import MSPCodes from "../../js/msp/MSPCodes";
 import { mspHelper } from "../../js/msp/MSPHelper";
 import { getTracking } from "../../js/Analytics";
 import { useReboot } from "../useReboot";
-import { useSaving } from "../useSaving";
+import { assertPortPinsKnown, useSaving } from "../useSaving";
+import { isPinSwapPending, writePortPins } from "./useFeaturePort";
 import type { SerialPort } from "@/stores/fc.types";
 import type { PortFunctionRule } from "./usePortsRules";
 import type { PortAnalyticsChanges, PortRow } from "./usePortsState";
@@ -108,6 +109,12 @@ export function usePortsConfiguration(
 
     const saveConfig = () =>
         runSave(async () => {
+            assertPortPinsKnown();
+            // Taken now: leaving the tab during the save drops the pending choices.
+            const swaps = Object.entries(fcStore.serialConfig.pins ?? {})
+                .filter(([, pins]) => isPinSwapPending(pins))
+                .map(([port, pins]) => ({ port, pins, wanted: pins.wantSwapped }));
+
             const tracking = getTracking();
             tracking?.sendSaveAndChangeEvents(
                 tracking.EVENT_CATEGORIES.FLIGHT_CONTROLLER,
@@ -156,6 +163,9 @@ export function usePortsConfiguration(
                 mspHelper.crunch(MSPCodes.MSP2_COMMON_SET_SERIAL_CONFIG),
             );
             await MSP.promise(MSPCodes.MSP_SET_FEATURE_CONFIG, mspHelper.crunch(MSPCodes.MSP_SET_FEATURE_CONFIG));
+            for (const { port, pins, wanted } of swaps) {
+                await writePortPins(port, pins, wanted);
+            }
             await saveAndReboot();
         });
 

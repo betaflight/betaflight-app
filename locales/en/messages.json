@@ -2140,6 +2140,24 @@
     "portsPortFree": {
         "message": "free"
     },
+    "portsPinSwap": {
+        "message": "Swap TX/RX"
+    },
+    "portsPinSwapHelp": {
+        "message": "Turn this on when the TX and RX wires are soldered the wrong way round. It applies to the whole UART, and so to every feature on it. It takes effect after a reboot. Devices with one signal wire, such as SmartAudio, use only the TX pin, so the swap moves their signal to the RX pad."
+    },
+    "portsPinSwapUnsupported": {
+        "message": "The {{mcu}} cannot swap TX and RX. Swap the two wires instead."
+    },
+    "portsPinSwapUnsupportedSwapped": {
+        "message": "The {{mcu}} cannot swap TX and RX, so this port does not work. Turn the swap off, save, and swap the two wires instead."
+    },
+    "portsPinSwapCustom": {
+        "message": "The pins of this port were remapped by hand, so they cannot be swapped here."
+    },
+    "portsPinSwapRestoreFailed": {
+        "message": "Could not restore the port pins. Do not save or calibrate anything, and power-cycle the flight controller."
+    },
     "portsClaimMsp": {
         "message": "MSP"
     },

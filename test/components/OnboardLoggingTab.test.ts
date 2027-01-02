@@ -22,7 +22,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { nextTick, ref, type ComponentPublicInstance } from "vue";
+import { nextTick, reactive, ref, type ComponentPublicInstance } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import UModal from "@nuxt/ui/components/Modal.vue";
 import USelect from "@nuxt/ui/components/Select.vue";
@@ -43,6 +43,7 @@ vi.mock("../../src/js/tab_adapters", async (importOriginal) => ({
     ...(await importOriginal<typeof import("../../src/js/tab_adapters")>()),
     tabSwitchCleanup: (callback: () => void) => callback(),
 }));
+const pinSwaps = vi.hoisted(() => [] as { value: boolean }[]);
 vi.mock("../../src/composables/ports/useFeaturePort", () => ({
     useFeaturePort: () => ({
         available: ref(false),
@@ -54,6 +55,11 @@ vi.mock("../../src/composables/ports/useFeaturePort", () => ({
         conflict: ref(null),
         load: async () => {},
         write: async () => {},
+        pinSwap: (() => {
+            const pinSwap = reactive({ visible: false, value: false, changed: false, disabled: false, reason: "" });
+            pinSwaps.push(pinSwap);
+            return pinSwap;
+        })(),
     }),
 }));
 vi.mock("../../src/js/localization", () => ({ i18n: { getMessage: (key: string) => key } }));
@@ -175,6 +181,7 @@ describe("Onboard logging dataflash section", () => {
 
     beforeEach(() => {
         vi.resetAllMocks();
+        pinSwaps.length = 0;
         setActivePinia(createPinia());
         vi.mocked(MSP.promise).mockResolvedValue(undefined);
     });
@@ -280,6 +287,16 @@ describe("Onboard logging dataflash section", () => {
         expect(requestsFor(MSPCodes.MSP_EEPROM_WRITE)).toHaveLength(0);
         expect(reinitializeConnection).not.toHaveBeenCalled();
         expect(flashTools(wrapper)).toEqual([]);
+    });
+
+    it("is dirty when only the port swap changes", async () => {
+        wrapper = await mountWithSavedDevice(FLASH);
+        expect(button(wrapper, "saveAndReboot").props("disabled")).toBe(true);
+
+        pinSwaps[0].value = true;
+        await nextTick();
+
+        expect(button(wrapper, "saveAndReboot").props("disabled")).toBe(false);
     });
 
     it("sends the erase from Save & Erase when the FC logs to onboard flash", async () => {

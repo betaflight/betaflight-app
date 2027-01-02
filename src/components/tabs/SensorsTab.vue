@@ -98,19 +98,21 @@
                                 size="xs"
                             />
                         </SettingRow>
-                        <SettingRow
+                        <PortPinSwap
                             v-if="showRangefinder && sonarHardwareEnabled && rangefinderPortAvailable"
-                            :label="$t('rangefinderSerialPort')"
-                            :help="$t('rangefinderSerialPortHelp')"
+                            v-model="rangefinderPinSwap.value"
+                            :pin-swap="rangefinderPinSwap"
                         >
-                            <USelect
-                                v-model="rangefinderPortIdentifier"
-                                :items="rangefinderPortOptions"
-                                :disabled="!rangefinderPortWritable"
-                                class="min-w-40"
-                                size="xs"
-                            />
-                        </SettingRow>
+                            <SettingRow :label="$t('rangefinderSerialPort')" :help="$t('rangefinderSerialPortHelp')">
+                                <USelect
+                                    v-model="rangefinderPortIdentifier"
+                                    :items="rangefinderPortOptions"
+                                    :disabled="!rangefinderPortWritable"
+                                    class="min-w-40"
+                                    size="xs"
+                                />
+                            </SettingRow>
+                        </PortPinSwap>
                         <SettingRow v-if="showOpticalFlow" :label="$t('configurationOpticalflow')" fullWidth>
                             <USwitch v-model="opticalFlowHardwareEnabled" />
                             <USelect
@@ -125,19 +127,21 @@
                                 size="xs"
                             />
                         </SettingRow>
-                        <SettingRow
+                        <PortPinSwap
                             v-if="showOpticalFlow && opticalFlowHardwareEnabled && opticalFlowPortAvailable"
-                            :label="$t('opticalflowSerialPort')"
-                            :help="$t('opticalflowSerialPortHelp')"
+                            v-model="opticalFlowPinSwap.value"
+                            :pin-swap="opticalFlowPinSwap"
                         >
-                            <USelect
-                                v-model="opticalFlowPortIdentifier"
-                                :items="opticalFlowPortOptions"
-                                :disabled="!opticalFlowPortWritable"
-                                class="min-w-40"
-                                size="xs"
-                            />
-                        </SettingRow>
+                            <SettingRow :label="$t('opticalflowSerialPort')" :help="$t('opticalflowSerialPortHelp')">
+                                <USelect
+                                    v-model="opticalFlowPortIdentifier"
+                                    :items="opticalFlowPortOptions"
+                                    :disabled="!opticalFlowPortWritable"
+                                    class="min-w-40"
+                                    size="xs"
+                                />
+                            </SettingRow>
+                        </PortPinSwap>
                         <SettingRow v-if="showPitot" :label="$t('configurationPitot')">
                             <USwitch v-model="pitotHardwareEnabled" />
                             <USelect
@@ -903,6 +907,7 @@ import { flightIndicator } from "../../js/flightIndicators";
 import BaseTab from "./BaseTab.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import PortPinSwap from "../elements/PortPinSwap.vue";
 import SettingColumn from "../elements/SettingColumn.vue";
 import AlignmentAngles from "../elements/AlignmentAngles.vue";
 import HelpIcon from "../elements/HelpIcon.vue";
@@ -927,6 +932,7 @@ const {
     selection: rangefinderPortSelection,
     load: loadRangefinderPort,
     write: writeRangefinderPort,
+    pinSwap: rangefinderPinSwap,
 } = useFeaturePort({ setting: "rangefinder_uart" });
 
 const {
@@ -938,6 +944,7 @@ const {
     selection: opticalFlowPortSelection,
     load: loadOpticalFlowPort,
     write: writeOpticalFlowPort,
+    pinSwap: opticalFlowPinSwap,
 } = useFeaturePort({ setting: "opticalflow_uart" });
 
 const { confirmPortConflicts } = usePortConflicts(
@@ -2311,7 +2318,9 @@ const serializeState = () =>
         magDeclination: magDeclination.value,
         canDevice: canDevice.value,
         rangefinderPort: rangefinderPortIdentifier.value,
+        rangefinderPinSwap: rangefinderPinSwap.value,
         opticalFlowPort: opticalFlowPortIdentifier.value,
+        opticalFlowPinSwap: opticalFlowPinSwap.value,
     });
 
 const { dirty, markClean, takeSnapshot } = useDirtyState(serializeState);

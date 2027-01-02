@@ -26,6 +26,8 @@ import MSP from "@/js/msp";
 import MSPCodes from "@/js/msp/MSPCodes";
 import { gui_log } from "@/js/gui_log";
 import { i18n } from "@/js/localization";
+import { useFlightControllerStore } from "@/stores/fc";
+import { assertPortPinsKnown } from "./useSaving";
 
 /**
  * Persist the current configuration to EEPROM without rebooting. The request is error-aware: a
@@ -35,8 +37,10 @@ import { i18n } from "@/js/localization";
  * @returns {Promise<void>} resolves once the EEPROM write is acknowledged
  */
 async function saveToEeprom(): Promise<void> {
+    assertPortPinsKnown();
     mspHelper.disableArming();
     await MSP.promise(MSPCodes.MSP_EEPROM_WRITE);
+    useFlightControllerStore().serialConfig.pinsUnsaved = false;
     gui_log(i18n.getMessage("configurationEepromSaved"));
 }
 
