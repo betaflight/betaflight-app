@@ -35,6 +35,7 @@
 
 import { ArrayDataStream } from "./datastream";
 import "./decoders"; // side-effect: adds the tag readers to ArrayDataStream
+import { BLACKBOX_LOG_MARKER } from "./log_marker";
 import { API_VERSION_MAX_SUPPORTED } from "../data_storage";
 import { getDebugModeIndex } from "../utils/debugModes";
 
@@ -168,9 +169,6 @@ const EVENT_LOG_END = 255;
 // BOXCHIRP is bit 6 in rcModeActivationMask (the value logged in S-frame flightModeFlags)
 const BOXCHIRP_BIT = 6;
 
-// The log boundary marker that starts every log in a BBL file
-const LOG_BOUNDARY = "H Product:Blackbox flight data recorder by Nicholas Sherlock";
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -259,13 +257,13 @@ export function findLogBoundaries(data: Uint8Array): LogBoundary[] {
     let offset = 0;
 
     while (offset < data.length) {
-        const start = findString(data, LOG_BOUNDARY, offset);
+        const start = findString(data, BLACKBOX_LOG_MARKER, offset);
         if (start === -1) {
             break;
         }
 
         // The next log starts at the next boundary marker (or EOF)
-        const nextStart = findString(data, LOG_BOUNDARY, start + LOG_BOUNDARY.length);
+        const nextStart = findString(data, BLACKBOX_LOG_MARKER, start + BLACKBOX_LOG_MARKER.length);
         const end = nextStart === -1 ? data.length : nextStart;
 
         boundaries.push({ start, end });

@@ -26,6 +26,7 @@ function fakeLoginApi(token: string | null = "access-token"): AccessTokenSource 
     return {
         getAccessToken: vi.fn<AccessTokenSource["getAccessToken"]>().mockResolvedValue(token),
         signOut: vi.fn<AccessTokenSource["signOut"]>(),
+        userToken: vi.fn<AccessTokenSource["userToken"]>().mockReturnValue(token !== null),
     };
 }
 

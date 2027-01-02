@@ -182,6 +182,16 @@ describe("useDataflashErase", () => {
         expect(callbacks.onFinish).toHaveBeenCalledWith("disconnected");
     });
 
+    it("does not send the erase when the connection is already closed", async () => {
+        connectionStore.connectionValid = false;
+
+        await erase.start({ clearQueue: false });
+
+        expect(MSP.send_message).not.toHaveBeenCalled();
+        expect(erase.isErasing.value).toBe(false);
+        expect(callbacks.onFinish).toHaveBeenCalledWith("disconnected");
+    });
+
     it("ignores a cancelled poll that settles after a new erase starts", async () => {
         let resolveCancelledPoll: (value: undefined) => void = () => {};
         vi.mocked(MSP.promise)
