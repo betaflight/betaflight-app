@@ -21,7 +21,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flushPromises, shallowMount } from "@vue/test-utils";
 import { createPinia, setActivePinia } from "pinia";
-import { ref } from "vue";
+import { nextTick, reactive, ref } from "vue";
 import UButton from "@nuxt/ui/components/Button.vue";
 import SensorsTab from "../../src/components/tabs/SensorsTab.vue";
 import AlignmentAngles from "../../src/components/elements/AlignmentAngles.vue";
@@ -77,6 +77,7 @@ vi.mock("../../src/js/model", () => ({
 vi.mock("../../libraries/flightIndicators", () => ({
     flightIndicator: () => ({ setRoll() {}, setPitch() {}, setHeading() {}, setAltitude() {} }),
 }));
+const pinSwaps = vi.hoisted(() => [] as { value: boolean }[]);
 vi.mock("../../src/composables/ports/useFeaturePort", () => ({
     useFeaturePort: () => ({
         available: ref(false),
@@ -87,6 +88,11 @@ vi.mock("../../src/composables/ports/useFeaturePort", () => ({
         selection: ref(null),
         load: async () => {},
         write: writeFeaturePort,
+        pinSwap: (() => {
+            const pinSwap = reactive({ visible: false, value: false, changed: false, disabled: false, reason: "" });
+            pinSwaps.push(pinSwap);
+            return pinSwap;
+        })(),
     }),
 }));
 vi.mock("../../src/composables/useDronecanDevice", () => ({
@@ -183,6 +189,7 @@ describe("SensorsTab MSP wiring", () => {
     beforeEach(() => {
         vi.resetAllMocks();
         gates.length = 0;
+        pinSwaps.length = 0;
         setActivePinia(createPinia());
         localStorage.clear();
         data.loadSensorsConfig.mockResolvedValue(undefined);
@@ -194,6 +201,18 @@ describe("SensorsTab MSP wiring", () => {
         const fcStore = useFlightControllerStore();
         fcStore.config.apiVersion = "1.48.0";
         fcStore.config.activeSensors = 0b11; // acc + baro
+    });
+
+    it.each([0, 1])("is dirty when only the swap of port %i changes", async (index) => {
+        const wrapper = mountTab();
+        await flushPromises();
+        const save = () => wrapper.findAllComponents(UButton).find((b) => b.props("label") === "saveAndReboot")!;
+        expect(save().props("disabled")).toBe(true);
+
+        pinSwaps[index].value = true;
+        await nextTick();
+
+        expect(save().props("disabled")).toBe(false);
     });
 
     it("holds the rest of the load back until the config has loaded", async () => {

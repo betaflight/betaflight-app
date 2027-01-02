@@ -19,7 +19,14 @@
 
             <!-- Desktop: grid table -->
             <div v-else-if="isDesktop" class="mt-4">
-                <div class="grid grid-cols-[auto_auto_auto_auto_auto_auto] justify-between text-xs">
+                <div
+                    class="grid justify-between text-xs"
+                    :class="
+                        showPinSwaps
+                            ? 'grid-cols-[auto_auto_auto_auto_auto_auto_auto]'
+                            : 'grid-cols-[auto_auto_auto_auto_auto_auto]'
+                    "
+                >
                     <!-- Header -->
                     <div class="p-2 font-semibold" v-html="$t('portsIdentifier')"></div>
                     <div class="p-2 font-semibold" v-html="$t('portsConfiguration')"></div>
@@ -30,6 +37,10 @@
                     <div class="p-2 font-semibold" v-html="$t('portsTelemetryOut')"></div>
                     <div class="p-2 font-semibold" v-html="$t('portsSensorIn')"></div>
                     <div class="p-2 font-semibold" v-html="$t('portsPeripherals')"></div>
+                    <div v-if="showPinSwaps" class="py-2 font-semibold flex items-center gap-1">
+                        <span v-html="$t('portsPinSwap')"></span>
+                        <HelpIcon :text="$t('portsPinSwapHelp')" />
+                    </div>
 
                     <!-- Rows -->
                     <template v-for="(port, index) in ports" :key="port.identifier">
@@ -90,14 +101,28 @@
                             />
                             <USelect v-model="port.blackbox_baudrate" :items="blackboxBaudItems" size="xs" />
                         </div>
+
+                        <!-- Swap TX/RX -->
+                        <div v-if="showPinSwaps" class="flex items-center justify-center py-1.5">
+                            <USwitch
+                                v-if="pinSwaps[index].visible"
+                                v-model="pinSwaps[index].value"
+                                :disabled="pinSwaps[index].disabled"
+                                :aria-label="`${$t('portsPinSwap')} ${getPortName(port.identifier)}`"
+                                size="xs"
+                            />
+                        </div>
                     </template>
                 </div>
+                <p v-for="[reason, names] in pinSwapReasons" :key="reason" class="mt-2 text-xs text-muted">
+                    {{ names.join(", ") }}: {{ reason }}
+                </p>
             </div>
 
             <!-- Mobile: card per port -->
             <div v-else class="flex flex-col gap-3">
                 <UiBox
-                    v-for="port in ports"
+                    v-for="(port, index) in ports"
                     :key="port.identifier"
                     type="neutral"
                     collapsible
@@ -116,6 +141,9 @@
                         <span class="text-xs flex-1" v-html="$t('portsSerialRx')"></span>
                         <HelpIcon :text="$t('portsSerialRxHelp')" />
                     </div>
+
+                    <!-- Swap TX/RX -->
+                    <PortPinSwap v-model="pinSwaps[index].value" :pin-swap="pinSwaps[index]" />
 
                     <!-- Telemetry -->
                     <div class="flex flex-col gap-1.5">
@@ -180,6 +208,7 @@ import { computed, onMounted, ref } from "vue";
 import { useMediaQuery } from "@vueuse/core";
 import UiBox from "@/components/elements/UiBox.vue";
 import HelpIcon from "@/components/elements/HelpIcon.vue";
+import PortPinSwap from "@/components/elements/PortPinSwap.vue";
 import WikiButton from "../../elements/WikiButton.vue";
 import TabLoadingState from "@/components/elements/TabLoadingState.vue";
 import { useTranslation } from "i18next-vue";
@@ -191,12 +220,26 @@ import { registerTabSave } from "@/js/unsaved_changes";
 
 const { t } = useTranslation();
 
-const isDesktop = useMediaQuery("(min-width: 1010px)");
-
 const { functionRules, mspBaudRates, gpsBaudRates, telemetryBaudRates, blackboxBaudRates, getRules, isRuleDisabled } =
     usePortsRules();
 
-const { ports, analyticsChanges, getPortName, vtxTableNotConfigured, dirty, isLoading } = usePortsState(getRules);
+const { ports, analyticsChanges, getPortName, vtxTableNotConfigured, dirty, isLoading, pinSwaps } =
+    usePortsState(getRules);
+
+const showPinSwaps = computed(() => pinSwaps.value.some((swap) => swap.visible));
+// The table is wider with the swap column.
+const isDesktop = useMediaQuery(() => (showPinSwaps.value ? "(min-width: 1280px)" : "(min-width: 1010px)"));
+
+/** Each reason once, with the names of its ports. */
+const pinSwapReasons = computed(() => {
+    const names = new Map<string, string[]>();
+    pinSwaps.value.forEach((swap, index) => {
+        if (swap.visible && swap.reason) {
+            names.set(swap.reason, [...(names.get(swap.reason) ?? []), getPortName(ports[index].identifier)]);
+        }
+    });
+    return [...names];
+});
 
 const { saveConfig, isSaving, onTelemetryChange, onPeripheralChange } = usePortsConfiguration(
     ports,

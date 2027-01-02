@@ -43,15 +43,17 @@
                             />
                         </SettingRow>
 
-                        <SettingRow v-if="showSerialPort" :label="$t('gpsSerialPort')" :help="$t('gpsSerialPortHelp')">
-                            <USelect
-                                v-model="gpsPortIdentifier"
-                                :items="gpsPortOptions"
-                                :disabled="!gpsPortWritable"
-                                size="xs"
-                                class="min-w-40"
-                            />
-                        </SettingRow>
+                        <PortPinSwap v-if="showSerialPort" v-model="gpsPinSwap.value" :pin-swap="gpsPinSwap">
+                            <SettingRow :label="$t('gpsSerialPort')" :help="$t('gpsSerialPortHelp')">
+                                <USelect
+                                    v-model="gpsPortIdentifier"
+                                    :items="gpsPortOptions"
+                                    :disabled="!gpsPortWritable"
+                                    size="xs"
+                                    class="min-w-40"
+                                />
+                            </SettingRow>
+                        </PortPinSwap>
 
                         <SettingRow v-if="showSerialPort" :label="$t('gpsSerialBaud')" :help="$t('gpsSerialBaudHelp')">
                             <USelect
@@ -337,6 +339,7 @@ import { addArrayElement } from "../../js/utils/array";
 import WikiButton from "../elements/WikiButton.vue";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import PortPinSwap from "../elements/PortPinSwap.vue";
 import { registerTabSave } from "@/js/unsaved_changes";
 
 const loadingBarsUrl = new URL("../../images/loading-bars.svg", import.meta.url).href;
@@ -360,6 +363,7 @@ export default defineComponent({
         WikiButton,
         UiBox,
         SettingRow,
+        PortPinSwap,
     },
     setup() {
         const fcStore = useFlightControllerStore();
@@ -475,6 +479,7 @@ export default defineComponent({
             conflict: gpsPortConflict,
             load: loadGpsPort,
             write: writeGpsPort,
+            pinSwap: gpsPinSwap,
         } = useFeaturePort({
             setting: "gps_uart",
             baud: { setting: "gps_baud", rates: GPS_BAUD_RATES },
@@ -504,6 +509,7 @@ export default defineComponent({
                 home_point_once: gpsConfig.home_point_once,
                 gpsPortIdentifier: gpsPortIdentifier.value,
                 gpsBaud: gpsBaud.value,
+                gpsPinSwap: gpsPinSwap.value,
                 canDevice: canDevice.value,
             });
 
@@ -1004,6 +1010,7 @@ export default defineComponent({
             showAutoBaud,
             showAutoConfig,
             showSerialPort,
+            gpsPinSwap,
             canSave,
             showCanDevice,
             canDeviceOptions,

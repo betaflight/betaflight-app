@@ -19,7 +19,7 @@
  * If not, see <http://www.gnu.org/licenses/>.
  */
 
-import { computed, ref, type Ref } from "vue";
+import { computed, onScopeDispose, ref, type Ref } from "vue";
 import { useFlightControllerStore } from "@/stores/fc";
 import MSP from "../../js/msp";
 import MSPCodes from "../../js/msp/MSPCodes";
@@ -42,6 +42,11 @@ import {
 import { unreportedSoftSerialIdentifiers } from "./softSerial";
 import { describeClaim } from "./portClaims";
 import { loadPortClaims } from "./usePortClaims";
+import { assertPortPinsKnown } from "../useSaving";
+import { dropPendingPinSwaps, isPinSwapPending, loadPortPins, usePinSwap, writePortPins } from "./usePortPins";
+
+// The tabs and their composables must not import usePortPins: that import cycle defeats the CLI mock in the tests.
+export { dropPendingPinSwaps, isPinSwapPending, loadPortPins, usePinSwap, writePortPins } from "./usePortPins";
 
 export interface Option<T> {
     value: T;
@@ -219,7 +224,14 @@ export function useFeaturePort({ setting, baud = null, protocol = null }: Featur
     const portChanged = computed(() => selectedIdentifier.value !== assignedIdentifier.value);
     const baudChanged = computed(() => Boolean(baud) && selectedBaud.value !== assignedBaud.value);
     const protocolChanged = computed(() => Boolean(protocol) && selectedProtocol.value !== assignedProtocol.value);
-    const changed = computed(() => portChanged.value || baudChanged.value || protocolChanged.value);
+
+    // The swap belongs to the port, so the switch follows the selected port.
+    const pinPort = computed(() => getPortCliName(selectedIdentifier.value) ?? "");
+    const pins = computed(() => fcStore.serialConfig?.pins?.[pinPort.value]);
+    const pinSwap = usePinSwap(() => pins.value);
+    onScopeDispose(dropPendingPinSwaps);
+
+    const changed = computed(() => portChanged.value || baudChanged.value || protocolChanged.value || pinSwap.changed);
 
     const options = computed(() =>
         buildPortOptions(fcStore.serialConfig?.ports, {
@@ -295,6 +307,7 @@ export function useFeaturePort({ setting, baud = null, protocol = null }: Featur
         }
 
         await loadPortClaims();
+        await loadPortPins();
 
         assignedIdentifier.value = findPortIdentifierByCliName(fcStore.serialConfig?.ports, port.value);
         selectedIdentifier.value = assignedIdentifier.value;
@@ -321,6 +334,7 @@ export function useFeaturePort({ setting, baud = null, protocol = null }: Featur
     }
 
     async function write() {
+        assertPortPinsKnown();
         if (!available.value) {
             return;
         }
@@ -340,6 +354,10 @@ export function useFeaturePort({ setting, baud = null, protocol = null }: Featur
             await sendSetting(`set ${baud.setting} = ${selectedBaud.value}`);
             assignedBaud.value = selectedBaud.value;
         }
+
+        if (pins.value && isPinSwapPending(pins.value)) {
+            await writePortPins(pinPort.value, pins.value);
+        }
     }
 
     return {
@@ -355,6 +373,7 @@ export function useFeaturePort({ setting, baud = null, protocol = null }: Featur
         changed,
         conflict,
         selection,
+        pinSwap,
         load,
         write,
     };

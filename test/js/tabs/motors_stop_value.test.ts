@@ -53,6 +53,7 @@ vi.mock("@/composables/ports/useFeaturePort", async () => {
             conflict: ref(null),
             load: port.load,
             write: port.write,
+            pinSwap: { visible: false, value: false, changed: false, disabled: false, reason: "" },
         }),
     };
 });

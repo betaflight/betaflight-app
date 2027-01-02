@@ -93,19 +93,22 @@
                                         :ui="{ content: 'max-h-72' }"
                                     />
                                 </SettingRow>
-                                <SettingRow
+                                <PortPinSwap
                                     v-if="rxPortAvailable"
-                                    :label="$t('receiverSerialPort')"
-                                    :help="$t('receiverSerialPortHelp')"
+                                    v-model="rxPinSwap.value"
+                                    :pin-swap="rxPinSwap"
+                                    @change="onRxPortChange"
                                 >
-                                    <USelect
-                                        v-model="rxPortIdentifier"
-                                        :items="rxPortOptions"
-                                        :disabled="!rxPortWritable"
-                                        class="min-w-52"
-                                        @update:model-value="onRxPortChange"
-                                    />
-                                </SettingRow>
+                                    <SettingRow :label="$t('receiverSerialPort')" :help="$t('receiverSerialPortHelp')">
+                                        <USelect
+                                            v-model="rxPortIdentifier"
+                                            :items="rxPortOptions"
+                                            :disabled="!rxPortWritable"
+                                            class="min-w-52"
+                                            @update:model-value="onRxPortChange"
+                                        />
+                                    </SettingRow>
+                                </PortPinSwap>
                                 <UiBox highlight v-if="showSomeRxTypesDisabled">
                                     <p v-html="$t('someRXTypesDisabled')"></p>
                                 </UiBox>
@@ -226,16 +229,22 @@
                             collapsible
                             class="col-span-2"
                         >
-                            <SettingRow :label="$t('rcdeviceSerialPort')" :help="$t('rcdeviceSerialPortHelp')">
-                                <USelect
-                                    v-model="rcdevicePortIdentifier"
-                                    :items="rcdevicePortOptions"
-                                    :disabled="!rcdevicePortWritable"
-                                    size="xs"
-                                    class="min-w-28"
-                                    @update:model-value="onSerialDeviceChange"
-                                />
-                            </SettingRow>
+                            <PortPinSwap
+                                v-model="rcdevicePinSwap.value"
+                                :pin-swap="rcdevicePinSwap"
+                                @change="onSerialDeviceChange"
+                            >
+                                <SettingRow :label="$t('rcdeviceSerialPort')" :help="$t('rcdeviceSerialPortHelp')">
+                                    <USelect
+                                        v-model="rcdevicePortIdentifier"
+                                        :items="rcdevicePortOptions"
+                                        :disabled="!rcdevicePortWritable"
+                                        size="xs"
+                                        class="min-w-28"
+                                        @update:model-value="onSerialDeviceChange"
+                                    />
+                                </SettingRow>
+                            </PortPinSwap>
                         </UiBox>
 
                         <!-- Telemetry -->
@@ -274,16 +283,22 @@
                                             "
                                         />
                                     </SettingRow>
-                                    <SettingRow :label="$t('telemetryInstancePort')">
-                                        <USelect
-                                            v-model="port.selectedIdentifier"
-                                            :items="port.options"
-                                            :disabled="!port.writable"
-                                            size="xs"
-                                            class="min-w-40"
-                                            @update:model-value="onSerialDeviceChange"
-                                        />
-                                    </SettingRow>
+                                    <PortPinSwap
+                                        v-model="port.pinSwap.value"
+                                        :pin-swap="port.pinSwap"
+                                        @change="onSerialDeviceChange"
+                                    >
+                                        <SettingRow :label="$t('telemetryInstancePort')">
+                                            <USelect
+                                                v-model="port.selectedIdentifier"
+                                                :items="port.options"
+                                                :disabled="!port.writable"
+                                                size="xs"
+                                                class="min-w-40"
+                                                @update:model-value="onSerialDeviceChange"
+                                            />
+                                        </SettingRow>
+                                    </PortPinSwap>
                                     <SettingRow :label="$t('telemetryInstanceBaud')">
                                         <USelect
                                             :model-value="port.selectedBaud ?? undefined"
@@ -633,11 +648,12 @@ import { MD5 } from "crypto-es";
 import semver from "semver";
 import * as THREE from "three";
 import * as d3 from "d3";
-import { useFeaturePort } from "@/composables/ports/useFeaturePort";
+import { dropPendingPinSwaps, useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
 import { PORT_NONE } from "@/composables/ports/portNames";
 import UiBox from "../elements/UiBox.vue";
 import SettingRow from "../elements/SettingRow.vue";
+import PortPinSwap from "../elements/PortPinSwap.vue";
 import SettingColumn from "../elements/SettingColumn.vue";
 import { useNavigationStore } from "@/stores/navigation";
 import { registerTabSave } from "@/js/unsaved_changes";
@@ -741,6 +757,7 @@ const {
     selection: rxPortSelection,
     load: loadRxPort,
     write: writeRxPort,
+    pinSwap: rxPinSwap,
 } = useFeaturePort({ setting: "rx_uart" });
 
 // MAX_TELEMETRY_PROVIDERS is a compile-time constant that never reaches the app, so each instance
@@ -781,6 +798,7 @@ const {
     selection: rcdevicePortSelection,
     load: loadRcdevicePort,
     write: writeRcdevicePort,
+    pinSwap: rcdevicePinSwap,
 } = useFeaturePort({ setting: "rcdevice_uart" });
 
 // Every port this tab can assign, so a save can warn before taking one from another feature, or
@@ -798,11 +816,14 @@ function serializeReceiverState() {
         rxMode: selectedRxMode.value,
         serialrxProvider: rxConfig.value?.serialrx_provider,
         rxPortIdentifier: rxPortIdentifier.value,
+        rxPinSwap: rxPinSwap.value,
         rcdevicePortIdentifier: rcdevicePortIdentifier.value,
+        rcdevicePinSwap: rcdevicePinSwap.value,
         telemetryPorts: telemetryPorts.map((port) => [
             port.selectedProtocol,
             port.selectedIdentifier,
             port.selectedBaud,
+            port.pinSwap.value,
         ]),
         rxSpiProtocol: rxConfig.value?.rxSpiProtocol,
         elrsModelId: rxConfig.value?.elrsModelId,
@@ -1210,6 +1231,7 @@ function openSticksWindow() {
 }
 
 async function refreshTab() {
+    dropPendingPinSwaps();
     await loadConfig();
     gui_log(t("receiverDataRefreshed"));
 }

@@ -101,19 +101,21 @@
                                     <span class="ml-2" v-html="$t('featureESC_SENSOR')"></span>
                                 </template>
                             </SettingRow>
-                            <SettingRow
+                            <PortPinSwap
                                 v-if="digitalProtocolConfigured && escSensorPortAvailable"
-                                :label="$t('escSensorSerialPort')"
-                                :help="$t('escSensorSerialPortHelp')"
+                                v-model="escSensorPinSwap.value"
+                                :pin-swap="escSensorPinSwap"
                             >
-                                <USelect
-                                    v-model="escSensorPortIdentifier"
-                                    :items="escSensorPortOptions"
-                                    :disabled="!escSensorPortWritable"
-                                    size="xs"
-                                    class="min-w-40"
-                                />
-                            </SettingRow>
+                                <SettingRow :label="$t('escSensorSerialPort')" :help="$t('escSensorSerialPortHelp')">
+                                    <USelect
+                                        v-model="escSensorPortIdentifier"
+                                        :items="escSensorPortOptions"
+                                        :disabled="!escSensorPortWritable"
+                                        size="xs"
+                                        class="min-w-40"
+                                    />
+                                </SettingRow>
+                            </PortPinSwap>
                             <SettingRow
                                 v-if="digitalProtocolConfigured"
                                 :label="$t('configurationDshotBidir')"
@@ -557,6 +559,7 @@ import BaseTab from "./BaseTab.vue";
 import WikiButton from "@/components/elements/WikiButton.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
+import PortPinSwap from "@/components/elements/PortPinSwap.vue";
 import { useDisplayUnits } from "@/composables/useDisplayUnits";
 import { useFlightControllerStore } from "@/stores/fc";
 import { useDialog } from "@/composables/useDialog";
@@ -601,6 +604,7 @@ const {
     conflict: escSensorPortConflict,
     load: loadEscSensorPort,
     write: writeEscSensorPort,
+    pinSwap: escSensorPinSwap,
 } = useFeaturePort({ setting: "esc_sensor_uart" });
 
 const { confirmPortConflicts } = usePortConflicts(() => [escSensorPortConflict]);

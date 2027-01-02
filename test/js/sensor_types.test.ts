@@ -29,7 +29,7 @@ describe("sensor_types", () => {
 
             await fetchSensorNames();
 
-            expect(cli).toHaveBeenCalledWith("sensor_hardware", expect.any(Function));
+            expect(cli).toHaveBeenCalledWith("sensor_hardware", expect.any(Function), { timeoutMs: 2000 });
             expect(fcStore.sensorNames.gyro).toEqual(["AUTO", "NONE", "BMI270"]);
             expect(fcStore.sensorNames.sonar).toEqual(["NONE", "TFMINI"]);
             expect(fcStore.sensorNames.mag).toEqual(["AUTO", "NONE", "QMC5883"]);

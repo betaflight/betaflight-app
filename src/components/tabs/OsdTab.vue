@@ -289,32 +289,35 @@
                                     class="min-w-40"
                                 />
                             </SettingRow>
-                            <SettingRow
-                                v-if="osdPortAvailable"
-                                :label="$t('osdSerialPort')"
-                                :help="$t('osdSerialPortHelp')"
-                            >
-                                <USelect
-                                    v-model="osdPortIdentifier"
-                                    :items="osdPortOptions"
-                                    :disabled="!osdPortWritable"
-                                    size="xs"
-                                    class="min-w-40"
-                                />
-                            </SettingRow>
-                            <SettingRow
+                            <PortPinSwap v-if="osdPortAvailable" v-model="osdPinSwap.value" :pin-swap="osdPinSwap">
+                                <SettingRow :label="$t('osdSerialPort')" :help="$t('osdSerialPortHelp')">
+                                    <USelect
+                                        v-model="osdPortIdentifier"
+                                        :items="osdPortOptions"
+                                        :disabled="!osdPortWritable"
+                                        size="xs"
+                                        class="min-w-40"
+                                    />
+                                </SettingRow>
+                            </PortPinSwap>
+                            <PortPinSwap
                                 v-if="customTextPortAvailable"
-                                :label="$t('osdCustomTextSerialPort')"
-                                :help="$t('osdCustomTextSerialPortHelp')"
+                                v-model="customTextPinSwap.value"
+                                :pin-swap="customTextPinSwap"
                             >
-                                <USelect
-                                    v-model="customTextPortIdentifier"
-                                    :items="customTextPortOptions"
-                                    :disabled="!customTextPortWritable"
-                                    size="xs"
-                                    class="min-w-40"
-                                />
-                            </SettingRow>
+                                <SettingRow
+                                    :label="$t('osdCustomTextSerialPort')"
+                                    :help="$t('osdCustomTextSerialPortHelp')"
+                                >
+                                    <USelect
+                                        v-model="customTextPortIdentifier"
+                                        :items="customTextPortOptions"
+                                        :disabled="!customTextPortWritable"
+                                        size="xs"
+                                        class="min-w-40"
+                                    />
+                                </SettingRow>
+                            </PortPinSwap>
                             <SettingRow
                                 v-if="customTextPortAvailable"
                                 :label="$t('osdCustomTextSerialBaud')"
@@ -632,7 +635,7 @@ import { useBuildOptions } from "@/composables/useBuildOptions";
 import { useSaving } from "@/composables/useSaving";
 import { useReboot } from "@/composables/useReboot";
 import { useOsdFontUpload } from "@/composables/osd/useOsdFontUpload";
-import { useFeaturePort } from "@/composables/ports/useFeaturePort";
+import { dropPendingPinSwaps, useFeaturePort } from "@/composables/ports/useFeaturePort";
 import { usePortConflicts } from "@/composables/ports/usePortConflicts";
 import { PORT_NONE } from "@/composables/ports/portNames";
 import { runTabLoad } from "@/composables/useTabLoad";
@@ -651,6 +654,7 @@ const {
     selection: osdPortSelection,
     load: loadOsdPort,
     write: writeOsdPort,
+    pinSwap: osdPinSwap,
     selectedProtocol: osdProtocol,
     protocolOptions: osdProtocolOptions,
 } = useFeaturePort({
@@ -670,6 +674,7 @@ const {
     selection: customTextPortSelection,
     load: loadCustomTextPort,
     write: writeCustomTextPort,
+    pinSwap: customTextPinSwap,
 } = useFeaturePort({
     setting: "osd_custom_text_uart",
     baud: { setting: "osd_custom_text_baud" },
@@ -693,6 +698,7 @@ import WikiButton from "@/components/elements/WikiButton.vue";
 import UiBox from "@/components/elements/UiBox.vue";
 import HelpIcon from "@/components/elements/HelpIcon.vue";
 import SettingRow from "@/components/elements/SettingRow.vue";
+import PortPinSwap from "@/components/elements/PortPinSwap.vue";
 import { i18n } from "@/js/localization";
 
 import { FONT, SYM } from "@/js/utils/osdFont";
@@ -1482,6 +1488,7 @@ async function refreshConfig() {
     if (isSaving.value) {
         return;
     }
+    dropPendingPinSwaps();
     await loadConfig();
     analyticsChanges.value = {};
 }

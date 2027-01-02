@@ -23,6 +23,7 @@ import { ref, type Ref } from "vue";
 import { isMspCancelled } from "../js/msp/mspErrors";
 import { gui_log } from "../js/gui_log";
 import { i18n } from "../js/localization";
+import { useFlightControllerStore } from "@/stores/fc";
 
 /** An error carrying the message runSave shows in place of the generic one. */
 export interface SaveFailureTagged {
@@ -48,6 +49,16 @@ export function withSaveFailureMessage<T>(
     ) as (T extends object ? T : Error) & SaveFailureTagged;
     tagged.saveFailureMessage ??= message;
     return tagged;
+}
+
+/** Call before a save: after a failed swap of port pins, an EEPROM write would keep half of it. */
+export function assertPortPinsKnown(): void {
+    if (useFlightControllerStore().serialConfig?.pins === null) {
+        throw withSaveFailureMessage(
+            new Error("The port pins are unknown"),
+            i18n.getMessage("portsPinSwapRestoreFailed"),
+        );
+    }
 }
 
 function saveFailureMessageOf(error: unknown): string | undefined {
